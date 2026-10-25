@@ -2,27 +2,36 @@
   <div class="flex h-full flex-col overflow-hidden">
     <!-- 主体：左列表 + 右详情 -->
     <div class="flex min-h-0 flex-1">
-      <aside class="custom-scrollbar w-56 shrink-0 overflow-y-auto border-r border-border-subtle p-2">
-        <div class="flex items-center justify-between px-2 pb-1.5 pt-1">
-          <p class="text-[11px] text-text-muted">资产 · {{ visibleAssets.length }}/{{ workAssets.length }}</p>
-          <label class="flex cursor-pointer items-center gap-1 text-[11px] text-text-secondary" title="只看还没有生成图的资产">
-            <input v-model="filterMissing" type="checkbox" class="h-3 w-3 accent-cyan-400" />
-            缺图
-          </label>
+      <aside class="flex w-56 shrink-0 flex-col border-r border-border-subtle">
+        <!--
+          类型 tab（人物 / 场景 / 道具）钉在左侧顶部：列表只显示当前类型，不再把三段竖着堆在同一列里。
+          🔴 tab 条必须在滚动区**外面** —— 跟着列表滚走就失去「切换」的意义。
+          计数用该类型的**真实总数**（不受「缺图」筛选影响），否则勾上筛选后数字变 0 会让人以为没有资产。
+        -->
+        <div class="shrink-0 space-y-1 px-2 pb-1 pt-2">
+          <div class="flex items-center gap-0.5 rounded-md bg-app-bg p-0.5">
+            <button
+              v-for="group in visibleGroups"
+              :key="group.type"
+              class="flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 text-[11px] transition-colors"
+              :class="activeType === group.type ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-surface hover:text-text-secondary'"
+              :title="`只看${group.label}（${group.total}）`"
+              @click="selectType(group.type)"
+            >
+              <component :is="group.icon" :size="11" class="shrink-0" />
+              <span class="truncate">{{ group.label }}</span>
+              <span class="shrink-0 text-[10px] opacity-70">{{ group.total }}</span>
+            </button>
+          </div>
+          <div class="flex items-center justify-between px-1">
+            <p class="text-[11px] text-text-muted">资产 · {{ visibleAssets.length }}/{{ workAssets.length }}</p>
+            <label class="flex cursor-pointer items-center gap-1 text-[11px] text-text-secondary" title="只看还没有生成图的资产">
+              <input v-model="filterMissing" type="checkbox" class="h-3 w-3 accent-cyan-400" />
+              缺图
+            </label>
+          </div>
         </div>
-        <button
-          v-if="refSheetPending.length"
-          class="mx-1 mb-1.5 flex w-[calc(100%-0.5rem)] flex-col items-start gap-0.5 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1.5 text-left text-[11px] text-cyan-700 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
-          :title="refSheetPendingTitle"
-          @click="emit('add-ref-sheet-variants', refSheetPending.map((need) => need.assetId))"
-        >
-          <span class="flex w-full items-center gap-1.5">
-            <LayoutGrid :size="12" class="shrink-0" />
-            <span class="min-w-0 flex-1 truncate">补建场景机位图状态</span>
-            <span class="shrink-0 font-medium">{{ refSheetPending.length }}</span>
-          </span>
-          <span class="w-full truncate text-[10px] opacity-80">{{ refSheetPendingHint }}</span>
-        </button>
+        <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <button
           v-if="orphanCount"
           class="mx-1 mb-1.5 flex w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-700 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
@@ -33,57 +42,80 @@
           <span class="min-w-0 flex-1 truncate">清理孤儿数据</span>
           <span class="shrink-0 font-medium">{{ orphanCount }}</span>
         </button>
-        <template v-for="(group, groupIndex) in visibleGroups" :key="group.type">
-          <p
-            v-if="group.items.length"
-            class="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-medium text-text-muted"
-            :class="groupIndex === 0 ? 'mt-0.5' : 'mt-3'"
-          >
-            <component :is="group.icon" :size="12" class="shrink-0" />
-            {{ group.label }}
-            <span>{{ group.items.length }}</span>
-          </p>
-          <button
-            v-for="item in group.items"
-            :key="item.asset.id"
-            class="mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors"
-            :class="selectedAssetId === item.asset.id ? 'bg-cyan-500/10 text-cyan-400' : 'text-text-secondary hover:bg-app-bg'"
-            @click="selectedAssetId = item.asset.id"
-          >
-            <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? '缺参考图' : '参考图齐全'" />
-            <span class="min-w-0 flex-1 truncate">{{ item.asset.name }}</span>
-            <span class="shrink-0 text-[11px] text-text-muted">{{ item.asset.variants.length }}</span>
-          </button>
-        </template>
-        <p v-if="!visibleAssets.length" class="px-2 py-4 text-xs text-text-muted">{{ !workAssets.length ? '本章暂无资产' : '全部资产都已有参考图' }}</p>
+        <button
+          v-for="item in activeGroup.items"
+          :key="item.asset.id"
+          class="mb-0.5 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors"
+          :class="selectedAssetId === item.asset.id ? 'bg-cyan-500/10 text-cyan-400' : 'text-text-secondary hover:bg-app-bg'"
+          @click="selectedAssetId = item.asset.id"
+        >
+          <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? '缺参考图' : '参考图齐全'" />
+          <span class="min-w-0 flex-1 truncate">{{ item.asset.name }}</span>
+          <span class="shrink-0 text-[11px] text-text-muted">{{ item.asset.variants.length }}</span>
+        </button>
+        <p v-if="!activeGroup.items.length" class="px-2 py-4 text-xs text-text-muted">{{ !activeGroup.total ? `暂无${activeGroup.label}资产` : `本类资产都已生成参考图` }}</p>
+        </div>
       </aside>
 
       <div v-if="selectedItem" class="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <!-- 资产头：类型图标 + 名称 + 状态数 -->
-        <div class="flex shrink-0 items-center gap-2 border-b border-border-subtle px-4 py-2.5">
+        <!--
+          资产头：类型图标 + 名称 + **视觉状态 tab 跟在同一行**（不再独占一行 —— 省掉一整条横带）。
+          🔴 行高**固定** `h-10`、tab 高度压在 `h-6`：有没有 tab 这一条都一样高，
+          不能因为多出一排 tab 就把中栏顶下去（用户实报「有 tab 比没 tab 高一些」）。
+          名称定宽不参与挤压，多出来的宽度全给 tab 并横向滚动；只有一个状态时没有 tab，改显状态数。
+        -->
+        <div class="flex h-10 shrink-0 items-center gap-2 overflow-hidden border-b border-border-subtle px-4">
           <component :is="typeIcon(selectedItem.asset.type)" :size="16" class="shrink-0 text-text-muted" />
-          <h3 class="min-w-0 truncate text-sm font-medium text-text-primary">{{ selectedItem.asset.name }}</h3>
-          <span class="shrink-0 text-xs text-text-muted">{{ selectedItem.asset.variants.length }} 个视觉状态</span>
-        </div>
+          <h3 class="min-w-0 max-w-[15rem] shrink-0 truncate text-sm font-medium text-text-primary">{{ selectedItem.asset.name }}</h3>
 
-        <!-- 视觉状态 tab：多状态时 tab 切换（不上下滚动）；状态点 = 是否已有生成图 -->
-        <div v-if="selectedItem.asset.variants.length > 1" class="custom-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle px-4 py-2">
-          <button
-            v-for="variant in selectedItem.asset.variants"
-            :key="variant.id"
-            class="flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors"
-            :class="selectedVariant?.id === variant.id ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-app-bg hover:text-text-secondary'"
-            @click="selectedVariantId = variant.id"
-          >
-            <LoaderCircle v-if="promptBusyIds.has(variant.id) || genBusyIds.has(variant.id)" :size="12" class="shrink-0 animate-spin text-cyan-400" />
-            <span
-              v-else
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :class="(variant.generatedImageIds ?? []).length ? 'bg-emerald-400' : 'bg-amber-400'"
-              :title="(variant.generatedImageIds ?? []).length ? '已有生成图' : '缺生成图'"
-            />
-            <span class="max-w-40 truncate">{{ variant.name }}</span>
-          </button>
+          <template v-if="selectedItem.asset.variants.length > 1">
+            <span class="h-4 w-px shrink-0 bg-border-subtle" />
+            <!-- 状态点 = 是否已有生成图；切换只换下面这张卡片，状态本身不作为独立一行 -->
+            <div class="custom-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+              <button
+                v-for="variant in selectedItem.asset.variants"
+                :key="variant.id"
+                class="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-[11px] leading-none transition-colors"
+                :class="selectedVariant?.id === variant.id ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-app-bg hover:text-text-secondary'"
+                @click="selectedVariantId = variant.id"
+              >
+                <LoaderCircle v-if="promptBusyIds.has(variant.id) || genBusyIds.has(variant.id)" :size="10" class="shrink-0 animate-spin text-cyan-400" />
+                <span
+                  v-else
+                  class="h-1 w-1 shrink-0 rounded-full"
+                  :class="(variant.generatedImageIds ?? []).length ? 'bg-emerald-400' : 'bg-amber-400'"
+                  :title="(variant.generatedImageIds ?? []).length ? '已有生成图' : '缺生成图'"
+                />
+                <span class="max-w-40 truncate">{{ variant.name }}</span>
+              </button>
+            </div>
+          </template>
+          <span v-else class="shrink-0 text-xs text-text-muted">{{ selectedItem.asset.variants.length }} 个视觉状态</span>
+
+          <!--
+            右侧工具（用户指定的位置：资产头这一行的最右）：
+            ① 「+ 机位图」只对**场景**出现 —— 机位图已改为用户自己判断要不要建，程序不再机械补建；
+            ② 「生图配置」按**当前资产类型**打开配置（三类各一套模型 / 比例 / 共用属性 / 版式）。
+          -->
+          <div class="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              v-if="selectedItem.asset.type === 'scene'"
+              class="secondary-button h-7 gap-1 px-2 text-[11px]"
+              title="为这个场景新增一个「机位图」视觉状态：3×3 九宫格机位资料图，不参与分镜画面；提示词可一键填入默认文本"
+              @click="requestCameraSheet(selectedItem.asset)"
+            >
+              <LayoutGrid :size="12" class="shrink-0" />
+              机位图
+            </button>
+            <button
+              class="secondary-button h-7 gap-1 px-2 text-[11px]"
+              :title="`生图配置：${typeLabelOf(selectedItem.asset.type)}单独的模型 / 比例 / 共用属性 / 版式`"
+              @click="configDrawerVisible = true"
+            >
+              <Settings2 :size="12" class="shrink-0" />
+              生图配置
+            </button>
+          </div>
         </div>
 
         <!-- 当前视觉状态卡片（单卡片展示，随 tab 切换） -->
@@ -172,6 +204,7 @@
       v-model="configDrawerVisible"
       :image-models="imageModels"
       :config="assetGenConfig"
+      :initial-type="selectedItem?.asset.type"
       @save="saveGenConfig"
     />
 
@@ -255,11 +288,12 @@
 /**
  * 长篇章节资产生图工作台：批量/单条提示词生成 + 批量/单张参考图生图 + 本地上传 + 资产库选图。
  * 数据（assets / assetGenConfig，含资产生图自己的共用属性）由父组件传入并回写持久化；本组件只编排交互。
- * 资产生图的共用属性存在 assetGenConfig.sharedBlocks，与分镜绘图配置的 imageGenConfig.sharedBlocks 不是同一份。
+ * 资产生图的共用属性存在 `assetGenConfig.byType[type].sharedBlocks`（**按类型各一份**），
+ * 与分镜绘图配置的 imageGenConfig.sharedBlocks 不是同一份。
  * 右侧视觉状态多状态时以 tab 切换展示，单卡片不再上下滚动。
  */
 import { computed, nextTick, reactive, ref, toRaw, watch } from 'vue'
-import { Boxes, Check, Copy, Eraser, LayoutGrid, LoaderCircle, MapPin, Package, UserRound, X } from 'lucide-vue-next'
+import { Boxes, Check, Copy, Eraser, LayoutGrid, LoaderCircle, MapPin, Package, Settings2, UserRound, X } from 'lucide-vue-next'
 import AssetVariantCard from './AssetVariantCard.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import AssetPromptGenerateModal, { type AssetPromptRetryPayload, type AssetPromptRunItem, type AssetPromptRunResult } from './AssetPromptGenerateModal.vue'
@@ -277,9 +311,10 @@ import { buildOverwriteActiveSlotPatch, resolveActiveGenSlot, slotAttachShared }
 import { buildAssetPromptPrompt, buildSingleAssetPrompt, buildStyleContext, buildTargetList, generateAssetPrompts, rewriteAssetPrompt, type AssetPromptTarget } from '@comic/services/assetPromptService'
 import { AssetPromptParseError, describeParseFailure, parseAssetPromptResponse, type AssetPromptParseDiagnostics } from '@comic/services/assetPromptParser'
 import type { AssetUsageIndex } from '@comic/services/assetUsageService'
-import { auditSceneRefSheetNeeds, formatSceneRefSheetReasons } from '@comic/services/sceneRefSheetNeeds'
 import { resolveLayoutPrompt } from '@comic/services/assetLayoutSpecs'
-import type { AssetGenConfig, GenPromptSlot, LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectChapterAsset, LongProjectStoryboardPanel, ModelConfig, PromptTemplate } from '@comic/types'
+import { ASSET_GEN_TYPE_FIELDS, resolveTypeGenConfig } from '@comic/services/assetTypeGenConfig'
+import { isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
+import type { AssetGenConfig, AssetTypeGenConfig, GenPromptSlot, LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectChapterAsset, ModelConfig, PromptTemplate } from '@comic/types'
 
 interface Props {
   /** 本章涉及的资产（已按章节引用过滤出相关 variants） */
@@ -309,8 +344,6 @@ interface Props {
    * 返回 Promise 让弹窗能 await 写库完成后再显示「已填充」（避免假保存提示）。
    */
   applyVariantPatches?: (payloads: Array<{ assetId: string; variantId: string; patch: Partial<LongProjectAssetVariant> }>) => Promise<void>
-  /** 本章分镜：场景机位图触发条件（出镜页数 / 机位变化）判定用。 */
-  panels?: LongProjectStoryboardPanel[]
 }
 
 const props = defineProps<Props>()
@@ -325,8 +358,8 @@ const emit = defineEmits<{
   (e: 'link-chapter', payload: { asset: LongProjectAsset; variant: LongProjectAssetVariant }): void
   /** 移出本章：只删本章引用条目，不动原章节的图。 */
   (e: 'detach-chapter', payload: { asset: LongProjectAsset; variant: LongProjectAssetVariant }): void
-  /** 为命中机位图触发条件的场景补建「机位图」视觉状态（写库由容器一次提交）。 */
-  (e: 'add-ref-sheet-variants', assetIds: string[]): void
+  /** 手动为某个场景新建「机位图」视觉状态（写库由容器一次提交）。 */
+  (e: 'create-camera-sheet', assetId: string): void
 }>()
 
 const toast = useToast()
@@ -368,25 +401,39 @@ const workAssets = computed(() => props.assets.map((asset) => ({
   missing: asset.variants.some((variant) => !effectiveVariantRefImages(variant).length),
 })))
 const visibleAssets = computed(() => filterMissing.value ? workAssets.value.filter((item) => item.missing) : workAssets.value)
-/** 左列表按类型分组（人物 → 场景 → 道具），顺序由 assets 入参决定（PanelGenAssetTab 已按提取顺序排好）。 */
-const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => ({ ...meta, items: visibleAssets.value.filter((item) => item.asset.type === meta.type) })))
+/**
+ * 左列表按类型分组（人物 → 场景 → 道具）。
+ * `total` = 该类型的真实条数（**不受「缺图」筛选影响**，tab 上的数字要稳定），
+ * `items` = 按筛选后的条目 —— 两者分开，勾上「缺图」时 tab 数字不会跟着变 0。
+ */
+const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => {
+  const all = workAssets.value.filter((item) => item.asset.type === meta.type)
+  return {
+    ...meta,
+    total: all.length,
+    items: filterMissing.value ? all.filter((item) => item.missing) : all,
+  }
+}))
+
+/** 左列表当前类型 tab：只显示这一类的资产（不再竖着堆三段）。 */
+const activeType = ref<LongProjectAsset['type']>(props.assets[0]?.type ?? 'character')
+const activeGroup = computed(() => visibleGroups.value.find((group) => group.type === activeType.value) ?? visibleGroups.value[0])
+
+/** 切类型：列表换类的同时把选中项落到该类第一条，中栏不会停在一个已经看不见的资产上。 */
+function selectType(type: LongProjectAsset['type']) {
+  activeType.value = type
+  const first = visibleGroups.value.find((group) => group.type === type)?.items[0]
+  if (first) selectedAssetId.value = first.asset.id
+}
 
 /**
- * 场景机位图需求：出镜 ≥2 页 / 跨章复用 / 场景内机位变化这三条触发条件在模板层拿不到
- * （提取发生在分镜之前，状态清单里也没有页数与章节引用），只能由程序机械判定。
+ * 手动新建机位图：**由用户判断**这个场景要不要一份 3×3 九宫格机位资料图
+ * （原来的「出镜 ≥2 页 / 跨章复用 / 机位变化」机械判定已删除）。
+ * 真正落库在容器里做（它才有 `mutateLongProjectData`），这里只发事件。
  */
-const refSheetNeeds = computed(() => auditSceneRefSheetNeeds({
-  assets: props.assets,
-  panels: props.panels ?? [],
-  chapterAssets: props.chapterAssets,
-  chapterId: props.chapterId,
-}))
-/** 命中触发条件、但还没有「机位图」状态的场景（= 待补建）。 */
-const refSheetPending = computed(() => refSheetNeeds.value.filter((need) => !need.hasRefSheetVariant))
-const refSheetPendingHint = computed(() => refSheetPending.value
-  .map((need) => `${need.assetName}（${formatSceneRefSheetReasons(need.reasons)}）`)
-  .join('；'))
-const refSheetPendingTitle = computed(() => `下列场景满足机位图触发条件，点击为它们各补建一个「机位图」视觉状态（3×3 九宫格）：\n${refSheetPendingHint.value}`)
+function requestCameraSheet(asset: LongProjectAsset) {
+  emit('create-camera-sheet', asset.id)
+}
 const selectedItem = computed(() => workAssets.value.find((item) => item.asset.id === selectedAssetId.value) ?? visibleAssets.value[0] ?? null)
 /** 当前选中的视觉状态（id 失效或未选时回退第一个）。 */
 const selectedVariant = computed(() => {
@@ -395,6 +442,17 @@ const selectedVariant = computed(() => {
 })
 // 切换资产（含筛选导致回退）时重置视觉状态选中
 watch(() => selectedItem.value?.asset.id, () => { selectedVariantId.value = null })
+
+/**
+ * tab 与选中项互相对齐（两边都由「当前在看哪条资产」驱动，任一侧变化都要把另一侧拉过去）：
+ * - 外部跳转（分镜页「缺参考图」等入口写入 selectedAssetId）→ tab 切到该资产所属类型；
+ * - 章节切换 / 筛选后当前 tab 变空 → 落到第一个有内容的类型，不留一个空列表。
+ */
+watch(() => selectedItem.value?.asset.type, (type) => { if (type) activeType.value = type })
+watch(() => props.assets, () => {
+  if (visibleGroups.value.find((group) => group.type === activeType.value)?.total) return
+  activeType.value = visibleGroups.value.find((group) => group.total)?.type ?? 'character'
+}, { immediate: true })
 
 /**
  * 该资产的**原章节**：最早出现它的章节（`sourceChapterIds[0]`）。
@@ -442,15 +500,40 @@ watch(() => props.focusTarget, async (target) => {
   selectedVariantId.value = target.variantId ?? null
 }, { immediate: true })
 const assetPromptTemplates = computed(() => props.templates.filter((t) => t.type === 'asset-prompt').sort((a, b) => a.sortOrder - b.sortOrder))
-/** 资产生图自己的共用属性（与分镜绘图配置的 sharedBlocks 无关）。 */
-const assetSharedBlocks = computed(() => props.assetGenConfig?.sharedBlocks ?? [])
-const styleContext = computed(() => buildStyleContext(assetSharedBlocks.value, props.paintingStyle ?? ''))
-const currentImageModel = computed(() => props.imageModels.find((m) => m.id === props.assetGenConfig?.imageModelId))
+/**
+ * **按资产类型分开的生图配置**：人物 / 场景 / 道具各有一套模型、比例、分辨率、质量、共用属性、版式。
+ * 老项目没有 `byType` 时由 `resolveTypeGenConfig` 回落到旧的扁平字段（升级后行为不变）。
+ */
+function typeGenConfig(type: LongProjectAssetType): AssetTypeGenConfig {
+  return resolveTypeGenConfig(props.assetGenConfig, type)
+}
+/** 某类型的共用属性块（共用属性随类型分开）。 */
+function sharedBlocksOf(type: LongProjectAssetType) {
+  return typeGenConfig(type).sharedBlocks ?? []
+}
+/** 某类型的生图模型（三类可以选不同模型；没有配就是 undefined）。 */
+function imageModelOf(type: LongProjectAssetType) {
+  return props.imageModels.find((model) => model.id === typeGenConfig(type).imageModelId)
+}
+/** 类型的中文名（按钮 tooltip / 提示文案用）。 */
+function typeLabelOf(type: LongProjectAssetType): string {
+  return ASSET_GEN_TYPE_FIELDS.find((field) => field.type === type)?.label ?? '资产'
+}
+/** 风格上下文（写提示词时的画风约束）：按当前选中资产的类型取共用属性。 */
+const styleContext = computed(() => buildStyleContext(sharedBlocksOf(selectedItem.value?.asset.type ?? 'character'), props.paintingStyle ?? ''))
 /** 资产图选择弹窗数据源：项目全部资产。 */
 const pickerAssets = computed(() => props.allAssets ?? props.assets)
 /** 提示词生成目标：全部视觉状态（批量始终全部重新生成，覆盖已有提示词）。 */
 const allPromptTargets = computed<AssetPromptTarget[]>(() => props.assets
-  .map((asset) => ({ asset, variants: asset.variants }))
+  .map((asset) => ({
+    asset,
+    /**
+     * 机位图状态（用户手动新建）**不参与批量提示词**：它的九宫格版式就写在提示词正文里，
+     * 而 `asset-prompt` 模板只写空间字段 —— 重跑会把九宫格规则冲成一段普通空间描述。
+     * 想改它就在卡片里手改，或清空后点「填入机位提示词」。生图照常可以批量。
+     */
+    variants: asset.variants.filter((variant) => !isCameraSheetVariant(variant.name)),
+  }))
   .filter((item) => item.variants.length))
 const totalVariantCount = computed(() => allPromptTargets.value.reduce((count, item) => count + item.variants.length, 0))
 /** 有可生成目标：本章存在任一视觉状态即可（含全部重写场景），不再因「都有提示词」而禁用。 */
@@ -463,6 +546,16 @@ const genTargets = computed(() => props.assets.flatMap((asset) => asset.variants
 const hasGenTargets = computed(() => genTargets.value.length > 0)
 
 // ========== 提示词 ==========
+/**
+ * 「目标生图模型」变量：三类配置各有自己的模型，而批量提示词可能一次跨三类。
+ * 这里取**首个目标所属类型**的模型名（它只影响措辞取向，不参与最终拼接），
+ * 逐条模式则按每条自己的类型取（见 buildPromptItems）。
+ */
+const promptTargetModelName = computed(() => {
+  const first = allPromptTargets.value[0]
+  return first ? imageModelOf(first.asset.type)?.name : undefined
+})
+
 /** 构建批量提示词生成用的最终 prompt（供弹窗预览，按所选发送方式取形态；只按模板内容拼）。 */
 function buildPromptPreview(template: PromptTemplate, sendMode?: 'once' | 'per-item'): string {
   // 逐条发送：预览首个目标的单条拼装提示词（结果直接取全文回填，不解析）
@@ -474,7 +567,7 @@ function buildPromptPreview(template: PromptTemplate, sendMode?: 'once' | 'per-i
       variant: toRaw(first.variant),
       currentPrompt: first.variant.imagePrompt,
       styleContext: styleContext.value,
-      targetImageModel: currentImageModel.value?.name,
+      targetImageModel: promptTargetModelName.value,
       templateContent: template.content,
     })
   }
@@ -483,7 +576,7 @@ function buildPromptPreview(template: PromptTemplate, sendMode?: 'once' | 'per-i
     templateContent: template.content,
     targets: allPromptTargets.value.map(({ asset, variants }) => ({ asset: toRaw(asset), variants: variants.map(toRaw) })),
     styleContext: styleContext.value,
-    targetImageModel: currentImageModel.value?.name,
+    targetImageModel: promptTargetModelName.value,
   })
 }
 
@@ -532,7 +625,7 @@ function buildPromptItems(template: PromptTemplate): Array<AssetPromptRunItem & 
       variant: toRaw(variant),
       currentPrompt: variant.imagePrompt,
       styleContext: styleContext.value,
-      targetImageModel: currentImageModel.value?.name,
+      targetImageModel: promptTargetModelName.value,
       templateContent: template.content,
     }),
   })))
@@ -571,7 +664,7 @@ async function runPerItemPrompts(
           variant: toRaw(variant),
           currentPrompt: variant.imagePrompt,
           styleContext: styleContext.value,
-          targetImageModel: currentImageModel.value?.name,
+          targetImageModel: promptTargetModelName.value,
           templateContent: context.template.content,
         })
         const imagePrompt = await rewriteAssetPrompt({ model: context.model, asset: toRaw(asset), variant: toRaw(variant), prompt })
@@ -626,7 +719,7 @@ async function runBatchPrompts(options: BatchPromptOptions & { perItemPrompts?: 
           template: context.template,
           targets: sendTargets,
           styleContext: styleContext.value,
-          targetImageModel: currentImageModel.value?.name,
+          targetImageModel: promptTargetModelName.value,
           prompt: options.prompt,
         })
         reportItemProgress('batch-once', 'done', {
@@ -703,7 +796,7 @@ async function retryFailedPrompts(payload?: AssetPromptRetryPayload) {
           template: run.template,
           targets: run.targets.map(({ asset, variants }) => ({ asset: toRaw(asset), variants: variants.map(toRaw) })),
           styleContext: styleContext.value,
-          targetImageModel: currentImageModel.value?.name,
+          targetImageModel: promptTargetModelName.value,
           prompt: payload?.prompt ?? run.prompt,
         })
         reportItemProgress('batch-once', 'done', {
@@ -777,7 +870,7 @@ async function savePromptResults(results: AssetPromptRunResult[]): Promise<void>
 
 /** 持久化本次使用的模型/模板为项目默认。 */
 function saveGenConfigSelection(options: BatchPromptOptions) {
-  emit('update:gen-config', { ...(props.assetGenConfig ?? defaultGenConfig()), promptModelId: options.modelId, promptTemplateId: options.templateId })
+  emit('update:gen-config', { ...(props.assetGenConfig ?? {}), promptModelId: options.modelId, promptTemplateId: options.templateId })
 }
 
 // ========== 外部 AI 代跑（仅一次性发送）：复制提示词 → 外部生成 → 导入解析回填 ==========
@@ -867,7 +960,7 @@ function buildRewritePreview(template: PromptTemplate): string {
     variant: toRaw(target.variant),
     currentPrompt: target.variant.imagePrompt,
     styleContext: styleContext.value,
-    targetImageModel: currentImageModel.value?.name,
+    targetImageModel: promptTargetModelName.value,
     templateContent: template.content,
   })
 }
@@ -891,7 +984,7 @@ async function runRewritePrompt(options: { modelId: string; templateId?: string;
       prompt: options.prompt,
     })
     emit('update:asset', { assetId: target.asset.id, variantId: target.variant.id, patch: buildOverwriteActiveSlotPatch(target.variant, prompt) })
-    emit('update:gen-config', { ...(props.assetGenConfig ?? defaultGenConfig()), promptModelId: options.modelId, promptTemplateId: options.templateId })
+    emit('update:gen-config', { ...(props.assetGenConfig ?? {}), promptModelId: options.modelId, promptTemplateId: options.templateId })
     toast.success('提示词已生成')
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '提示词生成失败')
@@ -944,8 +1037,9 @@ function activeGenSlot(variant: LongProjectAssetVariant): GenPromptSlot {
  * 或把外貌细节当结构约束丢掉。标签由 `assetSectionTitles` 统一产出。
  * 注意**只有标题行套【】**：共用属性块里的图号行（`图1、图2 = 绘画风格。`）是一句归属陈述，不套。
  *
- * 版式按 `asset.type` 取（`assetGenConfig.layoutPrompts` 三段之一），空则不拼；
- * 场景的「机位图」状态由 `resolveLayoutPrompt` 直接跳过（那条的九宫格版式写在提示词正文里）。
+ * **整套配置按 `asset.type` 取**（`assetGenConfig.byType[type]`）：共用属性、版式、模型、比例各类型互不影响，
+ * 所以「人物拼人物那一套、场景拼场景那一套」。版式空则不拼；
+ * 场景的「机位图」状态由 `resolveLayoutPrompt` 直接跳过（那条的九宫格版式写在它自己的绘画提示词里）。
  *
  * **参考描述**（`variant.referenceNote`）：用户在选图弹窗里手写的「这几张图怎么用」，
  * 紧贴共用属性之后（用户指定的位置）。图号由弹窗「插入图号」按确认后的最终数组算好，
@@ -958,8 +1052,9 @@ function activeGenSlot(variant: LongProjectAssetVariant): GenPromptSlot {
 function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectAssetType): string {
   const slot = activeGenSlot(variant)
   const attachShared = slotAttachShared(slot)
-  const front = attachShared ? buildSharedBlockSection(assetSharedBlocks.value, 'front') : ''
-  const back = attachShared ? buildSharedBlockSection(assetSharedBlocks.value, 'back') : ''
+  const sharedBlocks = sharedBlocksOf(type)
+  const front = attachShared ? buildSharedBlockSection(sharedBlocks, 'front') : ''
+  const back = attachShared ? buildSharedBlockSection(sharedBlocks, 'back') : ''
   // 参考描述（状态级手写）紧贴共用属性之后；它说明的是「本状态的参考图怎么用」，
   // 本状态自己的图即使关掉共用属性也照样发送，所以**不受 attachShared 影响**。
   const refNote = buildRefNoteSection(variant.referenceNote, type)
@@ -977,16 +1072,17 @@ function sectionWithTitle(body: string | undefined | null, title: string): strin
 
 /** 单张生成：用户上传的参考图作为参数发给模型，结果按比例进入生成预览区。 */
 async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetVariant) {
-  const model = currentImageModel.value
-  if (!model) { toast.error('请先在「生图配置」中选择生图模型'); configDrawerVisible.value = true; return }
+  // 模型 / 比例 / 分辨率 / 质量都取**这个资产类型**的那一套
+  const config = typeGenConfig(asset.type)
+  const model = imageModelOf(asset.type)
+  if (!model) { toast.error(`请先在「生图配置 · ${typeLabelOf(asset.type)}」中选择生图模型`); configDrawerVisible.value = true; return }
   if (!activeGenSlot(variant).text?.trim()) { toast.error('请先生成或填写绘画提示词'); return }
   genBusyIds.add(variant.id)
   try {
-    const config = props.assetGenConfig ?? defaultGenConfig()
     const result = await imageGenerationService.generateWithModel(
       model,
       composeAssetPrompt(variant, asset.type),
-      genRefImages(variant),
+      genRefImages(variant, asset.type),
       config.aspectRatio,
       config.resolution,
       config.quality ?? '',
@@ -1001,23 +1097,34 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
   }
 }
 
-/** 批量生图：串行执行（保证风格稳定与 API 稳定性），结果进入各状态的生成预览区。 */
+/**
+ * 批量生图：串行执行（保证风格稳定与 API 稳定性），结果进入各状态的生成预览区。
+ *
+ * 三类资产可以配不同的模型与比例 —— 所以**模型与参数在循环内按 `asset.type` 现取**，
+ * 不能像以前那样在循环外取一次（那会让场景/道具套用人物的模型）。
+ */
 async function runBatchGen() {
   if (batchBusy.value || !hasGenTargets.value) return
-  const model = currentImageModel.value
-  if (!model) { toast.error('请先在「生图配置」中选择生图模型'); configDrawerVisible.value = true; return }
+  // 开跑前先检查：所有待生图类型都必须配好模型，缺哪个直接点名（不要跑到一半才失败）
+  const missingTypes = [...new Set(genTargets.value.map(({ asset }) => asset.type))]
+    .filter((type) => !imageModelOf(type))
+  if (missingTypes.length) {
+    toast.error(`请先在「生图配置」中为 ${missingTypes.map(typeLabelOf).join(' / ')} 选择生图模型`)
+    configDrawerVisible.value = true
+    return
+  }
   batchBusy.value = true
   batchDone.value = 0
   batchTotal.value = genTargets.value.length
-  const config = props.assetGenConfig ?? defaultGenConfig()
   let failed = 0
   for (const { asset, variant } of genTargets.value) {
     genBusyIds.add(variant.id)
     try {
+      const config = typeGenConfig(asset.type)
       const result = await imageGenerationService.generateWithModel(
-        model,
+        imageModelOf(asset.type)!,
         composeAssetPrompt(variant, asset.type),
-        genRefImages(variant),
+        genRefImages(variant, asset.type),
         config.aspectRatio,
         config.resolution,
         config.quality ?? '',
@@ -1042,23 +1149,27 @@ async function runBatchGen() {
  * 2. 这个视觉状态自己上传的参考图接在后面。
  * 「插入最后」的共用属性不参与取图。
  */
-function genRefImages(variant: LongProjectAssetVariant): string[] {
+function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetType): string[] {
   // 关掉「拼接共用属性」时共用属性图也不发，本状态上传图直接从「图1」起（与卡片角标同一口径）。
-  const shared = slotAttachShared(activeGenSlot(variant)) ? getSharedRefImages(assetSharedBlocks.value) : []
+  const shared = slotAttachShared(activeGenSlot(variant)) ? getSharedRefImages(sharedBlocksOf(type)) : []
   return [...shared, ...variant.referenceImageIds]
 }
 
-/** 共用属性参考图张数：本状态上传图的图号从这之后续编（图 sharedRefImageCount+1 起）。 */
-const sharedRefImageCount = computed(() => getSharedRefImages(assetSharedBlocks.value).length)
+/** 共用属性参考图张数（按当前资产的类型）：本状态上传图的图号从这之后续编（图 N+1 起）。 */
+const sharedRefImageCount = computed(() => {
+  const type = selectedItem.value?.asset.type
+  return type ? getSharedRefImages(sharedBlocksOf(type)).length : 0
+})
 
 /**
  * 选图弹窗的图号起点：与 `genRefImages` 同口径 —— 关掉「拼接共用属性」时共用属性图不发，
  * 本状态的图从「图1」起。弹窗靠它把选中图片的图号算给「插入图号」按钮。
  */
 const pickerBaseImageCount = computed(() => {
-  const variant = pickerTarget.value?.variant
-  if (!variant) return 0
-  return slotAttachShared(activeGenSlot(variant)) ? sharedRefImageCount.value : 0
+  const target = pickerTarget.value
+  if (!target) return 0
+  if (!slotAttachShared(activeGenSlot(target.variant))) return 0
+  return getSharedRefImages(sharedBlocksOf(target.asset.type)).length
 })
 
 /** 保存生图配置。 */
@@ -1090,10 +1201,6 @@ async function copyPromptModalText() {
   } catch {
     toast.error('复制失败，请手动选择文本复制')
   }
-}
-
-function defaultGenConfig(): AssetGenConfig {
-  return { imageModelId: '', aspectRatio: '', resolution: '', quality: '', sharedBlocks: [], concurrency: 1 }
 }
 
 // ========== 参考图与生成预览管理 ==========
@@ -1263,6 +1370,11 @@ defineExpose({
   hasGenTargets,
   openPromptModal: () => { promptModalVisible.value = true },
   openConfigDrawer: () => { configDrawerVisible.value = true },
+  /** 外部（新增机位图状态后）直接定位到某个视觉状态：切资产会重置选中，所以要等一拍再落 variant。 */
+  selectVariant: (assetId: string, variantId: string) => {
+    selectedAssetId.value = assetId
+    nextTick(() => { selectedVariantId.value = variantId })
+  },
   runBatchGen,
 })
 </script>

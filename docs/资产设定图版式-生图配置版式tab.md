@@ -1,14 +1,18 @@
 # 资产设定图版式 · 生图配置「版式」tab
 
 > 配套改动（2026-10-06）：`asset-prompt` 模板瘦身为「只写主体自身的样子」，版式搬到
-> **资产生图配置 → 「版式」tab**，按资产类型三段维护、生图前拼接。
+> **资产生图配置 → 「版式」tab**，按资产类型维护、生图前拼接。
 > 文本本体在 `src/modules/comic/services/assetLayoutSpecs.ts` 的 `RECOMMENDED_LAYOUT_SPECS`。
+>
+> **2026-10-25 变更**：生图配置改为**按资产类型分开**（`AssetGenConfig.byType`），
+> 抽屉第一层先选「人物 / 场景 / 道具」，再进「版式」→ **只有一个输入框**（当前类型的版式）。
+> 想快速同步，用抽屉顶部「同步到 场景 / 道具」（整份配置深拷贝）。本文档里的「三个输入框」描述已过时。
 
 ## 位置与用法
 
 资产 tab → **生图工作台** → 生图配置抽屉 → **「版式」tab**（第三个 tab）。
 
-- 三个输入框：**人物 / 场景 / 道具**，各自一段版式文本。
+- **先选类型、再进「版式」**：一个输入框，内容只属于当前类型（2026-10-25 起）。
 - **留空 = 该类型不拼接版式**（输入框占位符有这句提示）。
 - **首次打开抽屉（配置里从未有过版式）会自动预填推荐版式**，可见可改；已配置过则一律以你的值为准，清空后不会被悄悄填回来。
 - 随「保存配置」一起落库；**改版式不必重跑提示词**，下次生图自动生效。
@@ -46,7 +50,7 @@
 
 ## 三条口径（别踩）
 
-- **机位图是唯一例外**：状态名含「机位图」时，场景版式**自动跳过**（`resolveLayoutPrompt` 里判的），因为那一条的 3×3 九宫格版式由 `asset-prompt` 模板写在提示词正文里。两种版式同时拼会互相打架。
+- **机位图是唯一例外**：状态名含「机位图」时，场景版式**自动跳过**（`resolveLayoutPrompt` 里按 `isCameraSheetVariant` 判的），因为那一条的 3×3 九宫格版式写在**它自己的绘画提示词**里（模板已不再输出，见 `services/cameraSheetSpec.ts` 的默认文本）。两种版式同时拼会互相打架。
 - **图号不受影响**：版式是纯文字，不挂参考图、不参与 `getSharedRefImages`。这也是它优于「按类型过滤共用属性块」的关键 —— 那种做法会让同一块的图号在不同类型下不同，文字里的「图N」与实际发送的图就会错位。
 - **分镜侧没有这个字段**：`layoutPrompts` 只存在于 `AssetGenConfig`，`composeFinalPrompt` 不读它；分镜绘图配置抽屉也不显示「版式」tab。
 
@@ -58,4 +62,4 @@
 |---|---|
 | 改推荐版式文本 | `assetLayoutSpecs.ts` 的 `RECOMMENDED_LAYOUT_SPECS` + `tests/features/assetLayoutSpecs.test.ts`（人物「脸只出现一次」那组断言） |
 | 改「模板不写版式」的分工声明 | `promptTemplateRegistry.ts` **三处同改**：【与共用属性、版式的分工】／`ASSET_PROMPT_FORMAT` 格式段／`description` + 测试断言 |
-| 改机位图判定 | `services/sceneRefSheetNeeds.ts` 的 `REF_SHEET_VARIANT_NAME`（两处共用同一常量，不要新写字符串） |
+| 改机位图默认提示词 / 名称判定 | `services/cameraSheetSpec.ts`（`CAMERA_SHEET_DEFAULT_PROMPT` / `isCameraSheetVariant`，模板侧已零依赖，不要新写字符串） |

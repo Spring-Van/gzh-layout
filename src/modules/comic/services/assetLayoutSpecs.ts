@@ -15,13 +15,16 @@
  * 这是它优于「按类型过滤共用属性块」的关键：按类型分段**不会**造成
  * 「文字里的图N 与实际发送的图错位」。
  *
- * ⚠️ **机位图是唯一例外**：状态名含「机位图」时，九宫格版式由 `asset-prompt` 模板在提示词正文里
- * 输出（见 `REF_SHEET_VARIANT_NAME`），本模块的 `resolveLayoutPrompt` 会返回空串跳过场景版式，
- * 避免两种版式同时拼上去打架。这也是本文件要 import 那个常量的唯一原因。
+ * ⚠️ **机位图是唯一例外**：状态名含「机位图」时，九宫格版式写在**该状态自己的绘画提示词**里
+ * （用户手写或点「填入默认机位提示词」写入，见 `cameraSheetSpec`），`resolveLayoutPrompt` 会返回空串
+ * 跳过场景版式，避免两种版式同时拼上去打架。这也是本文件要 import 那个判定函数的唯一原因。
+ *
+ * ⚠️ **2026-10-25 起配置按资产类型分开**（`AssetGenConfig.byType`）：本文件读的是
+ * `byType[type].layoutPrompt`（单段），老项目的 `layoutPrompts[type]` 仍作回落。
  */
 
 import type { LongProjectAssetType, AssetGenConfig } from '@comic/types'
-import { REF_SHEET_VARIANT_NAME } from './sceneRefSheetNeeds'
+import { isCameraSheetVariant } from './cameraSheetSpec'
 
 /**
  * 推荐版式文本（新建底稿）。
@@ -60,22 +63,25 @@ export const LAYOUT_SPEC_FIELDS: ReadonlyArray<{
  * 取某资产类型该拼的版式文本。
  *
  * 两条例外都在函数里做（而不是靠调用方自觉）：
- * 1. **机位图豁免**：状态名含「机位图」时返回空串，因为那一条的九宫格版式由 `asset-prompt`
- *    模板写在提示词正文里，再拼上空间全景版式会互相打架；
- * 2. **从未配置的兜底**：`layoutPrompts` 字段缺失（旧项目）时用推荐版式，避免升级即静默丢版式；
+ * 1. **机位图豁免**：状态名含「机位图」时返回空串，因为那一条的九宫格版式写在它自己的
+ *    绘画提示词里（`cameraSheetSpec.CAMERA_SHEET_DEFAULT_PROMPT`），再拼空间全景版式会互相打架；
+ * 2. **从未配置的兜底**：新结构下 `byType[type].layoutPrompt` 为 `undefined`、旧结构下
+ *    `layoutPrompts` 字段缺失（老项目）时用推荐版式，避免升级即静默丢版式；
  *    字段存在时**完全以用户值为准**（空串 = 主动清空，不再兜底）。
  *
- * @param config - 资产生图配置（读它的 `layoutPrompts`）
+ * @param config - 资产生图配置（优先读 `byType[type].layoutPrompt`，回落 `layoutPrompts[type]`）
  * @param type - 资产类型
  * @param variantName - 视觉状态名（用于机位图判定）
  * @returns 该拼的版式文本；命中豁免或用户清空时返回空串（调用方按空串跳过拼接）
  */
 export function resolveLayoutPrompt(
-  config: Pick<AssetGenConfig, 'layoutPrompts'> | undefined | null,
+  config: Pick<AssetGenConfig, 'byType' | 'layoutPrompts'> | undefined | null,
   type: LongProjectAssetType,
   variantName?: string,
 ): string {
-  if (type === 'scene' && (variantName ?? '').includes(REF_SHEET_VARIANT_NAME)) return ''
+  if (type === 'scene' && isCameraSheetVariant(variantName)) return ''
+  const own = config?.byType?.[type]
+  if (own) return (own.layoutPrompt ?? RECOMMENDED_LAYOUT_SPECS[type]).trim()
   const configured = config?.layoutPrompts
   if (!configured) return RECOMMENDED_LAYOUT_SPECS[type]
   return configured[type]?.trim() ?? ''

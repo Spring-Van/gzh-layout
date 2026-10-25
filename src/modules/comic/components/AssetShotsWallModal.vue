@@ -7,7 +7,7 @@
         @click="close"
       >
         <div
-          class="flex max-h-[88vh] w-[min(1120px,94vw)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-elevated shadow-2xl"
+          class="flex max-h-[88vh] w-[min(920px,94vw)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-elevated shadow-2xl"
           @click.stop
         >
           <!-- 头部：资产名 + 张数 + 关闭 -->
@@ -82,12 +82,12 @@
  * 用户实报过。横向流 + 固定高度（`h-[21.5rem]` = 344px）+ `img` 用
  * `h-full w-auto` 才是「一行放满再换行、且保持原比例不裁切」。
  *
- * 🔴 **高度与版面宽度是一对，改一个必须重算另一个**：内容区 = 面板 1120 − 左右 px-4（32）= 1088px，
- * gap 12px。当前 344px 高：3:4 竖图宽 258 → 一行 4 张（4×258+36 = 1068 ✓）；
- * 1:1 方图宽 344 → 一行 3 张（3×344+24 = 1056 ✓）。
- * 实测口径：`一行张数 = floor((1088 + 12) / (宽 + 12))`。
- * 若只把高度加到 380 而不放宽面板，方图 3 张要 1164px 放不下 → 退回「一行 2 张」，
- * 正是用户抱怨过的现象。
+ * 🔴 **高度与版面宽度是一对，改一个必须重算另一个**：内容区 = 面板 920 − 左右 px-4（32）= 888px，
+ * gap 12px。当前 344px 高：3:4 竖图宽 258 → 一行 3 张（3×258+24 = 798 ✓，4 张要 1068 放不下）；
+ * 1:1 方图宽 344 → 一行 2 张（2×344+12 = 700 ✓）。
+ * 实测口径：`一行张数 = floor((888 + 12) / (宽 + 12))`。
+ * 面板宽度是用户按「别太宽、别顶到屏幕两边」定的（1120 → **920**），
+ * 想再窄就调 `w-[min(920px,94vw)]`，但**别同时把高度往上加**，否则方图会退回「一行 1~2 张」。
  *
  * 下载走主进程 `downloadService.downloadSingle`（认 `app-image://comic/` 直接读盘）；
  * 点图看大图，范围内就是本资产的全部图。

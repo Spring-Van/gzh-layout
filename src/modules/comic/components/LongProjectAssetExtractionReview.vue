@@ -1,22 +1,41 @@
 <template>
   <section class="flex min-h-0 flex-1 flex-col bg-app-bg">
     <div class="flex min-h-0 flex-1">
-      <!-- 左：本次识别候选列表（按类型分组）；每条都能 hover 删除 -->
-      <aside class="custom-scrollbar w-60 shrink-0 overflow-y-auto border-r border-border-subtle bg-surface p-3">
-        <div class="mb-3 flex items-center justify-between px-1">
-          <span class="text-xs font-medium text-text-secondary">本次识别</span>
-          <span class="text-[11px] text-text-muted">{{ candidates.length }} 项</span>
+      <!-- 左：本次识别候选列表（类型 tab 切换）；每条都能 hover 删除 -->
+      <aside class="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-surface">
+        <!--
+          类型 tab（人物 / 场景 / 道具）钉在左列顶部：列表只显示当前类型，不再把三段竖着堆在同一列里。
+          🔴 tab 条留在滚动区**外面**（跟着列表滚走就失去切换的意义），只有下方的名单滚动。
+        -->
+        <div class="shrink-0 px-3 pb-2 pt-3">
+          <div class="mb-2 flex items-center justify-between px-1">
+            <span class="text-xs font-medium text-text-secondary">本次识别</span>
+            <span class="text-[11px] text-text-muted">{{ candidates.length }} 项</span>
+          </div>
+          <div class="flex items-center gap-0.5 rounded-md bg-app-bg p-0.5">
+            <button
+              v-for="group in groups"
+              :key="group.type"
+              class="flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 text-[11px] transition-colors"
+              :class="activeType === group.type ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-surface hover:text-text-secondary'"
+              :title="`只看${group.label}（${group.items.length}）`"
+              @click="selectType(group.type)"
+            >
+              <component :is="group.icon" :size="11" class="shrink-0" />
+              <span class="truncate">{{ group.label }}</span>
+              <span class="shrink-0 text-[10px] opacity-70">{{ group.items.length }}</span>
+            </button>
+          </div>
         </div>
-        <template v-for="group in groups" :key="group.type">
-          <p v-if="group.items.length" class="mb-1 mt-3 px-2 text-[11px] font-medium text-text-muted">{{ group.label }} {{ group.items.length }}</p>
+        <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-3">
           <div
-            v-for="candidate in group.items"
+            v-for="candidate in activeGroup.items"
             :key="candidate.id"
             class="owned-row mb-1 flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-text-secondary hover:bg-elevated"
             :class="selectedId === candidate.id ? 'bg-cyan-500/12 text-text-primary' : ''"
           >
             <button class="flex min-w-0 flex-1 items-center gap-2 text-left" @click="selectCandidate(candidate.id)">
-              <component :is="group.icon" :size="15" class="shrink-0 text-text-muted" />
+              <component :is="activeGroup.icon" :size="15" class="shrink-0 text-text-muted" />
               <span class="min-w-0 flex-1 truncate">{{ candidate.name }}</span>
             </button>
             <!--
@@ -32,17 +51,18 @@
               <Trash2 :size="12" />
             </button>
           </div>
-        </template>
+          <p v-if="!activeGroup.items.length" class="px-1 py-3 text-center text-[11px] text-text-muted">本次未识别到{{ activeGroup.label }}</p>
 
-        <!-- 手动新建资产：提取漏掉的对象在这里补录（建资产 + 默认视觉状态，归属本章） -->
-        <button
-          class="mt-3 flex w-full items-center gap-1.5 rounded-md border border-dashed border-border-strong px-2 py-1.5 text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
-          title="手动建立一条资产并归属本章；适合补录提取时漏掉的人物、场景或道具"
-          @click="requestCreateAsset"
-        >
-          <Plus :size="12" class="shrink-0" />
-          新建资产
-        </button>
+          <!-- 手动新建资产：提取漏掉的对象在这里补录（建资产 + 默认视觉状态，归属本章） -->
+          <button
+            class="mt-3 flex w-full items-center gap-1.5 rounded-md border border-dashed border-border-strong px-2 py-1.5 text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
+            title="手动建立一条资产并归属本章；适合补录提取时漏掉的人物、场景或道具"
+            @click="requestCreateAsset"
+          >
+            <Plus :size="12" class="shrink-0" />
+            新建资产
+          </button>
+        </div>
       </aside>
 
       <template v-if="activeCandidate">
@@ -174,6 +194,28 @@ const activeCandidate = computed(() => {
   return fromProps
 })
 const groups = computed(() => [{ type: 'character' as const, label: '人物', icon: UserRound, items: props.candidates.filter((item) => item.type === 'character') }, { type: 'scene' as const, label: '场景', icon: MapPin, items: props.candidates.filter((item) => item.type === 'scene') }, { type: 'prop' as const, label: '道具', icon: Package, items: props.candidates.filter((item) => item.type === 'prop') }])
+
+/** 左列当前类型 tab：只列这一类的候选（不再竖着堆三段）。 */
+const activeType = ref<LongProjectAsset['type']>(props.candidates[0]?.type ?? 'character')
+const activeGroup = computed(() => groups.value.find((group) => group.type === activeType.value) ?? groups.value[0])
+
+/** 切类型：名单换类的同时把选中项落到该类第一条，中栏不会停在一个已经看不见的候选上。 */
+function selectType(type: LongProjectAsset['type']) {
+  activeType.value = type
+  const first = groups.value.find((group) => group.type === type)?.items[0]
+  if (first) selectedId.value = first.id
+}
+
+/**
+ * tab 与选中项互相对齐：任一侧变化都把另一侧拉过去，列表与中栏不会对不上。
+ * - 选中候选变了（点列表 / 候选被删后重置）→ tab 跟着走；
+ * - 当前 tab 这一类被删空了 → 落到第一个还有内容的类型，不留一个空名单。
+ */
+watch(() => activeCandidate.value?.type, (type) => { if (type) activeType.value = type })
+watch(() => props.candidates, () => {
+  if (groups.value.find((group) => group.type === activeType.value)?.items.length) return
+  activeType.value = groups.value.find((group) => group.items.length)?.type ?? 'character'
+}, { immediate: true })
 /** 该候选命中的**已有**资产（有则可直接删库里的资产，无则只是从本次结果里划掉）。 */
 function assetOfCandidate(candidateId: string): LongProjectAsset | null {
   const candidate = props.candidates.find((item) => item.id === candidateId)

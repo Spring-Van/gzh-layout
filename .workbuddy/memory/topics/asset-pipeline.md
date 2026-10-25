@@ -230,8 +230,8 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 `LongProjectAssetVariant` 新增 `origin?: 'extraction' | 'manual'`，语义与 `LongProjectChapterAsset.origin` **完全同款**：
 **缺省（旧数据 + 提取产出）一律按 `extraction`**，所以旧库行为不变。
 
-- `manual` = 不由「资产提取」产出：用户手工新建，或程序按机械规则补建。目前的唯一生产者是
-  `sceneRefSheetNeeds.buildRefSheetVariantDraft`（场景 3×3 九宫格「机位图」空间锚定资料）。
+- `manual` = 不由「资产提取」产出：用户手工新建，或程序按规则补建。目前的生产者是
+  `cameraSheetSpec.buildCameraSheetVariantDraft`（场景「机位图」空间锚定资料，**由用户点按钮手动创建**）。
 - **为什么必须存在**：`assetExtractionConfirm.applyCandidatesToAsset` 的口径是「视觉状态按候选状态**整表重建**，
   本次未出现的旧状态一律删除」，而 `extract` 模板**永远不会输出「机位图」** → 用户下一次确认提取结果时，
   刚生成的九宫格状态连同已出的图会被**静默删除**（无提示、不可恢复）。
@@ -248,28 +248,34 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 在 `buildExtractionConfirmResult` 里会被 `nextAssets` 过滤器整条丢弃（判定只看 `scope`/本章引用/跨章引用/`suggestedAssetId`），
 且变体级的 manual 豁免对它无效 —— 属资产级覆盖语义，改动前需先与用户确认。
 
-### 7.8 场景机位图需求判定 `sceneRefSheetNeeds`（2026-10-05 新增模块）
+### 7.8 场景机位图：手动创建（2026-10-25 重写，旧 `sceneRefSheetNeeds` 已删）
 
-场景要出**两种**样式：① **空间全景版式（establishing shot）**＝默认状态，每个场景都要；
-② **3×3 九宫格机位图版式**＝状态名含「机位图」时，满足任一触发条件才出。
+场景出两种图：① **空间全景（establishing shot）**= 默认状态，每个场景都有；
+② **3×3 九宫格机位图**= 状态名含「机位图」的第二个状态，**由用户自己判断要不要**。
 
-**触发条件只能由程序判**（模板层拿不到）：`extract` 发生在分镜之前没有页数；
-`asset-prompt` 的输入 `buildTargetList` 每行只有 `资产名｜类型｜状态名｜资产描述｜视觉描述｜固定特征｜attributes 前 8 项`，
-**没有页数、章节引用、镜头信息**。
+🔴 **旧的「机械判定自动补建」已彻底删除**（`sceneRefSheetNeeds.ts` 整文件删除、左栏青色提示条删除）：
+- 触发条件（单章出镜 ≥2 页／跨章复用／场景内机位变化）判不了「这个空间复用起来会不会穿帮」，
+  最后还是得人复核，不如直接让人点；
+- 更重要的是：机位图版式曾写在 `asset-prompt` 模板里（状态名含「机位图」时由模板输出九宫格），
+  等于在系统模板里常驻一条只服务极少数状态的分支 —— **2026-10-25 已从模板三处（正文／格式段 `ASSET_PROMPT_FORMAT`／
+  `description`）全部删除**，模板现在只管主体自身，任何状态都不例外。
 
-- 模块：`src/modules/comic/services/sceneRefSheetNeeds.ts`，**不 import 任何 service**（避免
-  `promptAssetService ← storyboardService ← panelPromptService` 循环依赖），纯函数、只读审计、不写库。
-- 入口：`auditSceneRefSheetNeeds({ assets, panels, chapterAssets?, chapterId? })`；
-  草稿：`buildRefSheetVariantDraft({ sourceChapterId? })`（带 `origin: 'manual'`，见 §7.7）。
-- 常量：`REF_SHEET_VARIANT_NAME = '机位图'`（**资产提示词模板按这个名字选九宫格版式，不要改**）。
-- 触发口径：单章出镜 ≥2 页（**页级 + 格级绑定都算**，同页多次只算一页）｜跨章复用（引用章节数 ≥2 或任一 `appearance: 'reused'`）
-  ｜场景内机位变化（镜头语汇命中 **≥2 类**：`高机位` / `低机位` / `反打`）。
-- **`过肩`、`POV` 刻意不收** —— 它们是景别取值、对话戏里高频出现，收进来会让几乎所有场景都被判定需要机位图。
-- 接入：`LongProjectAssetWorkbench.vue` 左栏顶部青色提示条「补建场景机位图状态 N」
-  → `PanelGenAssetTab.vue:addRefSheetVariants` 一次性写库（**不循环写**），
-  同时为每个新状态写一条 `origin: 'manual'` 的章节引用（否则新状态不在本章 variantId 集合里、生图工作台看不见它）。
+**现在的口径**（`services/cameraSheetSpec.ts`）：
 
-**机位图交付命名**：`LOC-<场景名>-机位图.png`（场景名原样，不加章节号与序号）；空间全景版式不加后缀。已写进 `asset-prompt` 模板的机位图版式段。
+| 项 | 口径 |
+|---|---|
+| 入口 | 资产工作台**资产头右侧**的「机位图」按钮（`asset.type === 'scene'` 才出现）→ `PanelGenAssetTab.addCameraSheetVariant` 一次写库 |
+| 状态名 | `机位图`，重复则 `机位图2`／`机位图3`（`nextCameraSheetVariantName`，允许同场景多套，如白天/夜间） |
+| 提示词 | **空白起步**；卡片标题行出现「填入机位提示词」按钮 → 写 `CAMERA_SHEET_DEFAULT_PROMPT`（只在当前条为空时出现，不覆盖用户已写的） |
+| 默认文本内容 | 3×3 九宫格 + 9 个固定机位语义（1 高位俯视／2 正面广角／3 左前 45°／4 右前 45°／5 电影主机位／6 反打／7 内部向外／8 侧面横向／9 低机位）+ 每格标数字 + 「空间事实与默认状态一致、只改机位」+ 不出现人物 |
+| 版式豁免 | `resolveLayoutPrompt` 按 `isCameraSheetVariant(name)` 返回空串（九宫格版式在正文里，再拼全景版式会打架） |
+| 分镜 | `origin: 'manual'` → `storyboardService.defaultVariant` 跳过它，分镜永远绑默认状态 |
+| 批量提示词 | `allPromptTargets` **排除**机位图状态：`asset-prompt` 只写空间字段，重跑会把九宫格规则冲掉 |
+| 提取重建 | `manual` 豁免（§7.7 三处）保留状态与已出的图 |
+
+⚠️ **新增任何「只服务某类状态」的规则，别再写进系统模板** —— 模板是全局的，
+按状态名分支会让模板越来越难改；写成「状态自己的提示词 + 一个默认填充按钮」。
+交付命名旧约定 `LOC-<场景名>-机位图.png` 也随模板段一起删除，不再强制。
 
 ### 7.9 人物四联设定版式：**整张图只保留一处高分辨率人脸**（2026-10-05 定稿）
 
@@ -446,11 +452,12 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 
 - `asset-prompt` 模板**只写主体自身**（人物＝外貌与服装／场景＝空间与光线／道具＝轮廓与材质），
   **版式绝不写进提示词正文** —— 写进去就是每条复述一遍，把外貌细节稀释掉。
-- 版式住在 `AssetGenConfig.layoutPrompts`（按类型三段），推荐文本 = `services/assetLayoutSpecs.ts`，
-  UI 在资产生图配置抽屉第三个 tab「版式」。改版式**不必重跑提示词**。
+- 版式住在 `AssetGenConfig.byType[type].layoutPrompt`（**每个类型一段**，旧 `layoutPrompts` 只作回落），
+  推荐文本 = `services/assetLayoutSpecs.ts`，UI 在资产生图配置抽屉（先选类型、再进「版式」tab，**只有一个输入框**）。
+  改版式**不必重跑提示词**。
 - 三条口径：
-  ① **机位图是唯一例外** —— `resolveLayoutPrompt` 按 `REF_SHEET_VARIANT_NAME` 跳过场景版式，
-     那条的九宫格版式由提示词正文自带（见 §7.8）；
+  ① **机位图是唯一例外** —— `resolveLayoutPrompt` 按 `isCameraSheetVariant(name)` 跳过场景版式，
+     那条的九宫格版式写在它自己的绘画提示词里（见 §7.8）；
   ② **字段缺失 = 从没配过 → 用推荐版式兜底**（防升级静默丢版式）；
      **字段存在、哪怕三段全空 = 用户主动清空 → 不拼**；
   ③ 版式是**纯文字、不挂参考图**，因此按类型分段**完全不动图号** ——
@@ -506,3 +513,24 @@ asset-prompt：按序直译 → 人物 150~220 字，无键名、无解释句、
 机位图例外、只写自身）；`promptBuilders.test.ts` 单条兜底断言同步。
 
 ⚠️ 同样对存量模板无效：用户已存的模板在 `comic-settings.json.promptTemplates` 优先 → 必须重新点「填入推荐模板」。
+
+### 7.21 生图配置按资产类型分开（2026-10-25）
+
+**用户的诉求**：人物的模型/比例和场景、道具不一样，必须**分别控制**；最后拼接的绘画提示词也各拼各的。
+
+- 数据结构：`AssetGenConfig.byType?: Partial<Record<'character'|'scene'|'prop', AssetTypeGenConfig>>`，
+  每类含 `imageModelId / aspectRatio / resolution / quality / sharedBlocks / layoutPrompt`。
+  旧的扁平字段（`imageModelId` / `sharedBlocks` / `layoutPrompts` / `aspectRatio` …）**保留只读兼容**，
+  由 `services/assetTypeGenConfig.ts:resolveTypeGenConfig` 回落 —— 老项目不改数据也不变行为。
+- 写：`withTypeGenConfig` / `syncTypeGenConfig` 只写 `byType`，**深拷贝**（复制过去的共用属性块必须是独立对象）。
+  ⚠️ 不要写回扁平字段：两套数据并存时以 `byType` 为准，写回去只会让人分不清哪份是真的。
+- 读（唯一口径，别自己取字段）：工作台 `typeGenConfig(type)` → `sharedBlocksOf` / `imageModelOf`；
+  `composeAssetPrompt` 的共用属性与版式、`genRefImages`、`sharedRefImageCount`、选图弹窗图号起点全部按类型取。
+- **批量生图必须在循环内按 `asset.type` 现取模型与参数**：在循环外取一次 = 场景/道具套用人物的模型。
+  开跑前先检查待生图的类型是否都配了模型，缺哪个直接点名。
+- UI（`AssetImageGenDrawer.vue`）：**第一层类型 tab（人物/场景/道具）**，第二层才是「绘画模型 / 共用属性 / 版式」；
+  版式 tab **只有一个输入框**（当前类型）；顶部「同步到 场景 / 道具」= 把当前类型整份配置深拷贝过去。
+  打开时按 `initialType`（当前选中资产的类型）落在对应 tab。
+- **「生图配置」按钮位置**：从工作台顶部工具行搬到**资产头右侧**（资产名那一行的最右，用户指定），
+  按钮 tooltip 会带当前类型名。父组件 `LongProjectAssetTab` 不再有这颗按钮。
+- 提示词生成的「目标生图模型」变量：三类可能各不同、批量又可能跨类 → 取**首个目标所属类型**的模型名（只影响措辞取向）。

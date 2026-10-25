@@ -79,7 +79,7 @@
           </button>
         </template>
 
-        <!-- 生图工作台视图：批量提示词 / 批量生图 / 生图配置 -->
+        <!-- 生图工作台视图：批量提示词 / 批量生图（「生图配置」已移到工作台资产头右侧，按类型分别配置） -->
         <template v-else-if="assetView === 'workbench'" #actions>
           <button
             class="secondary-button h-9 shrink-0 px-3 text-xs"
@@ -100,11 +100,6 @@
             <LoaderCircle v-if="assetTabRef?.workbench?.batchBusy" :size="14" class="animate-spin" />
             批量生图{{ assetTabRef?.workbench?.batchBusy ? ` ${assetTabRef?.workbench?.batchDone}/${assetTabRef?.workbench?.batchTotal}` : '' }}
           </button>
-          <button
-            class="secondary-button h-9 shrink-0 px-3 text-xs"
-            title="资产生图模型与共用属性配置"
-            @click="assetTabRef?.workbench?.openConfigDrawer()"
-          ><Settings2 :size="14" />生图配置</button>
         </template>
       </PanelGenAssetTab>
       <div v-else class="flex h-full items-center justify-center text-sm text-text-secondary">请先选择章节</div>
@@ -144,7 +139,7 @@
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { CheckCircle2, LoaderCircle, Settings2, Sparkles } from 'lucide-vue-next'
+import { CheckCircle2, LoaderCircle, Sparkles } from 'lucide-vue-next'
 import { useToast } from '@comic/composables/useToast'
 import PromptRunBar from '@comic/components/common/PromptRunBar.vue'
 import ManualResultImportDialog from '@comic/components/common/ManualResultImportDialog.vue'

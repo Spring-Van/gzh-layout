@@ -21,7 +21,7 @@
           >
             <img
               :src="toFastDisplayImageUrl(shot.url)"
-              class="block h-48 w-auto max-w-none lg:h-56"
+              class="block h-[300px] w-auto max-w-none lg:h-[350px]"
               loading="lazy"
               decoding="async"
               :alt="shot.alt"
@@ -82,7 +82,7 @@ const groups = computed(() => groupChapterAssetShots(shots.value))
 
 // ========== 折叠 / 打开弹窗 ==========
 /** 折叠态每一张卡片向右露出的宽度（px）。改这里即可调整「牌堆」的疏密。 */
-const PEEK = 26
+const PEEK = 34
 
 const wallVisible = ref(false)
 /** 存 id 而不是对象：弹窗开着时该资产的图有变动（重新生成/删除），弹窗里能跟着刷新。 */
@@ -99,8 +99,9 @@ function openGroup(assetId: string) {
 <style scoped>
 /*
  * 折叠态的「牌堆」：所有卡片叠在同一位置，按序号向右错开 PEEK、向下 1.5px、顺时针 1.2°，
- * 只有第一张占位撑开尺寸，其余绝对定位 —— 所以宽度永远等于「第一张宽 + 露出的边缘」，
- * 不依赖图片本身宽高比，横图竖图都不会把牌堆撑爆。
+ * 只有第一张占位撑开尺寸，其余绝对定位 —— 所以宽度永远等于「第一张宽 + 露出的边缘」。
+ * 图片口径是**固定图高（300 / 宽屏 350）+ 宽度按原比例**，与生图工作台的缩略口径**各自独立**：
+ * 那边按「固定图宽」排（一排对齐），这边按「固定图高」叠，跟着改会让牌堆大小乱跳。
  *
  * ⚠️ 牌堆宽度必须用 `padding-right: (n-1) * PEEK` 补出来（模板里算），
  * 否则后面几张是绝对定位、不占布局，会盖到右边那个资产身上。
@@ -114,7 +115,7 @@ function openGroup(assetId: string) {
   cursor: pointer;
   /* `--peek` 由模板按 PEEK 常量写入，这里是兜底；
      `--grow` 让整叠在悬停时再散开一点，暗示「可以打开」 */
-  --peek: 26px;
+  --peek: 34px;
   --grow: 0px;
 }
 .deck:hover { --grow: 7px; }

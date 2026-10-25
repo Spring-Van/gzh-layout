@@ -88,6 +88,25 @@ describe('assetLayoutSpecs · 设定图版式按资产类型三段', () => {
     expect(resolveLayoutPrompt({ layoutPrompts: { character: '', scene: '', prop: '' } }, 'scene')).toBe('');
   });
 
+  it('按类型分开的配置（byType）：各读各的版式，未配过回落推荐、空串不拼', () => {
+    const config = {
+      byType: {
+        character: { imageModelId: 'm1', aspectRatio: '', resolution: '', layoutPrompt: '人物版式X' },
+        scene: { imageModelId: 'm2', aspectRatio: '', resolution: '', layoutPrompt: '' },
+      },
+    };
+    expect(resolveLayoutPrompt(config, 'character')).toBe('人物版式X');
+    // 空串 = 用户主动清空，不回落推荐文本
+    expect(resolveLayoutPrompt(config, 'scene')).toBe('');
+    // 该类有配置但没写版式（undefined = 从没配过）→ 仍给推荐文本
+    expect(resolveLayoutPrompt({ byType: { character: { imageModelId: '', aspectRatio: '', resolution: '' } } }, 'character'))
+      .toBe(RECOMMENDED_LAYOUT_SPECS.character);
+    // 新结构优先于旧扁平字段
+    expect(resolveLayoutPrompt({ ...config, layoutPrompts: { character: '旧版式' } }, 'character')).toBe('人物版式X');
+    // 机位图豁免在新结构下同样成立
+    expect(resolveLayoutPrompt(config, 'scene', '机位图')).toBe('');
+  });
+
   it('机位图豁免：场景的「机位图」状态不拼场景版式（九宫格版式由提示词正文自带）', () => {
     const config = { layoutPrompts: { scene: RECOMMENDED_LAYOUT_SPECS.scene } };
     // 默认状态照拼

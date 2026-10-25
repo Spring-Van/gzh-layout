@@ -552,18 +552,19 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(extract).toContain('不许只留形容词');
   });
 
-  // 2026-10-06：机位图是唯一仍由本环节输出版式的分支（板块里不放它，避免与场景全景版式同拼）
-  it('资产绘画提示词模板：机位图版式仍由本环节输出，其余版式一律不写', () => {
+  // 2026-10-25：机位图改为**用户手动新建状态 + 自己的绘画提示词**，模板里不再保留任何机位图分支
+  it('资产绘画提示词模板：机位图规则已彻底移出（正文 / 格式段 / description 三处）', () => {
     const recommended = RECOMMENDED_TEMPLATES['asset-prompt']?.content ?? '';
-    expect(recommended).toContain('本环节自己输出完整版式');
-    expect(recommended).toContain('3×3 九宫格');
-    expect(recommended).toContain('9 个互不重复的机位');
-    for (const machine of ['高位俯视', '正面广角', '左前 45°', '右前 45°', '电影主机位', '反打', '内部向外', '侧面横向', '低机位']) {
-      expect(recommended, `九宫格缺少机位：${machine}`).toContain(machine);
+    const format = outputFormatSpec('asset-prompt');
+    const description = RECOMMENDED_TEMPLATES['asset-prompt']?.description ?? '';
+    // 九宫格版式与机位语义表只留在 `services/cameraSheetSpec.ts` 的默认提示词里
+    for (const banned of ['3×3 九宫格', '9 个互不重复的机位', '机位语义', '高位俯视', '电影主机位', 'LOC-', '机位图.png', '唯一例外', '不受此限']) {
+      expect(recommended, `模板正文仍残留机位图规则：${banned}`).not.toContain(banned);
+      expect(format, `格式段仍残留机位图规则：${banned}`).not.toContain(banned);
+      expect(description, `description 仍残留机位图规则：${banned}`).not.toContain(banned);
     }
-    expect(recommended).toContain('互相自洽');
-    expect(recommended).toContain('LOC-');
-    expect(recommended).toContain('机位图.png');
+    // 只保留「任何状态都不例外」这类否定指令（防止旧状态名把版式带回来），而不是豁免它
+    expect(recommended).toContain('任何状态都不例外');
     // 三类默认版式一律不写
     for (const banned of ['四联角色设定图', '1×4 非等宽', '2:3 竖幅', '伦勃朗光', 'FRONT', '附角色基础信息', '统一角色设定版式', '统一道具设定版式', '统一空间全景版式']) {
       expect(recommended, `版式声明仍在模板里：${banned}`).not.toContain(banned);
@@ -583,9 +584,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(extract).toContain('只写本状态自身');
     expect(extract).toContain('不与其他状态作比较');
     expect(outputFormatSpec('extract')).toContain('不与其他状态作横向比较');
-    // 多视图排布不归本环节写（机位图版式是唯一例外）
+    // 多视图排布不归本环节写，且**没有**任何状态可以例外（机位图那条例外已于 2026-10-25 删除）
     expect(assetPrompt).toContain('多视图排布');
-    expect(assetPrompt).toContain('唯一例外');
+    expect(assetPrompt).not.toContain('唯一例外');
   });
 
   // 2026-10-05 三轮收敛：格数上限放宽到 8 + 叙事页/连打页双模式 + 信息取舍（分镜层）

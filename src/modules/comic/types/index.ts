@@ -462,35 +462,69 @@ export interface AssetGenTask {
   updatedAt: number
 }
 
-/** 资产生图配置：项目级默认值，工作台中可单次覆盖。 */
-export interface AssetGenConfig {
+/**
+ * 单一资产类型（人物 / 场景 / 道具）的生图配置。
+ *
+ * 三类资产**各管一套**：模型、比例、分辨率、质量、共用属性、版式都分开。
+ * 想改哪一类就只改那一类，另外两类不受影响（配置抽屉里可以「同步到其他类型」一键复制）。
+ */
+export interface AssetTypeGenConfig {
   /** 生图模型 id（与分镜绘图配置的 imageModelId 相互独立） */
   imageModelId: string
-  /** 提示词生成用 LLM 模型 id（批量/单条绘画提示词弹窗记住的上次选择，不在生图配置抽屉里填） */
-  promptModelId?: string
-  /** 提示词模板 id（同上，只给绘画提示词弹窗用） */
-  promptTemplateId?: string
   aspectRatio: string
   resolution: string
   quality?: string
   /**
-   * 资产生图自己的共用属性（插入最前 / 插入最后）。
+   * 本类型的共用属性（插入最前 / 插入最后）。
    * 与分镜 `ImageGenConfig.sharedBlocks` **不是同一份数据**：改这边不会动分镜绘图配置，反之亦然。
    */
   sharedBlocks?: SharedPromptBlock[]
   /**
-   * 设定图版式，按资产类型三段（人物 / 场景 / 道具），生图前拼在
+   * 本类型的设定图版式（单段文字），生图前拼在
    * **共用属性（插入最前）与参考描述之后、绘画提示词之前**，套 `【人物版式】` 之类标签。
    *
-   * **只在资生产图侧生效**：分镜绘图配置没有这个字段，`composeFinalPrompt` 也不读它。
+   * **只在资产生图侧生效**：分镜绘图配置没有这个字段，`composeFinalPrompt` 也不读它。
    * 留空 = 该类型不拼接版式（**不回落内置兜底**，清空即不要版式）；
-   * 推荐文本见 `services/assetLayoutSpecs.ts`，配置抽屉的「填入推荐版式」一键填人。
+   * 首次配置时预填推荐文本（见 `services/assetLayoutSpecs.ts`）。
    *
    * ⚠️ 这里是**纯文字**，不挂参考图、不参与 `getSharedRefImages` 的图号计算 ——
    * 因此按类型分段**不会**造成「文字里的图N 与实际发送的图错位」。
    */
-  layoutPrompts?: Partial<Record<LongProjectAssetType, string>>
+  layoutPrompt?: string
   /** 批量生图并发数 */
+  concurrency?: number
+}
+
+/**
+ * 资产生图配置：项目级默认值。
+ *
+ * 2026-10-25 起**按资产类型分开配置**（`byType`）：人物的模型/比例/共用属性/版式与场景、道具互不影响，
+ * 最终拼接的提示词也按类型各拼各的（`【人物版式】` 只拼人物那一套）。
+ *
+ * 旧的扁平字段（`imageModelId` / `sharedBlocks` / `layoutPrompts` …）**保留只读兼容**：
+ * 老项目没有 `byType` 时由 `resolveTypeGenConfig` 回落到这些字段，升级后行为不变；
+ * 抽屉保存时一律写 `byType`，不再更新扁平字段。
+ */
+export interface AssetGenConfig {
+  /** 按资产类型分开的配置；缺某一类时回落到下面的旧扁平字段。 */
+  byType?: Partial<Record<LongProjectAssetType, AssetTypeGenConfig>>
+  /** @deprecated 旧版单一模型 id，仅作 `byType` 缺失时的回落。 */
+  imageModelId?: string
+  /** 提示词生成用 LLM 模型 id（批量/单条绘画提示词弹窗记住的上次选择，不在生图配置抽屉里填） */
+  promptModelId?: string
+  /** 提示词模板 id（同上，只给绘画提示词弹窗用） */
+  promptTemplateId?: string
+  /** @deprecated 旧版单一比例，仅作回落。 */
+  aspectRatio?: string
+  /** @deprecated 旧版单一分辨率，仅作回落。 */
+  resolution?: string
+  /** @deprecated 旧版单一质量，仅作回落。 */
+  quality?: string
+  /** @deprecated 旧版单一共用属性，仅作回落。 */
+  sharedBlocks?: SharedPromptBlock[]
+  /** @deprecated 旧版按类型三段版式，仅作回落。 */
+  layoutPrompts?: Partial<Record<LongProjectAssetType, string>>
+  /** 批量生图并发数（三类共用） */
   concurrency?: number
 }
 

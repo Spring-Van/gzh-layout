@@ -1,7 +1,14 @@
 <template>
-  <div class="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-surface p-3">
-    <!-- 状态头：名称 + 操作 -->
-    <div class="flex flex-wrap items-center justify-between gap-2">
+  <!--
+    lg 及以上是**左右两栏**：左 = 生产参数（提示词 + 参考图），右 = 当前资产（成品图预览）。
+    ⚠️ 用 **flex 两栏**，不用 grid 行定位：grid 那套（左栏两块各占一行 + 右栏 row-span-2）会让
+    右栏的图片高度去拉高左侧的行，`items-start` 下两块各自贴行首 → 提示词与参考图之间凭空多出一大段空白。
+    flex 里左栏就是一个纵向堆叠的容器，两块永远紧挨。
+  -->
+  <div class="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-surface p-3 lg:flex-row lg:items-stretch lg:gap-0">
+    <!-- 左栏：名称 + 提示词 + 参考图（`lg:pr-4` 让内容和分隔线之间留出呼吸位） -->
+    <div class="flex min-w-0 flex-1 flex-col gap-2.5 lg:pr-4">
+      <!-- 状态头：名称 + 引用标签 -->
       <div class="flex min-w-0 items-center gap-2">
         <span class="truncate text-sm font-medium text-text-primary">{{ variant.name }}</span>
         <span
@@ -13,234 +20,323 @@
           :title="usageTitle"
         >{{ usageText }}</span>
       </div>
-      <div class="flex shrink-0 items-center gap-1.5">
-        <button
-          class="secondary-button h-7 px-2.5 text-xs"
-          :disabled="promptBusy"
-          :title="activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词'"
-          @click="$emit('rewrite-prompt', variant)"
-        >
-          <LoaderCircle v-if="promptBusy" :size="13" class="shrink-0 animate-spin" />
-          <Sparkles v-else :size="13" class="shrink-0" />
-          {{ activeSlotHasText ? 'AI 重写' : '生成提示词' }}
-        </button>
-        <button
-          class="secondary-button h-7 px-2.5 text-xs"
-          title="查看拼接后的最终生图提示词（共用属性 + 绘画提示词 + 共用属性）"
-          @click="$emit('view-prompt', variant)"
-        >
-          <FileText :size="13" class="shrink-0" />
-          查看提示词
-        </button>
-        <button
-          class="primary-button h-7 px-2.5 text-xs"
-          :disabled="genBusy"
-          title="按绘画提示词 + 上方参考图生成图片"
-          @click="$emit('generate', variant)"
-        >
-          <LoaderCircle v-if="genBusy" :size="13" class="shrink-0 animate-spin" />
-          <ImagePlus v-else :size="13" class="shrink-0" />
-          {{ genBusy ? '生成中' : '生成图片' }}
-        </button>
-      </div>
-    </div>
 
-    <!-- 提示词区：只读摘要（点击进弹窗编辑）+ 输入框下方一行「左=多条提示词 右=开关」 -->
-    <div class="flex flex-col gap-1">
-      <!-- 输入框固定 3 行高：文本超出用 line-clamp-3 截断，点击进弹窗编辑 -->
-      <button
-        class="flex h-[86px] w-full items-start rounded border border-border-subtle bg-input-bg px-2.5 py-2 text-left transition-colors hover:border-cyan-500/50"
-        :class="{ 'opacity-60': promptBusy }"
-        :disabled="promptBusy"
-        :title="model.prompt ? '点击编辑绘画提示词' : '点击填写绘画提示词'"
-        @click="editModalVisible = true"
-      >
-        <span v-if="model.prompt" class="line-clamp-3 min-w-0 flex-1 text-sm leading-relaxed text-text-primary">{{ model.prompt }}</span>
-        <span v-else class="flex-1 text-sm text-text-muted">{{ promptBusy ? '提示词生成中…' : '暂无绘画提示词，点击填写或用 AI 生成' }}</span>
-      </button>
+        <!-- 提示词区（左栏）：标题行（右侧 = AI 重写 / 查看提示词 / 生成图片 / 放大编辑）+ 下方可直接编辑的输入框 + 提示词条 -->
+        <div class="flex min-w-0 flex-col gap-1">
+          <!-- 动作按钮跟着提示词走：它们操作的就是这一栏的内容，放在提示词区右上角 -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs text-text-secondary">绘画提示词</span>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <!--
+                机位图状态专用：一键填入 3×3 九宫格机位提示词（`cameraSheetSpec.CAMERA_SHEET_DEFAULT_PROMPT`）。
+                机位图已改为**用户手动新建**，系统模板不再输出这套版式 —— 默认文本只作为起点，
+                填进去后仍可自由改写。**只在当前条为空时出现**，避免一键覆盖用户已经写好的提示词。
+              -->
+              <button
+                v-if="canFillCameraPrompt"
+                class="secondary-button h-7 px-2.5 text-xs"
+                title="填入默认的 3×3 九宫格机位提示词（9 个固定机位，空间事实与默认状态一致）"
+                @click="fillCameraSheetPrompt"
+              >
+                <LayoutGrid :size="13" class="shrink-0" />
+                填入机位提示词
+              </button>
+              <button
+                class="secondary-button h-7 px-2.5 text-xs"
+                :disabled="promptBusy"
+                :title="activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词'"
+                @click="$emit('rewrite-prompt', variant)"
+              >
+                <LoaderCircle v-if="promptBusy" :size="13" class="shrink-0 animate-spin" />
+                <Sparkles v-else :size="13" class="shrink-0" />
+                {{ activeSlotHasText ? 'AI 重写' : '生成提示词' }}
+              </button>
+              <button
+                class="secondary-button h-7 px-2.5 text-xs"
+                title="查看拼接后的最终生图提示词（共用属性 + 绘画提示词 + 共用属性）"
+                @click="$emit('view-prompt', variant)"
+              >
+                <FileText :size="13" class="shrink-0" />
+                查看提示词
+              </button>
+              <button
+                class="primary-button h-7 px-2.5 text-xs"
+                :disabled="genBusy"
+                title="按绘画提示词 + 上方参考图生成图片"
+                @click="$emit('generate', variant)"
+              >
+                <LoaderCircle v-if="genBusy" :size="13" class="shrink-0 animate-spin" />
+                <ImagePlus v-else :size="13" class="shrink-0" />
+                {{ genBusy ? '生成中' : '生成图片' }}
+              </button>
+              <!-- 输入框本身可直接编辑，弹窗只剩「占满屏幕写长文」这一个用途 → 收成图标按钮，放最右（不打断三个主操作） -->
+              <button
+                class="secondary-button h-7 w-7 px-0"
+                title="放大到弹窗编辑（适合长提示词）"
+                aria-label="放大到弹窗编辑"
+                @click="editModalVisible = true"
+              >
+                <Maximize :size="13" class="shrink-0" />
+              </button>
+            </div>
+          </div>
 
-      <!-- 输入框下方一行：**左=本视觉状态的多条提示词**（选中哪条就编辑 / 发送哪条），
-           **右=拼接共用属性开关**。提示词条存在视觉状态上，各状态各管各的；新增条空白起步。 -->
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <div class="flex min-w-0 flex-wrap items-center gap-1">
-          <button
-            v-for="(slot, index) in slots"
-            :key="slot.id"
-            class="rounded-md border px-1.5 py-0.5 text-[11px] transition-colors"
-            :class="slot.id === activeId ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300' : 'border-border-subtle text-text-muted hover:border-border-default hover:text-text-primary'"
-            :title="`切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`"
-            @click="selectSlot(slot.id)"
-          >提示词 {{ index + 1 }}</button>
-          <button
-            class="flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-border-subtle text-text-muted transition-colors hover:border-border-default hover:text-text-primary"
-            title="新增一条空白提示词"
-            @click="addSlot"
-          ><Plus :size="11" /></button>
-          <button
-            v-if="slots.length > 1"
-            class="flex h-5 w-5 items-center justify-center rounded-md border border-border-subtle text-text-muted transition-colors hover:border-red-500/40 hover:text-red-400"
-            title="删除当前这条提示词"
-            @click="removeActiveSlot"
-          ><Trash2 :size="11" /></button>
-          <span v-if="promptBusy" class="ml-1 text-xs text-cyan-400">生成中…</span>
-          <span v-else-if="model.promptDirty" class="ml-1 text-xs text-amber-500">未保存</span>
-          <span v-else-if="model.savedAt" class="ml-1 text-xs text-emerald-500">已保存 ✓</span>
-        </div>
-        <ToggleSwitch
-          class="ml-auto"
-          :model-value="activeSlot.attachShared"
-          label="拼接共用属性"
-          @update:model-value="toggleAttachShared"
-        />
-      </div>
-    </div>
+          <!--
+            输入框**直接可编辑**：高度 281px（原 312px 再 −10%），内容超出在框内滚动。
+            配色与只读态完全一致（`bg-input-bg` + `border-border-subtle` + `text-text-primary`），不另起一套输入皮肤。
+            ⚠️ `@input` 只改草稿并起 600ms 节流 —— 逐字写库会写放大；失焦 / 切状态 / 卸载都会 flush。
+          -->
+          <textarea
+            class="h-[281px] w-full resize-none rounded border border-border-subtle bg-input-bg px-2.5 py-2 text-sm leading-relaxed text-text-primary outline-none transition-colors placeholder:text-text-muted focus:border-cyan-500/50"
+            :class="{ 'opacity-60': promptBusy }"
+            :value="model.prompt"
+            :disabled="promptBusy"
+            :placeholder="promptBusy ? '提示词生成中…' : '填写绘画提示词，或用「生成提示词」让 AI 生成'"
+            aria-label="绘画提示词"
+            @input="handlePromptInput"
+            @blur="flushPromptSave"
+          />
 
-    <!-- 参考图区：用户上传，作为生图参数发给模型 -->
-    <div class="flex flex-col gap-1.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs text-text-secondary">
-          参考图{{ variant.referenceImageIds.length ? `（${variant.referenceImageIds.length}）` : '' }}
-        </span>
-        <div class="flex shrink-0 items-center gap-1.5">
-          <div class="inline-flex h-6 rounded-md border border-border-subtle bg-elevated p-0.5" title="上传图片的存储方式：本地 = 转为 base64 直存；云端 = 上传云端图床">
-            <button
-              v-for="option in storageOptions"
-              :key="option.value"
-              class="rounded px-2 text-[11px] transition-colors"
-              :class="storageMode === option.value ? 'bg-surface text-cyan-400 shadow-sm' : 'text-text-muted hover:text-text-primary'"
-              @click="storageMode = option.value"
-            >{{ option.label }}</button>
+          <!-- 输入框下方一行：**左=本视觉状态的多条提示词**（选中哪条就编辑 / 发送哪条），
+               **右=拼接共用属性开关**。提示词条存在视觉状态上，各状态各管各的；新增条空白起步。 -->
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <div class="flex min-w-0 flex-wrap items-center gap-1">
+              <button
+                v-for="(slot, index) in slots"
+                :key="slot.id"
+                class="rounded-md border px-1.5 py-0.5 text-[11px] transition-colors"
+                :class="slot.id === activeId ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300' : 'border-border-subtle text-text-muted hover:border-border-default hover:text-text-primary'"
+                :title="`切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`"
+                @click="selectSlot(slot.id)"
+              >提示词 {{ index + 1 }}</button>
+              <button
+                class="flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-border-subtle text-text-muted transition-colors hover:border-border-default hover:text-text-primary"
+                title="新增一条空白提示词"
+                @click="addSlot"
+              ><Plus :size="11" /></button>
+              <button
+                v-if="slots.length > 1"
+                class="flex h-5 w-5 items-center justify-center rounded-md border border-border-subtle text-text-muted transition-colors hover:border-red-500/40 hover:text-red-400"
+                title="删除当前这条提示词"
+                @click="removeActiveSlot"
+              ><Trash2 :size="11" /></button>
+              <span v-if="promptBusy" class="ml-1 text-xs text-cyan-400">生成中…</span>
+              <span v-else-if="model.promptDirty" class="ml-1 text-xs text-amber-500">未保存</span>
+              <span v-else-if="model.savedAt" class="ml-1 text-xs text-emerald-500">已保存 ✓</span>
+            </div>
+            <ToggleSwitch
+              class="ml-auto"
+              :model-value="activeSlot.attachShared"
+              label="拼接共用属性"
+              @update:model-value="toggleAttachShared"
+            />
           </div>
         </div>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <div
-          v-for="(image, index) in variant.referenceImageIds"
-          :key="image"
-          class="group relative h-20 w-20 cursor-pointer overflow-hidden rounded-lg border border-border-subtle bg-elevated"
-          title="点击预览大图"
-          @click="$emit('preview', { images: variant.referenceImageIds, index, source: 'reference' })"
-        >
-          <img :src="toFastDisplayImageUrl(image)" class="h-full w-full object-cover" loading="lazy" decoding="async" :alt="`${variant.name} 图${refImageNumber(index)}`" />
-          <!-- 图号：共用属性参考图编完后，本状态上传图按上传顺序续编（与实际发送数组同序） -->
-          <span
-            class="absolute bottom-1 left-1 rounded-sm bg-black/70 px-1 text-[10px] leading-4 text-cyan-200"
-            :title="`生图时作为第 ${refImageNumber(index)} 张参考图发送（共用属性图占前 ${sharedImageCount} 张）`"
-          >图{{ refImageNumber(index) }}</span>
-          <button
-            class="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
-            title="删除"
-            @click.stop="$emit('remove-image', { variant, index })"
-          ><X :size="12" /></button>
+
+      <!-- 参考图区（左栏）：用户上传，作为生图参数发给模型 -->
+      <div class="flex min-w-0 flex-col gap-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs text-text-secondary">
+            参考图{{ variant.referenceImageIds.length ? `（${variant.referenceImageIds.length}）` : '' }}
+          </span>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <div class="inline-flex h-6 rounded-md border border-border-subtle bg-elevated p-0.5" title="上传图片的存储方式：本地 = 转为 base64 直存；云端 = 上传云端图床">
+              <button
+                v-for="option in storageOptions"
+                :key="option.value"
+                class="rounded px-2 text-[11px] transition-colors"
+                :class="storageMode === option.value ? 'bg-surface text-cyan-400 shadow-sm' : 'text-text-muted hover:text-text-primary'"
+                @click="storageMode = option.value"
+              >{{ option.label }}</button>
+            </div>
+          </div>
         </div>
-        <!-- 上传预览框：点击/拖拽上传本地或云端参考图 -->
+        <div class="flex flex-wrap gap-2">
+          <div
+            v-for="(image, index) in variant.referenceImageIds"
+            :key="image"
+            class="group relative h-20 w-20 cursor-pointer overflow-hidden rounded-lg border border-border-subtle bg-elevated"
+            title="点击预览大图"
+            @click="$emit('preview', { images: variant.referenceImageIds, index, source: 'reference' })"
+          >
+            <img :src="toFastDisplayImageUrl(image)" class="h-full w-full object-cover" loading="lazy" decoding="async" :alt="`${variant.name} 图${refImageNumber(index)}`" />
+            <!-- 图号：共用属性参考图编完后，本状态上传图按上传顺序续编（与实际发送数组同序） -->
+            <span
+              class="absolute bottom-1 left-1 rounded-sm bg-black/70 px-1 text-[10px] leading-4 text-cyan-200"
+              :title="`生图时作为第 ${refImageNumber(index)} 张参考图发送（共用属性图占前 ${sharedImageCount} 张）`"
+            >图{{ refImageNumber(index) }}</span>
+            <button
+              class="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
+              title="删除"
+              @click.stop="$emit('remove-image', { variant, index })"
+            ><X :size="12" /></button>
+          </div>
+          <!-- 上传预览框：点击/拖拽上传本地或云端参考图 -->
+          <button
+            class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="model.uploading"
+            :title="`上传参考图（${storageMode === 'local' ? '本地' : '云端'}存储）`"
+            @click="triggerUpload"
+            @dragover.prevent
+            @drop.prevent="handleDrop"
+          >
+            <LoaderCircle v-if="model.uploading" :size="18" class="animate-spin" />
+            <template v-else>
+              <Upload :size="18" />
+              <span>上传参考图</span>
+            </template>
+          </button>
+          <!-- 资产库选择：从项目资产图勾选追加为参考图 -->
+          <button
+            class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
+            title="从项目资产库选择图片作为参考图（弹窗里可同时写「参考描述」）"
+            @click="$emit('pick-images', variant)"
+          >
+            <Images :size="18" />
+            <span>从资产选择</span>
+          </button>
+        </div>
+        <!-- 参考描述：选图时一并写的用途话术，生图时拼在共用属性（插入最前）之后。
+             有值才显示，点一下回到选图弹窗里改。 -->
         <button
-          class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
-          :disabled="model.uploading"
-          :title="`上传参考图（${storageMode === 'local' ? '本地' : '云端'}存储）`"
-          @click="triggerUpload"
-          @dragover.prevent
-          @drop.prevent="handleDrop"
-        >
-          <LoaderCircle v-if="model.uploading" :size="18" class="animate-spin" />
-          <template v-else>
-            <Upload :size="18" />
-            <span>上传参考图</span>
-          </template>
-        </button>
-        <!-- 资产库选择：从项目资产图勾选追加为参考图 -->
-        <button
-          class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
-          title="从项目资产库选择图片作为参考图（弹窗里可同时写「参考描述」）"
+          v-if="variant.referenceNote?.trim()"
+          class="flex w-full items-start gap-1.5 rounded-md border border-border-subtle bg-elevated/60 px-2 py-1.5 text-left text-[11px] leading-4 text-text-muted transition-colors hover:border-border-strong hover:text-text-secondary"
+          title="参考描述：生图时拼在共用属性之后；点击修改"
           @click="$emit('pick-images', variant)"
         >
-          <Images :size="18" />
-          <span>从资产选择</span>
+          <FileText :size="12" class="mt-0.5 shrink-0" />
+          <span class="line-clamp-2 whitespace-pre-line">{{ variant.referenceNote }}</span>
         </button>
       </div>
-      <!-- 参考描述：选图时一并写的用途话术，生图时拼在共用属性（插入最前）之后。
-           有值才显示，点一下回到选图弹窗里改。 -->
-      <button
-        v-if="variant.referenceNote?.trim()"
-        class="flex w-full items-start gap-1.5 rounded-md border border-border-subtle bg-elevated/60 px-2 py-1.5 text-left text-[11px] leading-4 text-text-muted transition-colors hover:border-border-strong hover:text-text-secondary"
-        title="参考描述：生图时拼在共用属性之后；点击修改"
-        @click="$emit('pick-images', variant)"
-      >
-        <FileText :size="12" class="mt-0.5 shrink-0" />
-        <span class="line-clamp-2 whitespace-pre-line">{{ variant.referenceNote }}</span>
-      </button>
     </div>
 
-    <!-- 当前资产区：本视觉状态的成品图（AI 生成 / 自行上传 / 引用其他章节的已生成图），按原始比例瀑布流展示 -->
-    <div class="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
-          当前资产{{ assetImages.length ? `（${assetImages.length}）` : '' }}
-          <span
-            v-if="linkedChapterName"
-            class="shrink-0 rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] text-cyan-300"
-            :title="`本条状态由「${linkedChapterName}」维护，图片只在原章节增删`"
-          >引用自 {{ linkedChapterName }}</span>
-        </span>
-        <div class="flex shrink-0 items-center gap-1.5">
-          <button
-            class="secondary-button h-6 px-2 text-[11px]"
-            :disabled="model.assetUploading"
-            title="上传本状态的成品图（与生成图一样可被分镜取用）"
-            @click="triggerAssetUpload"
-          >
-            <LoaderCircle v-if="model.assetUploading" :size="12" class="shrink-0 animate-spin" />
-            <Upload v-else :size="12" class="shrink-0" />
-            上传图片
-          </button>
-          <button
-            class="secondary-button h-6 px-2 text-[11px]"
-            title="引用其他章节已生成好的图（同一资产的某个视觉状态，只关联不复制）"
-            @click="$emit('link-chapter', variant)"
-          >
-            <Link2 :size="12" class="shrink-0" />
-            引用其他章节
-          </button>
-          <button
-            v-if="detachVisible"
-            class="secondary-button h-6 px-2 text-[11px]"
-            title="只移除本章对这条状态的引用，不动原章节的图片"
-            @click="$emit('detach-chapter', variant)"
-          >
-            <Unlink :size="12" class="shrink-0" />
-            移出本章
-          </button>
-        </div>
-      </div>
+    <!--
+      当前资产区（右栏）：本视觉状态的成品图 —— AI 生成 / 自行上传 / 引用其他章节的同一状态（只关联不复制）。
+      🔴 形态 = **单张直出，不折叠**（用户否掉叠牌）：只显示当前这张。
+      🔴 **栏宽由图片比例倒推**（`assetColumnWidth` = 图比例 × `ASSET_IMAGE_MAX_HEIGHT`，夹在 240~370）：
+      图再 `w-full` 恰好铺满整栏 —— 用户要的就是「右栏只比图宽一点点，右侧不留空隙」。
+      固定栏宽做不到这一点：竖图被高度上限压窄后，右边必然空出一条。
+      图与上下两行文字（当前资产 / 上传·引用）**共用同一条左竖线**（`justify-start`）。
+      多张时 hover 才浮出 ← →（循环切换）、点图放大当前图（`preview` → 父组件大图预览 z-200）。
+      🔴 **分隔线要跑满整卡高度**：`-my-3` + `py-3` 抵掉卡片自身的 `p-3`，让右栏的盒子长到卡片边框上，
+      于是 `border-l` 从卡片顶端一直画到底端（否则只能从卡片内容区起算，看起来「没到顶」）。
+      🔴 **图区不许 `flex-1`**：右栏是被拉满卡片高度的（`items-stretch`），图区一旦吃剩余高度，
+      图就会在「当前资产」与「上传 / 引用」之间被上下摊开 —— 用户实报「图片和上下间隔很大」。
+      现在图区**只有图那么高**，三段（标题 / 图 / 按钮）用 `gap-1.5` 紧挨着堆，多余高度全部落在按钮**下面**。
+    -->
+    <div
+      class="flex min-w-0 flex-col gap-1.5 border-t border-border-subtle pt-2.5 lg:-my-3 lg:min-h-0 lg:w-[var(--asset-col-w)] lg:shrink-0 lg:border-l lg:border-t-0 lg:py-3 lg:pl-4"
+      :style="`--asset-col-w: ${assetColumnWidth}`"
+    >
+      <span class="flex min-w-0 items-center gap-1.5 text-xs text-text-secondary">
+        当前资产{{ assetImages.length ? `（${assetImages.length}）` : '' }}
+        <span
+          v-if="linkedChapterName"
+          class="min-w-0 truncate rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] text-cyan-300"
+          :title="`本条状态由「${linkedChapterName}」维护，图片只在原章节增删`"
+        >引用自 {{ linkedChapterName }}</span>
+      </span>
 
-      <!-- 瀑布流：生成图在前、自上传图在后，角标标出来源（无图时显示空态提示） -->
-      <p v-if="!assetImages.length && !genBusy" class="text-[11px] text-text-muted">暂无图片：可「生成图片」、上传成品图，或引用其他章节已生成的图。</p>
+      <p v-if="!assetImages.length && !genBusy" class="text-[11px] leading-5 text-text-muted">暂无图片：可「生成图片」、上传成品图，或引用其他章节已生成的图。</p>
       <p v-else-if="genBusy" class="flex items-center gap-1.5 text-[11px] text-cyan-400"><LoaderCircle :size="12" class="animate-spin" />生成中…</p>
-      <div v-if="assetImages.length" class="columns-2 gap-2">
-        <div
-          v-for="(image, index) in assetImages"
-          :key="image"
-          class="group relative mb-2 w-full cursor-pointer break-inside-avoid overflow-hidden rounded-lg border border-border-subtle bg-elevated"
-          title="点击预览大图"
-          @click="$emit('preview', { images: assetImages, index, source: imageSource(index) })"
-        >
-          <img :src="toFastDisplayImageUrl(image)" class="block w-full" loading="lazy" decoding="async" :alt="`${variant.name}${imageSource(index) === 'generated' ? '生成图' : '上传图'}${index + 1}`" />
+
+      <!--
+        图区**只占图那么高**（不 `flex-1`、不居中）：图片与上下的间距恒等于外面的 `gap-1.5`（6px），
+        右栏比这一段高出来的空间全部沉到最底部，不会插进「标题 / 图 / 按钮」中间。
+        🔴 图 `w-full h-auto`（宽度恒等于栏宽），而栏宽又由图片比例倒推 → **横向永远零留白**。
+        `max-h-[490px]`（= ASSET_IMAGE_MAX_HEIGHT）只是极端高瘦图（比例 < 0.49、栏宽被 240 下限撑宽）的兜底。
+      -->
+      <div
+        v-if="assetImages.length"
+        class="group relative flex min-w-0 items-start justify-start outline-none"
+        tabindex="0"
+        :title="`第 ${assetIndex + 1} / ${assetImages.length} 张 · 点击放大查看`"
+        @keydown.left.prevent="stepAsset(-1)"
+        @keydown.right.prevent="stepAsset(1)"
+      >
+        <!-- 内层 relative 与图片同宽 → 角标 / 切换按钮贴的是**图片边缘** -->
+        <div class="relative w-full">
+          <!-- 图**直接展示**：没有边框、底色、投影，就是一张图；宽度 = 栏宽，高度按原比例 -->
+          <img
+            :src="toFastDisplayImageUrl(currentAssetImage)"
+            class="block h-auto max-h-[490px] w-full cursor-zoom-in rounded object-contain"
+            loading="lazy"
+            decoding="async"
+            :alt="`${variant.name}${imageSource(assetIndex) === 'generated' ? '生成图' : '上传图'}`"
+            @click="openAssetPreview"
+            @load="trackImageAspect"
+          />
+
+          <!-- 序号（多张时才有意义） -->
+          <span
+            v-if="assetImages.length > 1"
+            class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 text-[10px] leading-4 text-white/85"
+          >{{ assetIndex + 1 }} / {{ assetImages.length }}</span>
+
           <!-- 来源角标：生成 / 上传（引用其他章节的图会跟着原状态一起出现，来源即原状态自己的来源） -->
           <span
-            class="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[9px] leading-4"
-            :class="imageSource(index) === 'generated' ? 'text-cyan-300' : 'text-emerald-300'"
-            :title="imageSource(index) === 'generated' ? 'AI 生成的成品图' : '本状态自行上传的成品图'"
-          >{{ imageSource(index) === 'generated' ? '生成' : '上传' }}</span>
+            class="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1 text-[9px] leading-4"
+            :class="imageSource(assetIndex) === 'generated' ? 'text-cyan-300' : 'text-emerald-300'"
+            :title="imageSource(assetIndex) === 'generated' ? 'AI 生成的成品图' : '本状态自行上传的成品图'"
+          >{{ imageSource(assetIndex) === 'generated' ? '生成' : '上传' }}</span>
+
           <!-- 删除只在原章节提供；引用方章节不显示（图由原章节维护） -->
           <button
             v-if="canDeleteImages"
-            class="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
-            title="删除"
-            @click.stop="$emit('remove-asset-image', { variant, image })"
-          ><X :size="13" /></button>
+            class="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-red-500/80"
+            title="删除这张图"
+            @click.stop="removeCurrentAsset"
+          ><Trash2 :size="13" /></button>
+
+          <!-- 左右切换：只在多张时出现，移入卡片才显形，不遮挡画面 -->
+          <template v-if="assetImages.length > 1">
+            <button
+              class="absolute left-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-cyan-500 hover:text-black"
+              title="上一张（←）"
+              @click.stop="stepAsset(-1)"
+            ><ChevronLeft :size="16" /></button>
+            <button
+              class="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:bg-cyan-500 hover:text-black"
+              title="下一张（→）"
+              @click.stop="stepAsset(1)"
+            ><ChevronRight :size="16" /></button>
+          </template>
         </div>
       </div>
+
       <p v-if="model.genError" class="truncate text-xs text-red-400" :title="model.genError">{{ model.genError }}</p>
+
+      <!-- 补图入口紧贴图片下方（**不 `mt-auto`**）：拉开就会重现「图片和按钮之间空一大截」。
+           按钮 `h-[22px]`（18 太小 → 放大一档，仍比原来的 h-6 矮 2px），上边距 `pt-1` 保持紧凑。 -->
+      <div class="flex flex-wrap items-center gap-1 border-t border-border-subtle pt-1">
+        <button
+          class="secondary-button h-[22px] px-2 text-[11px]"
+          :disabled="model.assetUploading"
+          title="上传本状态的成品图（与生成图一样可被分镜取用）"
+          @click="triggerAssetUpload"
+        >
+          <LoaderCircle v-if="model.assetUploading" :size="12" class="shrink-0 animate-spin" />
+          <Upload v-else :size="12" class="shrink-0" />
+          上传图片
+        </button>
+        <button
+          class="secondary-button h-[22px] px-2 text-[11px]"
+          title="引用其他章节已生成好的图（同一资产的某个视觉状态，只关联不复制）"
+          @click="$emit('link-chapter', variant)"
+        >
+          <Link2 :size="12" class="shrink-0" />
+          引用其他章节
+        </button>
+        <button
+          v-if="detachVisible"
+          class="secondary-button h-[22px] px-2 text-[11px]"
+          title="只移除本章对这条状态的引用，不动原章节的图片"
+          @click="$emit('detach-chapter', variant)"
+        >
+          <Unlink :size="12" class="shrink-0" />
+          移出本章
+        </button>
+      </div>
     </div>
 
     <!-- 提示词编辑弹窗：完整查看与修改，不受卡片高度限制 -->
@@ -263,7 +359,7 @@
                 :value="model.prompt"
                 placeholder="填写绘画提示词，或用「生成提示词」让 AI 生成"
                 aria-label="绘画提示词"
-                @input="handlePromptInput"
+                @input="handleModalInput"
               />
             </div>
             <footer class="flex shrink-0 items-center justify-between border-t border-border-subtle px-5 py-3">
@@ -282,19 +378,24 @@
 
 <script setup lang="ts">
 /**
- * 资产视觉状态卡片：提示词编辑 + 参考图区（本地上传 / 云端 / 资产库选图，只作生图参数）+ 当前资产区（成品图，瀑布流）。
- * 提示词区排布：**输入框（点击进弹窗编辑）在上，下面一行「左 = 多条提示词切换 + 新增/删除，右 = 拼接共用属性开关」**；
+ * 资产视觉状态卡片。**lg 起左右两栏**：
+ * - 左栏 = 生产参数：提示词（标题行右侧是「放大编辑 / AI 重写 / 查看提示词 / 生成图片」四个动作 ——
+ *   它们改的就是这一栏的内容，所以跟着提示词走，不放在跨两栏的状态头里）+ 参考图（只给模型看的输入）；
+ * - 右栏 = 当前资产：本状态的**成品图**，**单张直出**（宽度跟栏宽、高度按比例、`max-h` 压住不出滚动条）+
+ *   多张时 hover 出左右循环切换 + 点图放大；「上传图片 / 引用其他章节 / 移出本章」落在这一块最底部。
+ *
+ * 提示词卡**可以直接编辑**（`textarea`，`@input` 只改草稿、停手 600ms 合并写一次）；
+ * 「放大编辑」图标按钮才开弹窗，留给长提示词。
  * 提示词条存在视觉状态上，**各状态各管各的**，新增条空白起步。「查看提示词」看的是选中那条拼完的结果。
- * 参考图在上方：只作为参数随提示词一起发给生图模型，不进分镜。
- * 当前资产在下方：本状态的**成品图**，三个来源 —— AI 生成、自行上传、引用其他章节的同一视觉状态（只关联不复制）。
+ * 成品图三个来源 —— AI 生成、自行上传、引用其他章节的同一视觉状态（只关联不复制）。
  *   前两者存在本状态上（`generatedImageIds` / `uploadedImageIds`），一起走 `effectiveVariantRefImages`，分镜可选取用。
  *   **删除只在原章节提供**：引用方章节不显示删除按钮（图由原章节维护），改为可「移出本章」。
  * 引用展示：状态头显示「被 N 章 · M 镜引用」（按成品图统计）。
  * 上传参考图角标显示「图N」：共用属性参考图编完后按上传顺序续编，与实际发送数组同序；不进分镜。
  * 数据回写与持久化由父组件（工作台）统一处理，本组件只发事件。
  */
-import { computed, reactive, ref, watch } from 'vue'
-import { FileText, ImagePlus, Images, Link2, LoaderCircle, Plus, Sparkles, Trash2, Unlink, Upload, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ChevronLeft, ChevronRight, FileText, ImagePlus, Images, LayoutGrid, Link2, LoaderCircle, Maximize, Plus, Sparkles, Trash2, Unlink, Upload, X } from 'lucide-vue-next'
 import { v4 as uuidv4 } from 'uuid'
 import type { GenPromptSlot, LongProjectAssetVariant } from '@comic/types'
 import type { AssetVariantUsage } from '@comic/services/assetUsageService'
@@ -302,6 +403,7 @@ import { effectiveVariantRefImages } from '@comic/services/panelPromptService'
 import { processImage, type ImageStorageMode } from '@comic/services/uploadService'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
+import { CAMERA_SHEET_DEFAULT_PROMPT, isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
 
 /** 图片所属区域：成品图（生成 / 自上传） / 参考图（只给模型看的输入）。 */
@@ -398,6 +500,20 @@ const activeSlotIndex = computed(() => Math.max(0, slots.value.findIndex((slot) 
 const activeSlotHasText = computed(() => Boolean(activeSlot.value?.text?.trim()))
 
 /**
+ * 机位图状态（用户手动新建的那种）：提示词为空时给一个「填入机位提示词」按钮。
+ * 判定按状态名（`cameraSheetSpec.isCameraSheetVariant`），与 `resolveLayoutPrompt` 的豁免同源。
+ */
+const isCameraSheet = computed(() => isCameraSheetVariant(props.variant.name))
+const canFillCameraPrompt = computed(() => isCameraSheet.value && !activeSlotHasText.value)
+
+/** 填入默认机位提示词：直接写库（这是用户主动的一次动作，不必等 600ms 节流）。 */
+function fillCameraSheetPrompt() {
+  model.prompt = CAMERA_SHEET_DEFAULT_PROMPT
+  model.promptDirty = true
+  flushPromptSave()
+}
+
+/**
  * 库里这份候选条（已归一，并修复「`imagePrompt` ≡ 第 1 条正文」不变式）。
  *
  * 旧版「新增候选时复制当前正文」留下的脏数据会让两条正文一模一样（切换看不出区别），
@@ -437,10 +553,40 @@ function commitDraft() {
   if (activeSlot.value) activeSlot.value.text = model.prompt
 }
 
-/** 切条：先把当前草稿存回旧条，再载入新条正文；选中项立刻落库。 */
+/** 直接编辑的落库节流：`@input` 只改草稿，停手 600ms 合并写一次（**禁止逐字写库** —— 写放大红线）。 */
+const PROMPT_SAVE_DELAY = 600
+let promptSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function schedulePromptSave() {
+  if (promptSaveTimer) clearTimeout(promptSaveTimer)
+  promptSaveTimer = setTimeout(() => {
+    promptSaveTimer = null
+    flushPromptSave()
+  }, PROMPT_SAVE_DELAY)
+}
+
+/**
+ * 立即落库：失焦 / 切条 / 卸载 / 关弹窗 / 弹窗保存都走它，没有未保存改动时什么都不做。
+ * ⚠️ `imagePrompt` ≡ 第 1 条正文，**只有第 1 条**改正文时才写它 —— 改别条不写，免得把描述换成候选变体。
+ */
+function flushPromptSave() {
+  if (promptSaveTimer) {
+    clearTimeout(promptSaveTimer)
+    promptSaveTimer = null
+  }
+  if (!model.promptDirty) return
+  model.promptDirty = false
+  model.savedAt = true
+  commitDraft()
+  if (activeSlotIndex.value === 0) emit('update:prompt', model.prompt)
+  persistSlots()
+  setTimeout(() => { model.savedAt = false }, 1500)
+}
+
+/** 切条：先把直接编辑的草稿落库（含 `imagePrompt` 镜像），再载入新条正文；选中项立刻落库。 */
 function selectSlot(id: string) {
   if (id === activeId.value) return
-  commitDraft()
+  flushPromptSave()
   activeId.value = id
   model.prompt = activeSlot.value?.text ?? ''
   model.promptDirty = false
@@ -450,7 +596,7 @@ function selectSlot(id: string) {
 
 /** 新增一条：**空白**起步 —— 复制当前正文会让切换看起来「没变化」，看不出选中了哪条。 */
 function addSlot() {
-  commitDraft()
+  flushPromptSave()
   const slot = makeSlot('')
   slots.value.push(slot)
   activeId.value = slot.id
@@ -463,6 +609,7 @@ function addSlot() {
 /** 删除当前条；至少保留一条。 */
 function removeActiveSlot() {
   if (slots.value.length <= 1) return
+  flushPromptSave()
   const index = slots.value.findIndex((slot) => slot.id === activeId.value)
   if (index < 0) return
   slots.value.splice(index, 1)
@@ -475,7 +622,7 @@ function removeActiveSlot() {
 
 /**
  * 结构变化立刻写回（切条 / 增删条 / 开关）。**不动草稿字段** ——
- * 草稿只由弹窗「保存」提交（`saveAndCloseEditModal` 会先 `commitDraft()`）。
+ * 草稿由 `flushPromptSave`（直接编辑）/ 弹窗保存提交。
  */
 function persistSlots() {
   persistedSlotsSignature = `${props.variant.id}::${JSON.stringify(slots.value)}`
@@ -485,8 +632,10 @@ function persistSlots() {
 /**
  * 切换「拼接共用属性」：自己接值再写回，不用 v-model + 监听的组合 ——
  * 那样两个 `update:modelValue` 监听器的执行顺序不确定，可能把切换前的值落库。
+ * 先把草稿同步进当前条，否则 `persistSlots` 会把旧的正文一起写回去（直接编辑后才有的坑）。
  */
 function toggleAttachShared(value: boolean) {
+  commitDraft()
   if (activeSlot.value) activeSlot.value.attachShared = value
   persistSlots()
 }
@@ -508,6 +657,69 @@ const assetImages = computed(() => effectiveVariantRefImages(props.variant))
 /** 第 index 张图的来源（生成图排在前面，自上传图接在后面）。 */
 function imageSource(index: number): 'generated' | 'uploaded' {
   return index < (props.variant.generatedImageIds ?? []).length ? 'generated' : 'uploaded'
+}
+
+// ========== 右栏：单张展示 + 左右切换 ==========
+/**
+ * 只记**下标**，不记图片地址 —— 图片被删除 / 重新生成后列表会变，
+ * 记地址会指向一张已经不存在的图。下标越界由下面的 watch 夹回。
+ */
+const assetIndex = ref(0)
+const currentAssetImage = computed(() => assetImages.value[assetIndex.value] ?? '')
+
+/**
+ * 🔴 **右栏宽度跟着图走，而不是固定死**：用户要的是「右栏比图宽一点点，右边不留空隙」。
+ * 固定栏宽时，竖图（9:16 这种）会被高度上限压窄，右边就空出一条 —— 所以反过来算：
+ * 给定「图最高能占多少」（`ASSET_IMAGE_MAX_HEIGHT`），栏宽 = 图比例 × 该高度，再夹在 [min, max] 之间。
+ * 于是图片 `w-full` 恰好填满整栏，怎么换图都不会出现横向留白；宽图则被 max 收住，只是变矮。
+ * ⚠️ 改「图想多大」要**两个常量一起改**：只抬 `ASSET_IMAGE_MAX_HEIGHT` 会被 `ASSET_COL_MAX` 卡住
+ * （栏宽封顶 → 图高也被封顶），看上去「改了没效果」。
+ */
+const ASSET_IMAGE_MAX_HEIGHT = 490
+const ASSET_COL_MIN = 240
+const ASSET_COL_MAX = 370
+/** 图片原始宽高比（`naturalWidth / naturalHeight`）。默认 3:4 —— 图还没加载完时先按竖图排。 */
+const imageAspect = ref(0.75)
+const assetColumnWidth = computed(() => {
+  const byHeight = Math.round(imageAspect.value * ASSET_IMAGE_MAX_HEIGHT)
+  return `${Math.min(ASSET_COL_MAX, Math.max(ASSET_COL_MIN, byHeight))}px`
+})
+
+/** 图片加载完才知道真实比例：记下来 → 栏宽随之贴合，图始终零留白。 */
+function trackImageAspect(event: Event) {
+  const img = event.target as HTMLImageElement | null
+  if (!img?.naturalWidth || !img?.naturalHeight) return
+  imageAspect.value = img.naturalWidth / img.naturalHeight
+}
+
+/**
+ * 图数量变化时的落点：
+ * - **变多**（新生成 / 新上传）→ 自动跳到最新那张，生成完直接看到结果；
+ * - **变少**（删除）→ 夹回最后一页，不会停在空白上。
+ */
+watch(() => assetImages.value.length, (next, prev) => {
+  if (next > prev) assetIndex.value = next - 1
+  else if (assetIndex.value > next - 1) assetIndex.value = Math.max(0, next - 1)
+})
+
+/** 左右切换（循环）：单张时不动，避免空转。 */
+function stepAsset(delta: number) {
+  const total = assetImages.value.length
+  if (total < 2) return
+  assetIndex.value = (assetIndex.value + delta + total) % total
+}
+
+/** 放大查看：把**整组图 + 当前下标**交给父组件的大图预览，翻页范围保持本状态的全部成品图。 */
+function openAssetPreview() {
+  if (!currentAssetImage.value) return
+  emit('preview', { images: assetImages.value, index: assetIndex.value, source: imageSource(assetIndex.value) })
+}
+
+/** 删除当前这张：按 URL 交给父组件（生成图 / 上传图各自归各自的数组）。 */
+function removeCurrentAsset() {
+  const image = currentAssetImage.value
+  if (!image) return
+  emit('remove-asset-image', { variant: props.variant, image })
 }
 
 // ========== 引用状态（章节级 + 图片级） ==========
@@ -565,16 +777,28 @@ watch(() => props.variant.imagePrompt, (value) => {
   model.savedAt = false
 })
 
-/** 提示词输入：仅更新本地草稿，弹窗「保存」时统一上抛。 */
+/**
+ * 提示词输入（**输入框直接编辑**）：只更新本地草稿并起 600ms 节流，
+ * 由 `flushPromptSave` 统一落库 —— **不允许在这里直连写库**。
+ */
 function handlePromptInput(event: Event) {
   const value = (event.target as HTMLTextAreaElement).value
   model.prompt = value
   model.promptDirty = true
+  schedulePromptSave()
 }
 
-/** 打开弹窗时备份当前提示词（取消时恢复）。 */
+/** 弹窗里的编辑：只改草稿、**不挂节流** —— 「取消」要能整体丢弃，提前落库就撤不回来了。 */
+function handleModalInput(event: Event) {
+  model.prompt = (event.target as HTMLTextAreaElement).value
+  model.promptDirty = true
+}
+
+/** 打开弹窗时先把直接编辑的草稿落库，再备份当前提示词（取消时恢复）。 */
 watch(editModalVisible, (visible) => {
-  if (visible) promptBackup.value = model.prompt
+  if (!visible) return
+  flushPromptSave()
+  promptBackup.value = model.prompt
 })
 
 /** 关闭弹窗：未保存则恢复备份。 */
@@ -586,19 +810,14 @@ function closeEditModal() {
   editModalVisible.value = false
 }
 
-/** 保存并关闭弹窗：上抛最新提示词。**只有这里才点亮「已保存」**——这是唯一由用户主动触发的写入。 */
+/** 保存并关闭弹窗：先把草稿写回（`flushPromptSave` 统一负责镜像与「已保存」提示）。 */
 function saveAndCloseEditModal() {
-  if (model.promptDirty) {
-    model.promptDirty = false
-    model.savedAt = true
-    commitDraft()
-    // 只有第 1 条与 imagePrompt 互为镜像；改别条不写 imagePrompt，免得把描述换成某个候选变体。
-    if (activeSlotIndex.value === 0) emit('update:prompt', model.prompt)
-    emit('update:slots', slots.value.map((slot) => ({ ...slot })), activeId.value)
-    setTimeout(() => { model.savedAt = false }, 1500)
-  }
+  flushPromptSave()
   editModalVisible.value = false
 }
+
+/** 卡片被销毁（切视觉状态 / 关抽屉）时把最后一段直接编辑的草稿落库，别丢字。 */
+onBeforeUnmount(flushPromptSave)
 
 let fileInput: HTMLInputElement | null = null
 

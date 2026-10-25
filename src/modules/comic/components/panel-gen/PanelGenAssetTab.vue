@@ -106,13 +106,12 @@
       :chapter-assets="chapterAssets"
       :chapter-names="chapterNames"
       :apply-variant-patches="applyVariantPatches"
-      :panels="panels"
       @update:asset="updateAssetVariant"
       @update:gen-config="updateAssetGenConfig"
       @clear-orphans="clearOrphans"
       @link-chapter="openLinkModal"
       @detach-chapter="requestDetach"
-      @add-ref-sheet-variants="addRefSheetVariants"
+      @create-camera-sheet="addCameraSheetVariant"
     />
 
     <!-- 引用其他章节已生成的图：选章节 → 选该章有图的视觉状态 → 写一条 origin='manual' 的章节引用 -->
@@ -177,7 +176,7 @@ import { useToast } from "@comic/composables/useToast";
 import { countCandidatesAppearances, sortAssetsByExtractionOrder } from "@comic/services/assetExtractionService";
 import { backfillPanelAutoBindings, buildExtractionConfirmResult, findOrphanEntries, pruneOrphanEntries, repairDanglingBindings, repairDanglingChapterAssets } from "@comic/services/assetExtractionConfirm";
 import { buildAssetUsageIndex } from "@comic/services/assetUsageService";
-import { REF_SHEET_VARIANT_NAME, buildRefSheetVariantDraft } from "@comic/services/sceneRefSheetNeeds";
+import { buildCameraSheetVariantDraft } from "@comic/services/cameraSheetSpec";
 import { LONG_CHAPTER_STAGE_ORDER } from "@comic/types";
 import type {
   AssetGenConfig,
@@ -269,39 +268,37 @@ function confirmLink(payload: { chapterId: string; assetId: string; variantId: s
   toast.success("已引用，本章生图工作台可见");
 }
 
-// ========== 场景机位图：为命中触发条件的场景补建「机位图」视觉状态 ==========
+// ========== 场景机位图：用户手动为某个场景新增「机位图」视觉状态 ==========
 
 /**
- * 补建场景机位图状态（由资产工作台的提示条触发）。
+ * 为某个场景新增一个「机位图」视觉状态（由资产工作台资产头右侧的「机位图」按钮触发）。
  *
- * 触发条件（出镜页数 / 跨章复用 / 机位变化）在模板层拿不到，只能由 `auditSceneRefSheetNeeds` 机械判定；
- * 本函数只负责**落库**，一次提交写一次库（可能一次补建多个场景）。
+ * **2026-10-25 起改为完全手动**：原来的「出镜 ≥2 页 / 跨章复用 / 机位变化」机械判定已删除 ——
+ * 它判断不了「这个空间复用起来会不会穿帮」，最后还是要人来复核，不如直接让人点。
  *
- * 同时写一条 `origin: 'manual'` 的章节引用：否则新状态不在本章 `chapterAssets` 的 variantId 集合里，
- * 会被 `workbenchAssets` 过滤掉、生图工作台看不到它。
- * 幂等：已有「机位图」状态的场景会被跳过。
+ * 落库要点：
+ * 1. 状态带 `origin: 'manual'` —— 资产提取确认按候选整表重建状态，没有这个标记，
+ *    下次确认提取时会把它连同已生成的九宫格图一起静默删掉；
+ * 2. 同时写一条 `origin: 'manual'` 的章节引用：否则新状态不在本章 `chapterAssets` 的 variantId 集合里，
+ *    会被 `workbenchAssets` 过滤掉、生图工作台看不到它；
+ * 3. 状态名去重（已有「机位图」就叫「机位图2」），允许同一场景建多套（白天/夜间各一套）；
+ * 4. 提示词**空白起步**，用户自己写，或在卡片里点「填入机位提示词」灌默认九宫格文本。
  */
-async function addRefSheetVariants(assetIds: string[]) {
-  const targets = new Set(assetIds.filter(Boolean));
-  if (!targets.size) return;
-  const pending = props.assets.filter((asset) => targets.has(asset.id)
-    && !asset.variants.some((variant) => variant.name.includes(REF_SHEET_VARIANT_NAME)));
-  if (!pending.length) return;
-  const pendingIds = new Set(pending.map((asset) => asset.id));
-  const drafts = new Map(pending.map((asset) => [asset.id, buildRefSheetVariantDraft({ sourceChapterId: props.chapter.id })]));
+async function addCameraSheetVariant(assetId: string) {
+  const asset = props.assets.find((item) => item.id === assetId);
+  if (!asset) return;
   const chapterId = props.chapter.id;
+  const draft = buildCameraSheetVariantDraft({
+    existingNames: asset.variants.map((variant) => variant.name),
+    sourceChapterId: chapterId,
+  });
   await props.mutateLongProjectData((data) => {
-    data.assets = (data.assets ?? []).map((asset) => {
-      if (!pendingIds.has(asset.id)) return asset;
-      if (asset.variants.some((variant) => variant.name.includes(REF_SHEET_VARIANT_NAME))) return asset;
-      const draft = drafts.get(asset.id)!;
-      return { ...asset, variants: [...asset.variants, draft], updatedAt: Date.now() };
-    });
+    data.assets = (data.assets ?? []).map((item) => (item.id === assetId
+      ? { ...item, variants: [...item.variants, draft], updatedAt: Date.now() }
+      : item));
     data.chapterAssets ??= [];
-    for (const [assetId, draft] of drafts) {
-      const exists = data.chapterAssets.some((entry) => entry.chapterId === chapterId
-        && entry.assetId === assetId && entry.variantId === draft.id);
-      if (exists) continue;
+    if (!data.chapterAssets.some((entry) => entry.chapterId === chapterId
+      && entry.assetId === assetId && entry.variantId === draft.id)) {
       data.chapterAssets.push({
         id: uuidv4(),
         chapterId,
@@ -315,7 +312,8 @@ async function addRefSheetVariants(assetIds: string[]) {
       });
     }
   });
-  toast.success(`已补建 ${pending.length} 个场景机位图状态，可逐个生成九宫格图`);
+  workbenchRef.value?.selectVariant(assetId, draft.id);
+  toast.success(`已新增「${draft.name}」状态，可点「填入机位提示词」后生成九宫格`);
 }
 
 // ========== 移出本章：只删本章引用，不动原章节的资产与图 ==========
