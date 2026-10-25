@@ -246,7 +246,7 @@
  * - 点「保存」一次性写库（set-binding-variant + set-binding-images）—— 逐次点击立即写盘是之前切换卡顿的根因；
  * - 点「取消」/ 遮罩 / Esc 关闭，丢弃未保存的预选。
  *
- * 有效参考图口径走 `effectiveVariantRefImages`：只取生成图（generatedImageIds）。
+ * 有效参考图口径走 `storyboardVariantImages`：= 生成图 + 上传成品图，**再排除机位图产出（九宫格）**。
  * 用户上传的参考图只发给该视觉状态自己的生图，不进分镜。
  *
  * 「图N」来自生图清单（`buildPanelRefManifest`，全项目唯一图号来源）：编号覆盖前置共用属性图 +
@@ -258,7 +258,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Check, ChevronRight, ImageOff, Plus, X } from 'lucide-vue-next'
 import type { LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel } from '@comic/types'
-import { effectiveVariantRefImages, resolvePanelBindings, resolvePanelRefImage, type RuntimeRefManifest } from '@comic/services/panelPromptService'
+import { resolvePanelBindings, resolvePanelRefImage, storyboardVariantImages, type RuntimeRefManifest } from '@comic/services/panelPromptService'
 import { bindingIdentityKey, type PanelBindingFix } from '@comic/services/promptAssetService'
 import { defaultVariant } from '@comic/services/storyboardService'
 import { ASSET_TYPE_ORDER, assetTypeLabel } from '@comic/utils/assetTypeTheme'
@@ -499,7 +499,7 @@ function selectedIndex(entry: BindingEntry): number {
 /** 该绑定实际生效（已落库）视觉状态的参考图列表（只含生成图）。 */
 function effectiveImagesOf(entry: BindingEntry): string[] {
   const resolved = resolvedOf(entry)
-  if (resolved) return effectiveVariantRefImages(resolved.variant)
+  if (resolved) return storyboardVariantImages(resolved.variant)
   return entry.binding.referenceImageIds ?? []
 }
 
@@ -612,7 +612,7 @@ function drawerVariantOf(entry: BindingEntry): LongProjectAssetVariant | undefin
 /** 抽屉内候选图：跟随预选状态的生成图（上传参考图不进分镜）。 */
 function drawerImages(entry: BindingEntry): string[] {
   const variant = drawerVariantOf(entry)
-  return variant ? effectiveVariantRefImages(variant) : []
+  return variant ? storyboardVariantImages(variant) : []
 }
 
 /** 抽屉内当前选中图：预选优先；未预选且换过状态 → 新状态第一张；否则跟随已落库选择。 */

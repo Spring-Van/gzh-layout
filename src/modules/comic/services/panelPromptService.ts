@@ -68,6 +68,24 @@ export function effectiveVariantRefImages(
 }
 
 /**
+ * **分镜**能用的成品图（2026-10-25）：在 `effectiveVariantRefImages` 基础上排除机位图产出。
+ *
+ * 机位图现在是视觉状态里的一条提示词，产出的九宫格图按用户要求**存进同一个视觉状态**
+ * （`generatedImageIds`），所以图墙里看得到它。但它是一张 3×3 资料图 ——
+ * 一旦被分镜当成场景参考图取走，整页就会照着九宫格去画。
+ *
+ * 因此 `cameraSheetImageIds` 里的图只对「看图」（图墙 / 资产库缩略图）可见，对「分镜取图」不可见。
+ * 分镜侧一律走本函数，不要直接用 `effectiveVariantRefImages`。
+ */
+export function storyboardVariantImages(
+  variant: Pick<LongProjectAsset['variants'][number], 'referenceImageIds' | 'generatedImageIds' | 'uploadedImageIds' | 'cameraSheetImageIds'>,
+): string[] {
+  const excluded = new Set(variant.cameraSheetImageIds ?? [])
+  if (!excluded.size) return effectiveVariantRefImages(variant)
+  return effectiveVariantRefImages(variant).filter((url) => !excluded.has(url))
+}
+
+/**
  * 本镜实际使用的参考图 —— **单选口径，全项目唯一实现**。
  * 1. 分镜手动选过 `selectedImageIds[0]`，且该图仍存在于该视觉状态的生成图里 → 用它；
  * 2. 否则（从未选过 / 选中的图已被删除 / 选中的是上传参考图）→ 用生成图的**第一张**；
@@ -77,10 +95,11 @@ export function effectiveVariantRefImages(
  * 资产卡图片标记三处必须共用此函数，否则会出现「标了在用其实没用」或「用了却没标」。
  */
 export function resolvePanelRefImage(
-  variant: Pick<LongProjectAsset['variants'][number], 'referenceImageIds' | 'generatedImageIds' | 'uploadedImageIds'>,
+  variant: Pick<LongProjectAsset['variants'][number], 'referenceImageIds' | 'generatedImageIds' | 'uploadedImageIds' | 'cameraSheetImageIds'>,
   binding: Pick<LongProjectStoryboardAssetBinding, 'selectedImageIds'>,
 ): string | undefined {
-  const images = effectiveVariantRefImages(variant)
+  // 机位图产出（九宫格）不进分镜候选，见 `storyboardVariantImages`
+  const images = storyboardVariantImages(variant)
   if (!images.length) return undefined
   const picked = binding.selectedImageIds?.[0]
   return picked && images.includes(picked) ? picked : images[0]

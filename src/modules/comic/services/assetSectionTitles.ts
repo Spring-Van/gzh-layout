@@ -42,3 +42,17 @@ export const ASSET_REF_NOTE_TITLES: Record<LongProjectAssetType, string> = {
   scene: '【场景一致性】',
   prop: '【道具一致性】',
 }
+
+/**
+ * 母图段标签（2026-10-25）：机位图条的**条级参考图**（`slot.refImageIds`）那一张。
+ *
+ * 与参考描述分开的原因：参考描述讲「本状态的参考图怎么用」，母图讲「这条提示词要照着哪张成品图画」，
+ * 两者来源与作用范围都不同（一个状态级、一个条级），挤进同一段会让模型把母图当普通参考图忽略掉。
+ *
+ * 图号由 `composeAssetPrompt` 现算后拼进正文，**不要写死在本段模板里**。
+ */
+export const ASSET_BASE_IMAGE_TITLES: Record<LongProjectAssetType, string> = {
+  character: '【人物母图】',
+  scene: '【场景母图】',
+  prop: '【道具母图】',
+}

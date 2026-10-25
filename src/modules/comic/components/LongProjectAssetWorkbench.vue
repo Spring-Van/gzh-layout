@@ -94,19 +94,11 @@
 
           <!--
             右侧工具（用户指定的位置：资产头这一行的最右）：
-            ① 「+ 机位图」只对**场景**出现 —— 机位图已改为用户自己判断要不要建，程序不再机械补建；
-            ② 「生图配置」按**当前资产类型**打开配置（三类各一套模型 / 比例 / 共用属性 / 版式）。
+            「生图配置」按**当前资产类型**打开配置（三类各一套模型 / 比例 / 共用属性 / 版式）。
+            ⚠️ 「机位图」入口**不在这里** —— 2026-10-25 起它是卡片里的一条提示词
+            （场景有成品图后，在输入框上方的按钮组最左点「机位图」选母图），不再新建视觉状态。
           -->
           <div class="ml-auto flex shrink-0 items-center gap-1.5">
-            <button
-              v-if="selectedItem.asset.type === 'scene'"
-              class="secondary-button h-7 gap-1 px-2 text-[11px]"
-              title="为这个场景新增一个「机位图」视觉状态：3×3 九宫格机位资料图，不参与分镜画面；提示词可一键填入默认文本"
-              @click="requestCameraSheet(selectedItem.asset)"
-            >
-              <LayoutGrid :size="12" class="shrink-0" />
-              机位图
-            </button>
             <button
               class="secondary-button h-7 gap-1 px-2 text-[11px]"
               :title="`${typeLabelOf(selectedItem.asset.type)}生图配置：只改这一类的模型 / 比例 / 共用属性 / 版式`"
@@ -125,6 +117,7 @@
             v-if="selectedVariant"
             :key="selectedVariant.id"
             :variant="selectedVariant"
+            :asset-type="selectedItem.asset.type"
             :usage="usage?.variants.get(selectedVariant.id)"
             :shared-image-count="sharedRefImageCount"
             :prompt-busy="promptBusyIds.has(selectedVariant.id)"
@@ -294,7 +287,7 @@
  * 右侧视觉状态多状态时以 tab 切换展示，单卡片不再上下滚动。
  */
 import { computed, nextTick, reactive, ref, toRaw, watch } from 'vue'
-import { Boxes, Check, Copy, Eraser, LayoutGrid, LoaderCircle, MapPin, Package, Settings2, UserRound, X } from 'lucide-vue-next'
+import { Boxes, Check, Copy, Eraser, LoaderCircle, MapPin, Package, Settings2, UserRound, X } from 'lucide-vue-next'
 import AssetVariantCard from './AssetVariantCard.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import AssetPromptGenerateModal, { type AssetPromptRetryPayload, type AssetPromptRunItem, type AssetPromptRunResult } from './AssetPromptGenerateModal.vue'
@@ -307,14 +300,14 @@ import { imageGenerationService } from '@comic/services/imageGenerationService'
 import { buildSharedBlockSection, effectiveVariantRefImages } from '@comic/services/panelPromptService'
 import { getSharedRefImages } from '@comic/utils/sharedBlocks'
 import { buildRefNoteSection } from '@comic/services/assetRefManifest'
-import { ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
+import { ASSET_BASE_IMAGE_TITLES, ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
 import { buildOverwriteActiveSlotPatch, resolveActiveGenSlot, slotAttachShared } from '@comic/utils/genPromptSlots'
 import { buildAssetPromptPrompt, buildSingleAssetPrompt, buildStyleContext, buildTargetList, generateAssetPrompts, rewriteAssetPrompt, type AssetPromptTarget } from '@comic/services/assetPromptService'
 import { AssetPromptParseError, describeParseFailure, parseAssetPromptResponse, type AssetPromptParseDiagnostics } from '@comic/services/assetPromptParser'
 import type { AssetUsageIndex } from '@comic/services/assetUsageService'
 import { resolveLayoutPrompt } from '@comic/services/assetLayoutSpecs'
 import { ASSET_GEN_TYPE_FIELDS, resolveTypeGenConfig } from '@comic/services/assetTypeGenConfig'
-import { isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
+import { isCameraSheetSlot, isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
 import type { AssetGenConfig, AssetTypeGenConfig, GenPromptSlot, LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectChapterAsset, ModelConfig, PromptTemplate } from '@comic/types'
 
 interface Props {
@@ -359,8 +352,6 @@ const emit = defineEmits<{
   (e: 'link-chapter', payload: { asset: LongProjectAsset; variant: LongProjectAssetVariant }): void
   /** 移出本章：只删本章引用条目，不动原章节的图。 */
   (e: 'detach-chapter', payload: { asset: LongProjectAsset; variant: LongProjectAssetVariant }): void
-  /** 手动为某个场景新建「机位图」视觉状态（写库由容器一次提交）。 */
-  (e: 'create-camera-sheet', assetId: string): void
 }>()
 
 const toast = useToast()
@@ -428,13 +419,10 @@ function selectType(type: LongProjectAsset['type']) {
 }
 
 /**
- * 手动新建机位图：**由用户判断**这个场景要不要一份 3×3 九宫格机位资料图
- * （原来的「出镜 ≥2 页 / 跨章复用 / 机位变化」机械判定已删除）。
- * 真正落库在容器里做（它才有 `mutateLongProjectData`），这里只发事件。
+ * 机位图（2026-10-25）：**不再新建视觉状态**，而是场景视觉状态里的一条提示词
+ * （`GenPromptSlot.label === '机位图'`），入口在卡片内、母图也在卡片内选 —— 工作台只负责
+ * 拼接时把母图发出去、把产出的图记进 `cameraSheetImageIds`。
  */
-function requestCameraSheet(asset: LongProjectAsset) {
-  emit('create-camera-sheet', asset.id)
-}
 const selectedItem = computed(() => workAssets.value.find((item) => item.asset.id === selectedAssetId.value) ?? visibleAssets.value[0] ?? null)
 /** 当前选中的视觉状态（id 失效或未选时回退第一个）。 */
 const selectedVariant = computed(() => {
@@ -529,11 +517,12 @@ const allPromptTargets = computed<AssetPromptTarget[]>(() => props.assets
   .map((asset) => ({
     asset,
     /**
-     * 机位图状态（用户手动新建）**不参与批量提示词**：它的九宫格版式就写在提示词正文里，
+     * 机位图条**不参与批量提示词**：它的九宫格规则就写在那条正文里，
      * 而 `asset-prompt` 模板只写空间字段 —— 重跑会把九宫格规则冲成一段普通空间描述。
-     * 想改它就在卡片里手改，或清空后点「填入机位提示词」。生图照常可以批量。
+     * 判定按「当前选中那条是不是机位图条」（批量只重写当前条）；
+     * 历史遗留的「机位图**状态**」同样排除（老数据还在）。
      */
-    variants: asset.variants.filter((variant) => !isCameraSheetVariant(variant.name)),
+    variants: asset.variants.filter((variant) => !isCameraSheetSlot(activeGenSlot(variant)) && !isCameraSheetVariant(variant.name)),
   }))
   .filter((item) => item.variants.length))
 const totalVariantCount = computed(() => allPromptTargets.value.reduce((count, item) => count + item.variants.length, 0))
@@ -1059,9 +1048,32 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
   // 参考描述（状态级手写）紧贴共用属性之后；它说明的是「本状态的参考图怎么用」，
   // 本状态自己的图即使关掉共用属性也照样发送，所以**不受 attachShared 影响**。
   const refNote = buildRefNoteSection(variant.referenceNote, type)
-  const layout = sectionWithTitle(resolveLayoutPrompt(props.assetGenConfig, type, variant.name), ASSET_LAYOUT_TITLES[type])
+  // 机位图条的母图段：图号在**这里现算**（共用属性图 → 状态参考图 → 母图），正文里不写死编号
+  const baseImage = buildBaseImageSection(variant, type, slot)
+  // 机位图条跳过场景版式（九宫格规则在正文里）；历史遗留的「机位图状态」也照样豁免
+  const cameraSheet = isCameraSheetSlot(slot) || isCameraSheetVariant(variant.name)
+  const layout = sectionWithTitle(resolveLayoutPrompt(props.assetGenConfig, type, cameraSheet), ASSET_LAYOUT_TITLES[type])
   const description = sectionWithTitle(slot.text, ASSET_DESCRIPTION_TITLES[type])
-  return [front, refNote, layout, description, back].map((part) => part.trim()).filter(Boolean).join('\n\n')
+  return [front, refNote, baseImage, layout, description, back].map((part) => part.trim()).filter(Boolean).join('\n\n')
+}
+
+/**
+ * 母图段（机位图条的唯一入口）：说明「哪一张是母图、拿它干什么」。
+ *
+ * 图号必须**按实际发送数组现算**（与 `genRefImages` 同源）—— 共用属性开关、增删参考图都会让母图换位，
+ * 写死在正文里 = 某次改完配置后静默照着另一张图去画（已记录的红线）。
+ * 母图已被删除（不在发送数组里）时**整段不写**：宁可不写，也不能写一个指向别人图的假图号。
+ */
+function buildBaseImageSection(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot): string {
+  const base = slot.refImageIds?.[0]
+  if (!base) return ''
+  const index = genRefImages(variant, type).indexOf(base)
+  if (index < 0) return ''
+  const no = `图${index + 1}`
+  const body = type === 'scene'
+    ? `${no} = 母图（本状态的一张成品图）。空间结构、材质、固定物件的位置与朝向、光源方向以${no} 为准，只改机位。`
+    : `${no} = 母图（本状态的一张成品图），主体外观与结构以${no} 为准。`
+  return `${ASSET_BASE_IMAGE_TITLES[type]}\n${body}`
 }
 
 /** 给一段正文套标签；正文为空时不产生只有标签的空段。 */
@@ -1089,7 +1101,7 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
       config.quality ?? '',
     )
     if (result.success && result.imageUrl) {
-      emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: { generatedImageIds: [...(variant.generatedImageIds ?? []), result.imageUrl] } })
+      emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
     } else {
       toast.error(result.error || '生成失败')
     }
@@ -1131,7 +1143,7 @@ async function runBatchGen() {
         config.quality ?? '',
       )
       if (result.success && result.imageUrl) {
-        emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: { generatedImageIds: [...(variant.generatedImageIds ?? []), result.imageUrl] } })
+        emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
       } else {
         failed += 1
       }
@@ -1145,15 +1157,32 @@ async function runBatchGen() {
 }
 
 /**
+ * 生图结果补丁：图**照样存进这个视觉状态**（用户要求，图墙里直接能看到九宫格），
+ * 但机位图条产出的图再记一笔来源（`cameraSheetImageIds`），
+ * 分镜取图（`resolvePanelRefImage`）据此排除 —— 九宫格绝不能当场景参考图塞进漫画格。
+ */
+function buildGenResultPatch(variant: LongProjectAssetVariant, imageUrl: string): Partial<LongProjectAssetVariant> {
+  const patch: Partial<LongProjectAssetVariant> = {
+    generatedImageIds: [...(variant.generatedImageIds ?? []), imageUrl],
+  }
+  if (isCameraSheetSlot(activeGenSlot(variant))) {
+    patch.cameraSheetImageIds = [...(variant.cameraSheetImageIds ?? []), imageUrl]
+  }
+  return patch
+}
+
+/**
  * 资产生图实际发送的参考图，顺序决定图号（与提示词里的「图N」一致）：
  * 1. 共用属性「插入最前」且启用参考图的图（按属性顺序、块内上传顺序）；
  * 2. 这个视觉状态自己上传的参考图接在后面。
  * 「插入最后」的共用属性不参与取图。
  */
 function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetType): string[] {
+  const slot = activeGenSlot(variant)
   // 关掉「拼接共用属性」时共用属性图也不发，本状态上传图直接从「图1」起（与卡片角标同一口径）。
-  const shared = slotAttachShared(activeGenSlot(variant)) ? getSharedRefImages(sharedBlocksOf(type)) : []
-  return [...shared, ...variant.referenceImageIds]
+  const shared = slotAttachShared(slot) ? getSharedRefImages(sharedBlocksOf(type)) : []
+  // 条级参考图（机位图的母图）永远排在最后 —— 图号靠这个顺序算，改顺序等于改提示词里的「图N」
+  return [...shared, ...variant.referenceImageIds, ...(slot.refImageIds ?? [])]
 }
 
 /** 共用属性参考图张数（按当前资产的类型）：本状态上传图的图号从这之后续编（图 N+1 起）。 */

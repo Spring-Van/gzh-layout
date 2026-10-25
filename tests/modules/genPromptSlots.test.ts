@@ -118,6 +118,43 @@ describe('normalizeGenPromptSlot — 旧/中间态数据的空值保护', () => 
     expect(normalized.uploadedRefs).toEqual([]);
   });
 
+  it('条名与条级参考图必须透传（机位图全靠这两个字段）', () => {
+    // 🔴 归一化是读写都要过的口径：漏字段 = 机位图条退回「提示词 N」、母图丢失
+    const normalized = normalizeGenPromptSlot({
+      id: 'cam',
+      text: '九宫格机位',
+      label: '机位图',
+      refImageIds: ['app-image://comic/1/a.jpg'],
+      attachShared: true,
+    });
+    expect(normalized.label).toBe('机位图');
+    expect(normalized.refImageIds).toEqual(['app-image://comic/1/a.jpg']);
+    // 深拷贝：不能和库里那份共享同一个数组
+    expect(normalized.refImageIds).not.toBe(
+      normalizeGenPromptSlot({ id: 'cam', text: '', label: '机位图', refImageIds: ['x'], attachShared: true }).refImageIds,
+    );
+    // 老数据没有这两个字段时补空值，不能变成 undefined 数组
+    expect(normalizeGenPromptSlot({ id: 'b', text: 'x', attachShared: true }).refImageIds).toEqual([]);
+  });
+
+  it('自动写入跳过机位图条：当前选中的是机位图条时落到第 1 条（九宫格规则不能被冲掉）', () => {
+    const source = {
+      imagePrompt: '普通描述',
+      genPrompts: [
+        { id: 'p1', text: '普通描述', attachShared: true },
+        { id: 'cam', text: '九宫格机位规则', label: '机位图', refImageIds: ['img-a'], attachShared: true },
+      ],
+      activeGenPromptId: 'cam',
+    };
+    const patch = buildOverwriteActiveSlotPatch(source, 'AI 新写的普通描述');
+    // 机位图条正文保持原样
+    expect(patch.genPrompts?.find((s) => s.id === 'cam')?.text).toBe('九宫格机位规则');
+    // 写进普通条第 1 条，并同步镜像 imagePrompt（不变式）
+    expect(patch.genPrompts?.find((s) => s.id === 'p1')?.text).toBe('AI 新写的普通描述');
+    expect(patch.imagePrompt).toBe('AI 新写的普通描述');
+    expect(patch.activeGenPromptId).toBe('p1');
+  });
+
   it('resolveActiveGenSlot 读到的 text 一定可安全 .trim()', () => {
     const resolved = resolveActiveGenSlot({
       genPrompts: [{ id: 'a', text: null as unknown as string, attachShared: true }],

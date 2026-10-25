@@ -23,6 +23,9 @@ export function normalizeGenPromptSlot(slot: GenPromptSlot): GenPromptSlot {
   return {
     id: slot.id,
     text: typeof slot.text === 'string' ? slot.text : '',
+    // 条名与条级参考图必须透传：归一化是读写都要过的口径，漏字段会被静默吞掉（机位图条会退回「提示词 N」）
+    label: slot.label,
+    refImageIds: [...(slot.refImageIds ?? [])],
     attachShared: slot.attachShared !== false,
     useAssetRefs: slot.useAssetRefs !== false,
     uploadedRefs: [...(slot.uploadedRefs ?? [])],
@@ -75,12 +78,24 @@ export function buildOverwriteActiveSlotPatch(
     ? normalized.find((slot) => slot.id === source.activeGenPromptId)
     : undefined
   const picked = active ?? normalized[0]
+  // 🔴 机位图条**不接受自动写入**：它的正文是九宫格机位规则（含 9 个固定机位与「以母图为空间基准」），
+  // 被批量生成 / 提取确认 / 导入回填当成普通描述覆盖后，画出来就不再是机位图，而界面上看不出被改过。
+  // 落到第 1 条（普通条）而不是丢掉这次写入 —— 调用方本来就期望「写到当前正在编辑的那条」。
+  // 名字常量与 `services/cameraSheetSpec.CAMERA_SHEET_SLOT_LABEL` 同值；这里内联是为了避免 utils → services 的反向依赖。
+  const target = isCameraSheetLabeled(picked)
+    ? (normalized.find((slot) => !isCameraSheetLabeled(slot)) ?? picked)
+    : picked
   const patch: { imagePrompt?: string; genPrompts?: GenPromptSlot[]; activeGenPromptId?: string } = {
-    genPrompts: normalized.map((slot) => (slot.id === picked.id ? { ...slot, text } : slot)),
-    activeGenPromptId: picked.id,
+    genPrompts: normalized.map((slot) => (slot.id === target.id ? { ...slot, text } : slot)),
+    activeGenPromptId: target.id,
   }
-  if (picked.id === normalized[0].id) patch.imagePrompt = text
+  if (target.id === normalized[0].id) patch.imagePrompt = text
   return patch
+}
+
+/** 这条是否机位图条（只认条名，与 `cameraSheetSpec.isCameraSheetSlot` 同一判据）。 */
+function isCameraSheetLabeled(slot: GenPromptSlot): boolean {
+  return (slot.label ?? '').includes('机位图')
 }
 
 /** 开关缺省一律按「开」判定（旧数据没有这两个字段）。 */

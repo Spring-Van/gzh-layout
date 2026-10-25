@@ -104,17 +104,17 @@ describe('assetLayoutSpecs · 设定图版式按资产类型三段', () => {
     // 新结构优先于旧扁平字段
     expect(resolveLayoutPrompt({ ...config, layoutPrompts: { character: '旧版式' } }, 'character')).toBe('人物版式X');
     // 机位图豁免在新结构下同样成立
-    expect(resolveLayoutPrompt(config, 'scene', '机位图')).toBe('');
+    expect(resolveLayoutPrompt(config, 'scene', true)).toBe('');
   });
 
-  it('机位图豁免：场景的「机位图」状态不拼场景版式（九宫格版式由提示词正文自带）', () => {
+  it('机位图豁免：第三参是「当前条是否机位图条」，为真时场景不拼版式（九宫格规则由那条正文自带）', () => {
     const config = { layoutPrompts: { scene: RECOMMENDED_LAYOUT_SPECS.scene } };
-    // 默认状态照拼
-    expect(resolveLayoutPrompt(config, 'scene', '白天')).toBe(RECOMMENDED_LAYOUT_SPECS.scene);
-    // 机位图状态跳过
-    expect(resolveLayoutPrompt(config, 'scene', '机位图')).toBe('');
-    expect(resolveLayoutPrompt(config, 'scene', '夜间·机位图')).toBe('');
-    // 豁免只作用于场景：人物的状态名里出现同样字样也不受影响
-    expect(resolveLayoutPrompt({ layoutPrompts: { character: 'X' } }, 'character', '机位图')).toBe('X');
+    // 普通提示词条照拼
+    expect(resolveLayoutPrompt(config, 'scene', false)).toBe(RECOMMENDED_LAYOUT_SPECS.scene);
+    // 机位图条跳过（九宫格规则与「单张单格、不要多视角」正相反，一起拼必然打架）
+    expect(resolveLayoutPrompt(config, 'scene', true)).toBe('');
+    // 豁免只作用于场景：人物 / 道具传 true 也不受影响
+    expect(resolveLayoutPrompt({ layoutPrompts: { character: 'X' } }, 'character', true)).toBe('X');
+    expect(resolveLayoutPrompt({ layoutPrompts: { prop: 'Y' } }, 'prop', true)).toBe('Y');
   });
 });

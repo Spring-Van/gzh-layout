@@ -51,7 +51,8 @@
 
 ## 三条口径（别踩）
 
-- **机位图是唯一例外**：状态名含「机位图」时，场景版式**自动跳过**（`resolveLayoutPrompt` 里按 `isCameraSheetVariant` 判的），因为那一条的 3×3 九宫格版式写在**它自己的绘画提示词**里（模板已不再输出，见 `services/cameraSheetSpec.ts` 的默认文本）。两种版式同时拼会互相打架。
+- **机位图是唯一例外**：场景视觉状态里的「机位图」提示词条不拼场景版式（`resolveLayoutPrompt` 第三参 `cameraSheet` 为真时返回空串），因为 3×3 九宫格规则写在**它自己那条正文**里（见 `services/cameraSheetSpec.ts` 的 `CAMERA_SHEET_SLOT_PROMPT`）。两种版式同时拼会互相打架。
+- 机位图的**母图**那段也不受这里影响：它由 `composeAssetPrompt` 按实际发送数组现算图号后拼在参考描述之后。
 - **图号不受影响**：版式是纯文字，不挂参考图、不参与 `getSharedRefImages`。这也是它优于「按类型过滤共用属性块」的关键 —— 那种做法会让同一块的图号在不同类型下不同，文字里的「图N」与实际发送的图就会错位。
 - **分镜侧没有这个字段**：`layoutPrompts` 只存在于 `AssetGenConfig`，`composeFinalPrompt` 不读它；分镜绘图配置抽屉也不显示「版式」tab。
 
@@ -63,4 +64,4 @@
 |---|---|
 | 改推荐版式文本 | `assetLayoutSpecs.ts` 的 `RECOMMENDED_LAYOUT_SPECS` + `tests/features/assetLayoutSpecs.test.ts`（人物「脸只出现一次」那组断言） |
 | 改「模板不写版式」的分工声明 | `promptTemplateRegistry.ts` **三处同改**：【与共用属性、版式的分工】／`ASSET_PROMPT_FORMAT` 格式段／`description` + 测试断言 |
-| 改机位图默认提示词 / 名称判定 | `services/cameraSheetSpec.ts`（`CAMERA_SHEET_DEFAULT_PROMPT` / `isCameraSheetVariant`，模板侧已零依赖，不要新写字符串） |
+| 改机位图默认提示词 / 判定 | `services/cameraSheetSpec.ts`（`CAMERA_SHEET_SLOT_PROMPT` / `isCameraSheetSlot`，模板侧已零依赖，不要新写字符串） |

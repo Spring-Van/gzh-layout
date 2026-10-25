@@ -28,23 +28,26 @@
             <span class="text-xs text-text-secondary">绘画提示词</span>
             <div class="flex shrink-0 items-center gap-1.5">
               <!--
-                机位图状态专用：一键填入 3×3 九宫格机位提示词（`cameraSheetSpec.CAMERA_SHEET_DEFAULT_PROMPT`）。
-                机位图已改为**用户手动新建**，系统模板不再输出这套版式 —— 默认文本只作为起点，
-                填进去后仍可自由改写。**只在当前条为空时出现**，避免一键覆盖用户已经写好的提示词。
+                机位图（2026-10-25）：**不是新状态，而是本状态里多一条提示词**。
+                位置＝按钮组最左（输入框上方右侧第一个）；**本状态有成品图才启用**（没图就没有母图可选）。
+                点击 → 弹窗选一张成品图当母图 → 新建「机位图」提示词条（已有则只换母图，始终只有一条）。
               -->
               <button
-                v-if="canFillCameraPrompt"
+                v-if="assetType === 'scene'"
                 class="secondary-button h-7 px-2.5 text-xs"
-                title="填入默认的 3×3 九宫格机位提示词（9 个固定机位，空间事实与默认状态一致）"
-                @click="fillCameraSheetPrompt"
+                :disabled="!assetImages.length"
+                :title="cameraSheetButtonTitle"
+                @click="openCameraSheetPicker"
               >
                 <LayoutGrid :size="13" class="shrink-0" />
-                填入机位提示词
+                机位图
               </button>
               <button
                 class="secondary-button h-7 px-2.5 text-xs"
-                :disabled="promptBusy"
-                :title="activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词'"
+                :disabled="promptBusy || isActiveCameraSheet"
+                :title="isActiveCameraSheet
+                  ? '机位图条的正文是按母图画九宫格的规则，AI 重写会把它冲成一段普通场景描述 —— 请直接手改'
+                  : (activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词')"
                 @click="$emit('rewrite-prompt', variant)"
               >
                 <LoaderCircle v-if="promptBusy" :size="13" class="shrink-0 animate-spin" />
@@ -53,7 +56,7 @@
               </button>
               <button
                 class="secondary-button h-7 px-2.5 text-xs"
-                title="查看拼接后的最终生图提示词（共用属性 + 绘画提示词 + 共用属性）"
+                title="查看拼接后的最终生图提示词（共用属性 → 参考描述 → 母图 → 版式 → 绘画提示词 → 共用属性）"
                 @click="$emit('view-prompt', variant)"
               >
                 <FileText :size="13" class="shrink-0" />
@@ -106,9 +109,9 @@
                 :key="slot.id"
                 class="rounded-md border px-1.5 py-0.5 text-[11px] transition-colors"
                 :class="slot.id === activeId ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300' : 'border-border-subtle text-text-muted hover:border-border-default hover:text-text-primary'"
-                :title="`切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`"
+                :title="slotTitle(slot, index)"
                 @click="selectSlot(slot.id)"
-              >提示词 {{ index + 1 }}</button>
+              >{{ slotLabel(slot, index) }}</button>
               <button
                 class="flex h-5 w-5 items-center justify-center rounded-md border border-dashed border-border-subtle text-text-muted transition-colors hover:border-border-default hover:text-text-primary"
                 title="新增一条空白提示词"
@@ -124,6 +127,10 @@
               <span v-else-if="model.promptDirty" class="ml-1 text-xs text-amber-500">未保存</span>
               <span v-else-if="model.savedAt" class="ml-1 text-xs text-emerald-500">已保存 ✓</span>
             </div>
+            <!-- 机位图条的母图被删掉了：必须显式提示，否则拼接时图号段会静默消失、模型没有空间基准 -->
+            <span v-if="cameraBaseMissing" class="text-[11px] text-amber-500" title="这条机位提示词选的母图已被删除，点「机位图」重新选一张">
+              母图已删除，请重新选
+            </span>
             <ToggleSwitch
               class="ml-auto"
               :model-value="activeSlot.attachShared"
@@ -373,6 +380,58 @@
         </div>
       </Transition>
     </Teleport>
+
+    <!--
+      机位图母图选择弹窗：从**本状态的成品图**里单选一张当空间基准。
+      确定后：没有机位图条 → 新建一条（正文自动灌模板）；已有一条 → 只换母图（用户要求「只生成一个机位图」）。
+    -->
+    <Teleport to="body">
+      <Transition name="fade">
+        <div v-if="cameraPickerVisible" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" @click.self="cameraPickerVisible = false">
+          <section class="flex max-h-[86vh] w-[min(760px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
+            <header class="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
+              <div class="min-w-0">
+                <h2 class="text-base font-semibold text-text-primary">选择机位图母图</h2>
+                <p class="mt-1 text-[11px] leading-5 text-text-muted">
+                  从「{{ variant.name }}」的成品图里选一张当空间基准。它作为**最后一张参考图**（图{{ cameraBaseImageNumber }}）发出，
+                  提示词里的图号由程序按实际发送顺序现算，不用手写。
+                </p>
+                <p v-if="cameraSheetExists" class="mt-1 text-[11px] text-cyan-300">
+                  已存在「机位图」提示词条 → 确定只换母图，不会新建第二条。
+                </p>
+              </div>
+              <button class="icon-button" title="关闭" @click="cameraPickerVisible = false"><X :size="18" /></button>
+            </header>
+            <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-5">
+              <div class="grid grid-cols-3 gap-3 sm:grid-cols-4">
+                <button
+                  v-for="(image, index) in assetImages"
+                  :key="image"
+                  class="relative overflow-hidden rounded-lg border-2 transition-colors"
+                  :class="cameraBaseDraft === image ? 'border-cyan-500' : 'border-border-subtle hover:border-border-default'"
+                  :title="`选这张当母图（本状态第 ${index + 1} 张）`"
+                  @click="cameraBaseDraft = image"
+                >
+                  <img :src="toFastDisplayImageUrl(image)" class="h-28 w-full object-cover" loading="lazy" decoding="async" :alt="`母图候选 ${index + 1}`" />
+                  <span v-if="cameraBaseDraft === image" class="absolute right-1.5 top-1.5 rounded bg-cyan-500 px-1 text-[10px] font-medium text-black">已选</span>
+                </button>
+              </div>
+            </div>
+            <footer class="flex shrink-0 items-center justify-between gap-4 border-t border-border-subtle px-5 py-3">
+              <p class="min-w-0 text-[11px] text-text-muted">
+                {{ cameraSheetExists ? '换母图只改这一条的参考图，正文不动' : '确定后新增一条「机位图」提示词，正文已按九宫格规则填好' }}
+              </p>
+              <div class="flex shrink-0 items-center gap-3">
+                <button class="secondary-button h-9 px-4 text-xs" @click="cameraPickerVisible = false">取消</button>
+                <button class="primary-button h-9 px-4 text-xs" :disabled="!cameraBaseDraft" @click="confirmCameraSheet">
+                  {{ cameraSheetExists ? '用这张母图' : '生成机位提示词' }}
+                </button>
+              </div>
+            </footer>
+          </section>
+        </div>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -397,13 +456,13 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, FileText, ImagePlus, Images, LayoutGrid, Link2, LoaderCircle, Maximize, Plus, Sparkles, Trash2, Unlink, Upload, X } from 'lucide-vue-next'
 import { v4 as uuidv4 } from 'uuid'
-import type { GenPromptSlot, LongProjectAssetVariant } from '@comic/types'
+import type { GenPromptSlot, LongProjectAssetType, LongProjectAssetVariant } from '@comic/types'
 import type { AssetVariantUsage } from '@comic/services/assetUsageService'
 import { effectiveVariantRefImages } from '@comic/services/panelPromptService'
 import { processImage, type ImageStorageMode } from '@comic/services/uploadService'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
-import { CAMERA_SHEET_DEFAULT_PROMPT, isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
+import { CAMERA_SHEET_SLOT_PROMPT, buildCameraSheetSlot, findCameraSheetSlot, isCameraSheetSlot } from '@comic/services/cameraSheetSpec'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
 
 /** 图片所属区域：成品图（生成 / 自上传） / 参考图（只给模型看的输入）。 */
@@ -411,6 +470,8 @@ type ImageSource = 'generated' | 'uploaded' | 'reference'
 
 interface Props {
   variant: LongProjectAssetVariant
+  /** 所属资产类型：机位图按钮只对场景出现（人物 / 道具没有「空间母图」这回事）。 */
+  assetType?: LongProjectAssetType
   /** 提示词是否正在生成（批量/单条 AI） */
   promptBusy?: boolean
   /** 图片是否正在生成 */
@@ -434,6 +495,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
+  assetType: 'character',
   promptBusy: false,
   genBusy: false,
   sharedImageCount: 0,
@@ -500,17 +562,90 @@ const activeSlotIndex = computed(() => Math.max(0, slots.value.findIndex((slot) 
 const activeSlotHasText = computed(() => Boolean(activeSlot.value?.text?.trim()))
 
 /**
- * 机位图状态（用户手动新建的那种）：提示词为空时给一个「填入机位提示词」按钮。
- * 判定按状态名（`cameraSheetSpec.isCameraSheetVariant`），与 `resolveLayoutPrompt` 的豁免同源。
+ * 机位图（2026-10-25）：**本视觉状态里的一条提示词**，不是新的视觉状态。
+ *
+ * 用户明确要求「只生成一个机位图」：同一状态里最多一条机位图条，
+ * 再次点按钮只换母图，不新建第二条。
  */
-const isCameraSheet = computed(() => isCameraSheetVariant(props.variant.name))
-const canFillCameraPrompt = computed(() => isCameraSheet.value && !activeSlotHasText.value)
+const isActiveCameraSheet = computed(() => isCameraSheetSlot(activeSlot.value))
+/** 本状态是否已有「机位图」条（决定按钮/弹窗是「新建」还是「换母图」）。 */
+const cameraSheetExists = computed(() => Boolean(findCameraSheetSlot(slots.value)))
+const cameraPickerVisible = ref(false)
+const cameraBaseDraft = ref('')
 
-/** 填入默认机位提示词：直接写库（这是用户主动的一次动作，不必等 600ms 节流）。 */
-function fillCameraSheetPrompt() {
-  model.prompt = CAMERA_SHEET_DEFAULT_PROMPT
-  model.promptDirty = true
+/** 按钮提示：**禁用原因要写清楚**，否则用户只会看到一颗点不动的按钮。 */
+const cameraSheetButtonTitle = computed(() => {
+  if (!assetImages.value.length) return '先生成或上传一张场景图，再用它当母图画九宫格机位图'
+  if (cameraSheetExists.value) return '已有「机位图」提示词条：点击换母图（不会新建第二条）'
+  return '以本状态的一张成品图为母图，新增一条 3×3 九宫格机位提示词'
+})
+
+/** 打开母图弹窗：已有机位图条时预选它当前的母图；母图被删了就不用悬空那张。 */
+function openCameraSheetPicker() {
+  if (!assetImages.value.length) return
+  const current = findCameraSheetSlot(slots.value)?.refImageIds?.[0] ?? ''
+  cameraBaseDraft.value = assetImages.value.includes(current) ? current : assetImages.value[0]
+  cameraPickerVisible.value = true
+}
+
+/**
+ * 母图在发送数组里的图号：共用属性图（拼了才发）→ 状态参考图 → 母图。
+ *
+ * 算的是**确定之后**那一条：已有机位图条按它自己的开关；新建的条默认拼共用属性（`buildCameraSheetSlot`）。
+ * 只用于弹窗里给用户看的「图N」，真正的图号声明由 `composeAssetPrompt` 现算。
+ */
+const cameraBaseImageNumber = computed(() => {
+  const target = findCameraSheetSlot(slots.value)
+  const attachShared = target ? target.attachShared !== false : true
+  const shared = attachShared ? props.sharedImageCount : 0
+  return shared + props.variant.referenceImageIds.length + 1
+})
+
+/**
+ * 当前条是机位图条、但母图已不在本状态成品图里（被删了）。
+ * 必须显式提示：拼接时图号段会整段消失，模型就没有空间基准，画出来的是凭空的九宫格。
+ */
+const cameraBaseMissing = computed(() => {
+  if (!isActiveCameraSheet.value) return false
+  const base = activeSlot.value?.refImageIds?.[0]
+  return !base || !assetImages.value.includes(base)
+})
+
+/** 确定：已有条 → 只换母图；没有 → 新建一条（正文自动灌模板，不留空框）。 */
+function confirmCameraSheet() {
+  const base = cameraBaseDraft.value
+  if (!base) return
+  // 先把直接编辑的草稿落库，否则下面换条会把没保存的正文带走
   flushPromptSave()
+  const existing = findCameraSheetSlot(slots.value)
+  if (existing) {
+    existing.refImageIds = [base]
+    // 正文被清空过就补回模板 —— 否则换成母图照样画不出九宫格
+    if (!existing.text.trim()) existing.text = CAMERA_SHEET_SLOT_PROMPT
+    activeId.value = existing.id
+  } else {
+    const slot = buildCameraSheetSlot(base)
+    slots.value.push(slot)
+    activeId.value = slot.id
+  }
+  model.prompt = activeSlot.value?.text ?? ''
+  model.promptDirty = false
+  model.savedAt = false
+  cameraPickerVisible.value = false
+  persistSlots()
+}
+
+/** 提示词条按钮文案：机位图条用条名，其它条按序号（序号就是数组位置，避免和数组下标错位）。 */
+function slotLabel(slot: GenPromptSlot, index: number): string {
+  return (slot.label ?? '').trim() || `提示词 ${index + 1}`
+}
+
+/** 提示词条 hover 文案（机位图条额外说明母图状态）。 */
+function slotTitle(slot: GenPromptSlot, index: number): string {
+  if (isCameraSheetSlot(slot)) {
+    return `机位图提示词：3×3 九宫格机位资料图，母图${slot.refImageIds?.[0] ? '已选' : '未选'}；可切换后直接编辑正文`
+  }
+  return `切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`
 }
 
 /**
