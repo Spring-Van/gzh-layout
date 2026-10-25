@@ -43,17 +43,8 @@ export const ASSET_REF_NOTE_TITLES: Record<LongProjectAssetType, string> = {
   prop: '【道具一致性】',
 }
 
-/**
- * 母图段标签（2026-10-25）：机位图条指定为空间基准的那一张（`slot.baseImageId`）。
- *
- * 图本身是视觉状态的普通参考图（在「参考图」区里看得见、会照常发给模型），这里只是多一句话
- * 指明「哪一张是母图、拿它干什么」。与参考描述分开的原因：参考描述讲「本状态的参考图怎么用」，
- * 母图讲「照着哪一张的空间画九宫格」，挤进同一段会让模型把母图当普通参考图忽略掉。
- *
- * 图号由 `composeAssetPrompt` 现算后拼进正文，**不要写死在本段模板里**。
+/*
+ * 没有「母图段」这种东西（2026-10-25 最终口径）：机位图的基准图就是本状态的一张普通参考图，
+ * 靠正文里的图号（`cameraSheetSpec` 的 `{基准图}` 占位符，显示/拼接时渲染成「图3」）指出是哪一张。
+ * 早先拼过一段独立的 `【场景母图】图3 = 母图…`，用户要求删除 —— 与「参考图」重复且多一套概念。
  */
-export const ASSET_BASE_IMAGE_TITLES: Record<LongProjectAssetType, string> = {
-  character: '【人物母图】',
-  scene: '【场景母图】',
-  prop: '【道具母图】',
-}

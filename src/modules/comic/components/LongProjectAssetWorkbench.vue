@@ -96,7 +96,7 @@
             右侧工具（用户指定的位置：资产头这一行的最右）：
             「生图配置」按**当前资产类型**打开配置（三类各一套模型 / 比例 / 共用属性 / 版式）。
             ⚠️ 「机位图」入口**不在这里** —— 2026-10-25 起它是卡片里的一条提示词
-            （场景有成品图后，在输入框上方的按钮组最左点「机位图」选母图），不再新建视觉状态。
+            （场景有成品图后，在输入框上方的按钮组最左点「机位图」选一张参考图），不再新建视觉状态。
           -->
           <div class="ml-auto flex shrink-0 items-center gap-1.5">
             <button
@@ -301,14 +301,14 @@ import { imageGenerationService } from '@comic/services/imageGenerationService'
 import { buildSharedBlockSection, effectiveVariantRefImages } from '@comic/services/panelPromptService'
 import { getSharedRefImages } from '@comic/utils/sharedBlocks'
 import { buildRefNoteSection } from '@comic/services/assetRefManifest'
-import { ASSET_BASE_IMAGE_TITLES, ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
+import { ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
 import { buildOverwriteActiveSlotPatch, resolveActiveGenSlot, slotAttachShared } from '@comic/utils/genPromptSlots'
 import { buildAssetPromptPrompt, buildSingleAssetPrompt, buildStyleContext, buildTargetList, generateAssetPrompts, rewriteAssetPrompt, type AssetPromptTarget } from '@comic/services/assetPromptService'
 import { AssetPromptParseError, describeParseFailure, parseAssetPromptResponse, type AssetPromptParseDiagnostics } from '@comic/services/assetPromptParser'
 import type { AssetUsageIndex } from '@comic/services/assetUsageService'
 import { resolveLayoutPrompt } from '@comic/services/assetLayoutSpecs'
 import { ASSET_GEN_TYPE_FIELDS, resolveTypeGenConfig } from '@comic/services/assetTypeGenConfig'
-import { isCameraSheetSlot, isCameraSheetVariant } from '@comic/services/cameraSheetSpec'
+import { isCameraSheetSlot, isCameraSheetVariant, renderCameraSheetPrompt } from '@comic/services/cameraSheetSpec'
 import type { AssetGenConfig, AssetTypeGenConfig, GenPromptSlot, LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectChapterAsset, ModelConfig, PromptTemplate } from '@comic/types'
 
 interface Props {
@@ -421,8 +421,8 @@ function selectType(type: LongProjectAsset['type']) {
 
 /**
  * 机位图（2026-10-25）：**不再新建视觉状态**，而是场景视觉状态里的一条提示词
- * （`GenPromptSlot.label === '机位图'`），入口在卡片内、母图也在卡片内选 —— 工作台只负责
- * 拼接时把母图发出去、把产出的图记进 `cameraSheetImageIds`。
+ * （`GenPromptSlot.label === '机位图'`），入口在卡片内、基准参考图也在卡片内选 ——
+ * 工作台只负责拼接时把正文里的 `{基准图}` 渲染成实际图号，并把产出的图记进 `cameraSheetImageIds`。
  */
 const selectedItem = computed(() => workAssets.value.find((item) => item.asset.id === selectedAssetId.value) ?? visibleAssets.value[0] ?? null)
 /** 当前选中的视觉状态（id 失效或未选时回退第一个）。 */
@@ -1049,33 +1049,27 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
   // 参考描述（状态级手写）紧贴共用属性之后；它说明的是「本状态的参考图怎么用」，
   // 本状态自己的图即使关掉共用属性也照样发送，所以**不受 attachShared 影响**。
   const refNote = buildRefNoteSection(variant.referenceNote, type)
-  // 机位图条的母图段：图号在**这里现算**（共用属性图 + 状态参考图，母图就在参考图里）
-  const baseImage = buildBaseImageSection(variant, type, slot)
   // 机位图条跳过场景版式（九宫格规则在正文里）；历史遗留的「机位图状态」也照样豁免
   const cameraSheet = isCameraSheetSlot(slot) || isCameraSheetVariant(variant.name)
   const layout = sectionWithTitle(resolveLayoutPrompt(props.assetGenConfig, type, cameraSheet), ASSET_LAYOUT_TITLES[type])
-  const description = sectionWithTitle(slot.text, ASSET_DESCRIPTION_TITLES[type])
-  return [front, refNote, baseImage, layout, description, back].map((part) => part.trim()).filter(Boolean).join('\n\n')
+  // 机位图条正文里的 `{基准图}` 在这一刻渲染成实际图号（与 `genRefImages` 同序）
+  const body = cameraSheet ? renderCameraSheetPrompt(slot.text, cameraSheetRefNumber(variant, type, slot)) : slot.text
+  const description = sectionWithTitle(body, ASSET_DESCRIPTION_TITLES[type])
+  return [front, refNote, layout, description, back].map((part) => part.trim()).filter(Boolean).join('\n\n')
 }
 
 /**
- * 母图段（机位图条的唯一入口）：说明「哪一张是母图、拿它干什么」。
+ * 机位图条正文里的基准图图号 = 它在**本次实际发送数组**里的序号（1 起）。
  *
- * 母图是参考图区里的一张（`slot.baseImageId` 指向 `variant.referenceImageIds` 里的某一项），
- * 图号必须**按实际发送数组现算**（与 `genRefImages` 同源）—— 共用属性开关、增删参考图都会让它换位，
- * 写死在正文里 = 某次改完配置后静默照着另一张图去画（已记录的红线）。
- * 母图被从参考图里删掉（不在发送数组里）时**整段不写**：宁可不写，也不能写一个指向别人图的假图号。
+ * 与 `genRefImages` 同源，所以增删参考图、切换「拼接共用属性」后自动跟着变。
+ * 返回 0 = 算不出（还没选 / 那张图已被从参考图里删掉）→ 正文降级成「指定的参考图」，
+ * 比留一个指向别人的假图号安全。
  */
-function buildBaseImageSection(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot): string {
+function cameraSheetRefNumber(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot): number {
   const base = slot.baseImageId
-  if (!base) return ''
+  if (!base) return 0
   const index = genRefImages(variant, type).indexOf(base)
-  if (index < 0) return ''
-  const no = `图${index + 1}`
-  const body = type === 'scene'
-    ? `${no} = 母图（本状态参考图里的一张机位基准图）。空间结构、材质、固定物件的位置与朝向、光源方向以${no} 为准，只改机位。`
-    : `${no} = 母图（本状态参考图里的一张基准图），主体外观与结构以${no} 为准。`
-  return `${ASSET_BASE_IMAGE_TITLES[type]}\n${body}`
+  return index < 0 ? 0 : index + 1
 }
 
 /** 给一段正文套标签；正文为空时不产生只有标签的空段。 */
@@ -1183,7 +1177,7 @@ function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetTy
   const slot = activeGenSlot(variant)
   // 关掉「拼接共用属性」时共用属性图也不发，本状态上传图直接从「图1」起（与卡片角标同一口径）。
   const shared = slotAttachShared(slot) ? getSharedRefImages(sharedBlocksOf(type)) : []
-  // 机位图的母图就在 `referenceImageIds` 里（用户要求放参考图区），不再有「条级参考图」这一层
+  // 机位图的基准参考图就在 `referenceImageIds` 里（它本来就是一张普通参考图），没有「条级参考图」这一层
   return [...shared, ...variant.referenceImageIds]
 }
 
@@ -1334,7 +1328,7 @@ function addImage(asset: LongProjectAsset, payload: { variant: LongProjectAssetV
 }
 
 /**
- * 参考图整体替换（机位图选母图走这里）：母图要进参考图区、换母图还要摘掉旧的，
+ * 参考图整体替换（机位图选参考图走这里）：选中的图要进参考图区、换图还要摘掉旧的，
  * 追加 / 按下标删都不合适 —— 交给卡片算好整份数组，这里只写一次库。
  */
 function setReferenceImages(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; images: string[] }) {

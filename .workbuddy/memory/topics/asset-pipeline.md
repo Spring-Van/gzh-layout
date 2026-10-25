@@ -263,25 +263,28 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 
 | 项 | 口径 |
 |---|---|
-| 入口 | 卡片内**提示词按钮组最左**（输入框上方右侧第一个）的「机位图」按钮；`asset.type === 'scene'` 且**本状态有成品图**才可用（没图就没有母图） |
-| 母图 | 点按钮 → 弹窗从**本状态成品图**（生成图 + 自上传图）单选一张 → **追加进下方「参考图」**（`variant.referenceImageIds`，用户看得见、能删、会真的发给模型）+ 条上只记 `slot.baseImageId` 指向它。换母图用 `withCameraBaseImage(refs, base, oldBase)`：旧母图摘掉、新母图接末尾、已在数组里则不动顺序。🔴 早已废弃 `slot.refImageIds`（条级参考图）——图不在参考图区里用户看不见，也无法当普通参考图管理 |
-| 只生成一个 | 同一状态最多一条机位图条：已存在 → 弹窗预选当前母图，确定只换母图（不新建第二条） |
-| 提示词 | 新建时**自动灌模板**（`CAMERA_SHEET_SLOT_PROMPT`），不留空框；之后可自由改 |
-| 模板正文 | 3×3 九宫格 + 9 个固定机位语义 + 每格标数字 + 「以母图所示空间为唯一基准、只改机位」+ 不出现人物。🔴 **正文里绝不写图号**（母图是第几张随共用属性开关/参考图增删位移，写死＝静默照着错图画） |
-| 母图段 | 拼接时由 `composeAssetPrompt` 现算成 `【场景母图】图N = 母图…空间结构与光源以图N 为准，只改机位。`；母图被从参考图里删掉（不在发送数组里）→ **整段不写**，卡片提示「母图已删除，请重新选」 |
-| 取图顺序 | 共用属性图（拼了才发）→ **状态参考图（母图就在这一排里）**；图号由这个顺序算。参考图区缩略图上的「图N」角标与它同源，母图那张额外打「母图」角标 |
+| 入口 | 卡片内**提示词按钮组最左**（输入框上方右侧第一个）的「机位图」按钮；`asset.type === 'scene'` 且**本状态有成品图**才可用（没图就没得选参考图） |
+| 参考图 | 点按钮 → 弹窗从**本状态成品图**（生成图 + 自上传图）单选一张 → **加进下方「参考图」**（`variant.referenceImageIds`，用户看得见、能删、会真的发给模型）+ 条上只记 `slot.baseImageId` 指向它。换图走 `withCameraBaseImage(refs, base, oldBase)`：旧的那张摘掉、新的接末尾、已在数组里则不动顺序。🔴 **没有「母图」概念**了：不拼独立段落、参考图区不打角标、没有条级参考图数组（`refImageIds` 已废弃） |
+| 只生成一个 | 同一状态最多一条机位图条：已存在 → 弹窗预选当前参考图，确定只换图（不新建第二条） |
+| 提示词 | 新建时**自动灌模板并填进输入框**（`CAMERA_SHEET_SLOT_PROMPT`），不留空框；之后可自由改 |
+| 🔴 图号 | 正文**只存占位符 `{基准图}`**（`CAMERA_SHEET_REF_TOKEN`），不存「图3」。输入框显示与最终提示词拼接都走 `renderCameraSheetPrompt(text, n)` 现算；`n` = 它在本次实际发送数组里的序号（`genRefImages` 同源）。写回库走 `encodeCameraSheetRef(display, n)` 还原成占位符 —— 否则用户改一个字保存就把当时的图号写死了。算不出（还没选 / 图被从参考图删掉）→ 降级成「指定的参考图」，**绝不谎报编号** |
+| 模板正文 | 3×3 九宫格 + 9 个固定机位语义 + 每格标数字 + 「以{基准图}所示空间为唯一基准、只改机位」+ 不出现人物 |
+| 取图顺序 | 共用属性图（拼了才发）→ **状态参考图（基准图就在这一排里）**；图号与参考图区缩略图上的「图N」角标同源 |
 | 默认拼接 | `attachShared: true`（用户指定）：九宫格与场景默认图要同一套画风约束；关掉则共用属性文字与图都不发 |
-| 版式豁免 | `resolveLayoutPrompt(config, type, cameraSheet)` 第三参改成**布尔**（不再 import 判定函数）：机位图条不拼场景全景版式（「单张单格、不要多视角」与九宫格正相反） |
+| 版式豁免 | `resolveLayoutPrompt(config, type, cameraSheet)` 第三参布尔：机位图条不拼场景全景版式（「单张单格、不要多视角」与九宫格正相反） |
 | 生成结果 | **存进这个视觉状态**（`generatedImageIds`，用户指定，图墙里直接看得到）+ 同时记 `variant.cameraSheetImageIds` 作来源标记 |
-| 分镜 | `resolvePanelRefImage` / `PanelAssetTabs` 改用 `storyboardVariantImages`（= `effectiveVariantRefImages` 再排除 `cameraSheetImageIds`）—— 九宫格绝不进漫画格参考图；图墙 / 资产库缩略图照常显示 |
+| 分镜 | `resolvePanelRefImage` / `PanelAssetTabs` 走 `storyboardVariantImages`（= `effectiveVariantRefImages` 再排除 `cameraSheetImageIds`）—— 九宫格绝不进漫画格参考图；图墙 / 资产库缩略图照常显示 |
 | 自动写入防护 | ① `allPromptTargets` 排除「当前选中条是机位图条」的状态；② 卡片「AI 重写 / 生成提示词」按钮对机位图条**直接隐藏**（`v-if="!isActiveCameraSheet"`，不是禁用 —— 用户指定）；③ `buildOverwriteActiveSlotPatch` 遇到当前选中是机位图条时**落到第 1 条**（提取确认 / 批量 / 导入回填都不会冲掉九宫格规则） |
 | 历史数据 | 旧的「机位图**状态**」不删不迁移：`isCameraSheetVariant(name)` 仍用于版式豁免，`origin:'manual'` 提取豁免（§7.7）继续保留 |
 
 ⚠️ **新增任何「只服务某类状态」的规则，别再写进系统模板** —— 写成「状态自己的那条提示词 + 新建时自动灌的默认文本」。
 
-⚠️ **字段沿革**：`GenPromptSlot.baseImageId`（母图地址，指向参考图里的一张）取代了上一版的 `refImageIds: string[]`；
+⚠️ **字段沿革**：`GenPromptSlot.baseImageId`（基准参考图地址，指向参考图里的一张）取代了更早的 `refImageIds: string[]`；
 `normalizeGenPromptSlot` 读旧数据时把 `refImageIds[0]` 迁移成 `baseImageId` 并不再写回，别让两套字段并存。
-交付命名旧约定 `LOC-<场景名>-机位图.png` 已随模板段删除，不再强制。
+
+⚠️ **`slot.text` 存的是占位符、`model.prompt` 存的是渲染后的显示值** —— 卡片里任何「读正文显示」的地方走 `displaySlotText()`、
+任何「写回库」的地方走 `storeSlotText()`（`commitDraft` 已改）。还要 watch `referenceImageIds / sharedImageCount / attachShared`，
+换位后重新渲染输入框（非 dirty 时才覆盖）。交付命名旧约定 `LOC-<场景名>-机位图.png` 已随模板段删除，不再强制。
 
 ### 7.9 人物四联设定版式：**整张图只保留一处高分辨率人脸**（2026-10-05 定稿）
 
@@ -454,8 +457,8 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 
 ### 7.18 资产绘画提示词的三层拼装与「版式」归属（2026-10-05 定稿，从主记忆下沉）
 
-**最终提示词 = 共用属性（最前）+ 参考描述 + 母图段 + 本类型版式 + 绘画提示词 + 共用属性（最后）**，在生图那一刻拼、不落库。
-（母图段只对机位图条出现，图号现算，见 §7.8；普通条没有这一段。）
+**最终提示词 = 共用属性（最前）+ 参考描述 + 本类型版式 + 绘画提示词 + 共用属性（最后）**，在生图那一刻拼、不落库。
+（机位图条只是正文里有 `{基准图}` 占位符，拼接时渲染成「图3」；没有独立的母图段，见 §7.8。）
 
 - `asset-prompt` 模板**只写主体自身**（人物＝外貌与服装／场景＝空间与光线／道具＝轮廓与材质），
   **版式绝不写进提示词正文** —— 写进去就是每条复述一遍，把外貌细节稀释掉。

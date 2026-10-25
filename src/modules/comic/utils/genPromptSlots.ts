@@ -20,14 +20,14 @@ export function createGenPromptSlot(id: string, text: string): GenPromptSlot {
  * 且会连累父页面补丁（页签藏不住、下拉菜单关不掉）。开关同理，缺省一律按「开」。
  */
 export function normalizeGenPromptSlot(slot: GenPromptSlot): GenPromptSlot {
-  // 2026-10-25 起母图改存 `baseImageId`（指向视觉状态参考图里的一张）。
+  // 2026-10-25 起「基准参考图」改存 `baseImageId`（指向视觉状态参考图里的一张）。
   // 更早一版存的是 `refImageIds: string[]`（条级参考图，图不在参考图区里），读旧数据时取第一张迁移过来，
   // 之后写回就只有 `baseImageId` —— 别让两套字段长期并存。
   const legacyBaseImage = (slot as GenPromptSlot & { refImageIds?: string[] }).refImageIds?.[0]
   return {
     id: slot.id,
     text: typeof slot.text === 'string' ? slot.text : '',
-    // 条名与母图必须透传：归一化是读写都要过的口径，漏字段会被静默吞掉（机位图条会退回「提示词 N」、母图丢失）
+    // 条名与基准参考图必须透传：归一化是读写都要过的口径，漏字段会被静默吞掉（机位图条退回「提示词 N」、基准图丢失）
     label: slot.label,
     baseImageId: slot.baseImageId ?? legacyBaseImage,
     attachShared: slot.attachShared !== false,
@@ -82,7 +82,7 @@ export function buildOverwriteActiveSlotPatch(
     ? normalized.find((slot) => slot.id === source.activeGenPromptId)
     : undefined
   const picked = active ?? normalized[0]
-  // 🔴 机位图条**不接受自动写入**：它的正文是九宫格机位规则（含 9 个固定机位与「以母图为空间基准」），
+  // 🔴 机位图条**不接受自动写入**：它的正文是九宫格机位规则（含 9 个固定机位与「以基准参考图为空间基准」），
   // 被批量生成 / 提取确认 / 导入回填当成普通描述覆盖后，画出来就不再是机位图，而界面上看不出被改过。
   // 落到第 1 条（普通条）而不是丢掉这次写入 —— 调用方本来就期望「写到当前正在编辑的那条」。
   // 名字常量与 `services/cameraSheetSpec.CAMERA_SHEET_SLOT_LABEL` 同值；这里内联是为了避免 utils → services 的反向依赖。
