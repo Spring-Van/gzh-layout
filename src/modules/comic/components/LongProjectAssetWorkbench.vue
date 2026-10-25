@@ -109,11 +109,11 @@
             </button>
             <button
               class="secondary-button h-7 gap-1 px-2 text-[11px]"
-              :title="`生图配置：${typeLabelOf(selectedItem.asset.type)}单独的模型 / 比例 / 共用属性 / 版式`"
+              :title="`${typeLabelOf(selectedItem.asset.type)}生图配置：只改这一类的模型 / 比例 / 共用属性 / 版式`"
               @click="configDrawerVisible = true"
             >
               <Settings2 :size="12" class="shrink-0" />
-              生图配置
+              {{ typeLabelOf(selectedItem.asset.type) }}生图配置
             </button>
           </div>
         </div>
@@ -199,12 +199,13 @@
       @close="promptImportVisible = false"
     />
 
-    <!-- 生图配置抽屉：绘画模型 + 共用属性都存在 assetGenConfig 里，与分镜绘图配置不互通 -->
+    <!-- 生图配置抽屉：只配置「当前选中资产所属类型」那一套（模型 / 共用属性 / 版式），
+         存在 assetGenConfig.byType[type] 里，与分镜绘图配置不互通 -->
     <AssetImageGenDrawer
       v-model="configDrawerVisible"
       :image-models="imageModels"
       :config="assetGenConfig"
-      :initial-type="selectedItem?.asset.type"
+      :type="selectedItem?.asset.type"
       @save="saveGenConfig"
     />
 
@@ -1075,7 +1076,7 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
   // 模型 / 比例 / 分辨率 / 质量都取**这个资产类型**的那一套
   const config = typeGenConfig(asset.type)
   const model = imageModelOf(asset.type)
-  if (!model) { toast.error(`请先在「生图配置 · ${typeLabelOf(asset.type)}」中选择生图模型`); configDrawerVisible.value = true; return }
+  if (!model) { toast.error(`请先在「${typeLabelOf(asset.type)}生图配置」中选择生图模型`); configDrawerVisible.value = true; return }
   if (!activeGenSlot(variant).text?.trim()) { toast.error('请先生成或填写绘画提示词'); return }
   genBusyIds.add(variant.id)
   try {
@@ -1109,7 +1110,7 @@ async function runBatchGen() {
   const missingTypes = [...new Set(genTargets.value.map(({ asset }) => asset.type))]
     .filter((type) => !imageModelOf(type))
   if (missingTypes.length) {
-    toast.error(`请先在「生图配置」中为 ${missingTypes.map(typeLabelOf).join(' / ')} 选择生图模型`)
+    toast.error(`请先在「人物 / 场景 / 道具生图配置」中为 ${missingTypes.map(typeLabelOf).join(' / ')} 选择生图模型`)
     configDrawerVisible.value = true
     return
   }

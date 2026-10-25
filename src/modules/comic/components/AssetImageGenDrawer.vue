@@ -15,7 +15,7 @@
               <svg class="h-5 w-5 text-cyan-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
               </svg>
-              <h2 class="text-base font-semibold text-text-primary">资产生图配置</h2>
+              <h2 class="text-base font-semibold text-text-primary">{{ typeLabel }}生图配置</h2>
             </div>
             <button
               class="flex h-7 w-7 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-elevated hover:text-text-primary"
@@ -29,40 +29,10 @@
           </header>
 
           <!--
-            第一层：**资产类型 tab（人物 / 场景 / 道具）**。
-            三类各一套配置（模型、比例、分辨率、质量、共用属性、版式），互不影响 ——
-            下面所有 tab 的内容都只属于当前这个类型。
+            配置分组（绘画模型 / 共用属性 / 版式）。
+            **没有类型 tab**：配置哪一类由外部传入的 `type` 决定 —— 工作台按「当前选中的资产」打开，
+            标题、版式标题、拼接口径全部跟着那一类走。
           -->
-          <div class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border-subtle px-6 py-2.5">
-            <div class="flex items-center gap-0.5 rounded-md bg-app-bg p-0.5">
-              <button
-                v-for="field in typeFields"
-                :key="field.type"
-                class="flex h-7 min-w-0 items-center gap-1 rounded px-3 text-xs transition-colors"
-                :class="activeType === field.type ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-surface hover:text-text-secondary'"
-                :title="`${field.label}的生图配置（只影响这一类）`"
-                @click="activeType = field.type"
-              >
-                {{ field.label }}
-              </button>
-            </div>
-            <p class="min-w-0 text-[11px] text-text-muted">
-              正在配置「{{ activeLabel }}」：模型 / 比例 / 共用属性 / 版式都只影响这一类资产。
-            </p>
-            <!-- 快捷手段：把当前这一类的配置整份复制给别的类型（深拷贝，之后各改各的） -->
-            <div v-if="syncTargets.length" class="ml-auto flex items-center gap-1">
-              <span class="text-[11px] text-text-muted">同步到</span>
-              <button
-                v-for="field in syncTargets"
-                :key="field.type"
-                class="rounded-md border border-border-subtle px-1.5 py-0.5 text-[11px] text-text-secondary transition-colors hover:border-cyan-500/40 hover:text-cyan-400"
-                :title="`把「${activeLabel}」的整份配置（含共用属性与版式）复制给「${field.label}」`"
-                @click="syncTo(field.type)"
-              >{{ field.label }}</button>
-            </div>
-          </div>
-
-          <!-- 第二层：配置分组（绘画模型 / 共用属性 / 版式），作用于上面选中的类型 -->
           <div class="flex shrink-0 items-center gap-1 border-b border-border-subtle px-6 pb-0 pt-3">
             <button
               v-for="tab in tabs"
@@ -79,10 +49,10 @@
             <!-- 绘画模型 Tab：模型 / 比例 / 分辨率 / 质量，选项取该类型所选模型自身支持的范围 -->
             <template v-if="activeTab === 'model'">
               <div>
-                <label class="mb-2 block text-xs text-text-secondary">图片生成模型（{{ activeLabel }}）</label>
+                <label class="mb-2 block text-xs text-text-secondary">图片生成模型（{{ typeLabel }}）</label>
                 <div class="relative">
                   <select
-                    v-model="activeConfig.imageModelId"
+                    v-model="draft.imageModelId"
                     class="w-full cursor-pointer appearance-none rounded-lg border border-border-subtle bg-input-bg py-2 pl-3 pr-8 text-sm text-text-primary transition-colors focus:border-cyan-500/30 focus:outline-none"
                     @change="onImageModelChange"
                   >
@@ -99,7 +69,7 @@
                 <label class="mb-2 block text-xs text-text-secondary">图片比例</label>
                 <div class="relative">
                   <select
-                    v-model="activeConfig.aspectRatio"
+                    v-model="draft.aspectRatio"
                     class="w-full cursor-pointer appearance-none rounded-lg border border-border-subtle bg-input-bg py-2 pl-3 pr-8 text-sm text-text-primary transition-colors focus:border-cyan-500/30 focus:outline-none"
                   >
                     <option value="" class="bg-surface">默认</option>
@@ -115,7 +85,7 @@
                 <label class="mb-2 block text-xs text-text-secondary">分辨率</label>
                 <div class="relative">
                   <select
-                    v-model="activeConfig.resolution"
+                    v-model="draft.resolution"
                     class="w-full cursor-pointer appearance-none rounded-lg border border-border-subtle bg-input-bg py-2 pl-3 pr-8 text-sm text-text-primary transition-colors focus:border-cyan-500/30 focus:outline-none"
                   >
                     <option value="" class="bg-surface">默认</option>
@@ -131,7 +101,7 @@
                 <label class="mb-2 block text-xs text-text-secondary">图片质量</label>
                 <div class="relative">
                   <select
-                    v-model="activeConfig.quality"
+                    v-model="draft.quality"
                     class="w-full cursor-pointer appearance-none rounded-lg border border-border-subtle bg-input-bg py-2 pl-3 pr-8 text-sm text-text-primary transition-colors focus:border-cyan-500/30 focus:outline-none"
                   >
                     <option value="" class="bg-surface">默认</option>
@@ -148,7 +118,7 @@
             <template v-if="activeTab === 'blocks'">
               <div class="flex shrink-0 items-center justify-between">
                 <p class="text-[11px] text-text-secondary">
-                  {{ activeLabel }}共用 {{ sharedImageCount }} 张参考图
+                  {{ typeLabel }}共用 {{ sharedImageCount }} 张参考图
                   <span class="mx-1.5 text-text-muted">|</span>
                   左：提示词最前 · 右：提示词最后（不支持参考图）
                 </p>
@@ -226,14 +196,14 @@
             <template v-if="activeTab === 'layout'">
               <div class="rounded-lg border border-border-subtle bg-surface p-4">
                 <div class="mb-2 flex items-center justify-between">
-                  <span class="text-[11px] text-text-secondary">{{ activeLabel }}版式</span>
-                  <span class="text-[11px] text-text-muted">留空 = {{ activeLabel }}不拼接版式</span>
+                  <span class="text-[11px] text-text-secondary">{{ typeLabel }}版式</span>
+                  <span class="text-[11px] text-text-muted">留空 = {{ typeLabel }}不拼接版式</span>
                 </div>
                 <textarea
-                  v-model="activeConfig.layoutPrompt"
+                  v-model="draft.layoutPrompt"
                   rows="10"
                   class="custom-scrollbar w-full resize-y rounded-md border border-border-subtle bg-input-bg px-2.5 py-2 text-xs leading-relaxed text-text-primary outline-none focus:border-cyan-500/50"
-                  :placeholder="`${activeLabel}设定图的版式声明（拼在共用属性之后、绘画提示词之前）`"
+                  :placeholder="`${typeLabel}设定图的版式声明（拼在共用属性之后、绘画提示词之前）`"
                 />
                 <p class="mt-2 text-[11px] leading-5 text-text-muted">
                   版式只在生图那一刻拼接，不写进绘画提示词，所以改这里**不用重跑提示词**。
@@ -250,15 +220,32 @@
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
                 <p class="text-xs leading-relaxed text-text-secondary">
-                  三类资产**各存一套**配置，模型与比例可以完全不同；保存到当前项目，只供资产生图使用，与分镜「绘图配置」互不影响。
-                  发送提示词 = 本类型插入最前的属性 + 参考描述 + 本类型版式 + 绘画提示词 + 本类型插入最后的属性，每一段都带【】标签（图号行除外）；参考图序号按属性顺序与上传顺序计算。
+                  这里只配置「{{ typeLabel }}」这一类：模型、比例、共用属性与版式都只跟着人物 / 场景 / 道具各自的那一套走，
+                  保存后仍存在当前项目，只供资产生图使用，与分镜「绘图配置」互不影响。
+                  发送提示词 = {{ typeLabel }}插入最前的属性 + 参考描述 + {{ typeLabel }}版式 + 绘画提示词 + {{ typeLabel }}插入最后的属性，
+                  每一段都带【】标签（图号行除外）；参考图序号按属性顺序与上传顺序计算。
                 </p>
               </div>
             </div>
           </div>
 
-          <footer class="relative flex shrink-0 items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
-            <span class="mr-auto text-[11px] text-text-muted">保存后三类的配置一起生效</span>
+          <!-- 页脚：保存范围说明 + 「同步到」（把这一类的整份配置深拷贝给别的类型，取消则整体不生效） -->
+          <footer class="relative flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
+            <div class="mr-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-text-muted">
+              <span>只保存「{{ typeLabel }}」这一类，其它两类保持不变</span>
+              <span class="h-3 w-px bg-border-subtle" />
+              <span>同步到</span>
+              <button
+                v-for="field in syncTargets"
+                :key="field.type"
+                class="rounded-md border px-1.5 py-0.5 transition-colors"
+                :class="pendingSync.includes(field.type)
+                  ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-300'
+                  : 'border-border-subtle text-text-secondary hover:border-cyan-500/40 hover:text-cyan-400'"
+                :title="`把「${typeLabel}」的整份配置（含共用属性与版式）复制给「${field.label}」，保存后生效`"
+                @click="syncTo(field.type)"
+              >{{ field.label }}{{ pendingSync.includes(field.type) ? ' ✓' : '' }}</button>
+            </div>
             <button class="rounded-lg px-4 py-2 text-sm text-text-secondary transition-colors hover:bg-elevated hover:text-text-primary" @click="handleClose">取消</button>
             <button
               class="rounded-lg bg-accent-gradient px-5 py-2 text-sm font-medium text-white shadow-lg shadow-cyan-500/20 transition-opacity hover:opacity-90"
@@ -278,17 +265,23 @@
 /**
  * 资产生图配置抽屉：只服务资产生图，与分镜「绘图配置」数据不互通。
  *
- * **2026-10-25 起按资产类型分开**（`AssetGenConfig.byType`）：抽屉顶部先选「人物 / 场景 / 道具」，
- * 下面三个分组 tab（绘画模型 / 共用属性 / 版式）全部只作用于当前类型 ——
- * 人物的模型、比例、共用属性、版式与场景、道具互不影响。
+ * **2026-10-25 起按资产类型分开**（`AssetGenConfig.byType`）：人物 / 场景 / 道具各一套
+ * 模型、比例、分辨率、质量、共用属性、版式，互不影响。
+ *
+ * 抽屉本身**不选类型**：配置哪一类由外部传入的 `type` 决定（工作台按当前选中的资产打开，
+ * 标题就是「人物生图配置 / 场景生图配置 / 道具生图配置」），内部仍是老的三段结构：
  *
  * - 绘画模型：生图模型 / 图片比例 / 分辨率 / 图片质量（选项取所选模型自身支持的范围，不写死）；
  * - 共用属性：左右分栏（插入最前 / 插入最后），编辑的是 `byType[type].sharedBlocks`；
- * - 版式：**只有一个输入框**（`byType[type].layoutPrompt`），生图前拼在共用属性之后、绘画提示词之前；
- * - 顶部「同步到 场景 / 道具」：把当前类型的整份配置**深拷贝**给目标类型（之后各改各的，不共享引用）。
+ * - 版式：**只有一个输入框**（`byType[type].layoutPrompt`，标题为「人物版式 / 场景版式 / 道具版式」），
+ *   生图前拼在共用属性之后、绘画提示词之前；
+ * - 底部「同步到 场景 / 道具」：把当前类型的整份配置**深拷贝**给目标类型（之后各改各的，不共享引用）。
  *
- * 绘画提示词用的 LLM 与模板不在这里填 —— 那是「批量生成提示词」弹窗的事，
- * 上次选择仍记在 `AssetGenConfig.promptModelId / promptTemplateId`，保存时原样带回去，不被本抽屉清空。
+ * 保存只写回 `byType[type]`（`withTypeGenConfig`），其它两类的配置与提示词弹窗记住的
+ * `promptModelId / promptTemplateId` 原样保留 —— 绝不能用「三份草稿一起提交」，否则
+ * 打开人物配置点保存会把场景、道具的配置覆盖成打开时的快照。
+ *
+ * 绘画提示词用的 LLM 与模板不在这里填 —— 那是「批量生成提示词」弹窗的事。
  * 共用属性随「保存配置」一次性写回（不再边改边写），避免取消时已经落库。
  */
 import { computed, reactive, ref, watch } from 'vue'
@@ -299,7 +292,7 @@ import { useToast } from '@comic/composables/useToast'
 import ImagePreviewModal from '@comic/components/ImagePreviewModal.vue'
 import BlockCard from '@comic/components/SharedPromptBlockCard.vue'
 import { RECOMMENDED_LAYOUT_SPECS } from '@comic/services/assetLayoutSpecs'
-import { ASSET_GEN_TYPE_FIELDS, cloneTypeGenConfig, resolveTypeGenConfig } from '@comic/services/assetTypeGenConfig'
+import { ASSET_GEN_TYPE_FIELDS, cloneTypeGenConfig, emptyTypeGenConfig, resolveTypeGenConfig, syncTypeGenConfig, withTypeGenConfig } from '@comic/services/assetTypeGenConfig'
 import { computeBlockImageNumbers, createEmptyBlock, getBlocksByPosition, getSharedRefImages, reindexBlockSortOrders } from '@comic/utils/sharedBlocks'
 
 interface Props {
@@ -307,8 +300,8 @@ interface Props {
   imageModels: ModelConfig[]
   /** 已保存的资产生图配置（可能还是旧的扁平结构，打开时按类型解析出来）。 */
   config?: AssetGenConfig
-  /** 打开时默认落到哪个类型（工作台会把「当前选中资产的类型」传进来，少点一次）。 */
-  initialType?: LongProjectAssetType
+  /** 正在配置哪一类资产的生图配置（由工作台按当前选中资产的类型传入）。 */
+  type?: LongProjectAssetType
 }
 
 const props = defineProps<Props>()
@@ -320,51 +313,45 @@ const emit = defineEmits<{
 
 const toast = useToast()
 
-/** 类型 tab（人物 / 场景 / 道具）——顺序与资产左列、提示词模板一致。 */
-const typeFields = ASSET_GEN_TYPE_FIELDS
-const activeType = ref<LongProjectAssetType>('character')
-const activeLabel = computed(() => typeFields.find((field) => field.type === activeType.value)?.label ?? '资产')
+/** 当前配置的类型（缺省按人物，抽屉不会因此改到别的类型 —— 保存只写这一类）。 */
+const currentType = computed<LongProjectAssetType>(() => props.type ?? 'character')
+const typeLabel = computed(() => ASSET_GEN_TYPE_FIELDS.find((field) => field.type === currentType.value)?.label ?? '资产')
 /** 可以同步过去的类型（排除当前这一类）。 */
-const syncTargets = computed(() => typeFields.filter((field) => field.type !== activeType.value))
+const syncTargets = computed(() => ASSET_GEN_TYPE_FIELDS.filter((field) => field.type !== currentType.value))
 
 /**
- * 三份草稿：真正可写，打开抽屉时按 `byType`（或旧扁平字段）初始化，点「保存配置」才写回。
+ * 单份草稿：真正可写，打开抽屉时按 `byType[type]`（或旧扁平字段）初始化，点「保存配置」才写回。
  *
- * ⚠️ 别改回 `computed({ get, set })` + 模板里 `v-model="draft[type].xxx"`：
- * 模板对 setupState 会 unref，赋值只落到 getter 返回的临时对象，setter 永不触发 → 编辑静默丢失。
+ * ⚠️ 必须是 `reactive` 对象、模板直接 `v-model="draft.xxx"`：
+ * 换成 `computed({ get })` 返回对象后，模板对 setupState 会 unref，赋值只落到 getter 返回的临时对象，
+ * setter 永不触发 → 编辑静默丢失（这个抽屉栽过一次）。
  */
-const drafts = reactive<Record<LongProjectAssetType, AssetTypeGenConfig>>({
-  character: { imageModelId: '', aspectRatio: '', resolution: '', quality: '', sharedBlocks: [], layoutPrompt: '' },
-  scene: { imageModelId: '', aspectRatio: '', resolution: '', quality: '', sharedBlocks: [], layoutPrompt: '' },
-  prop: { imageModelId: '', aspectRatio: '', resolution: '', quality: '', sharedBlocks: [], layoutPrompt: '' },
-})
+const draft = reactive<AssetTypeGenConfig>(emptyTypeGenConfig())
 
-/** 当前类型的草稿（模板里 v-model 绑它）。 */
-const activeConfig = computed(() => drafts[activeType.value])
+/** 待同步的目标类型：保存时一起深拷贝过去（不在点同步时立刻落库，取消仍然整体不生效）。 */
+const pendingSync = ref<LongProjectAssetType[]>([])
 
 const activeTab = ref<'model' | 'blocks' | 'layout'>('model')
-const tabs = [
+const tabs = computed(() => [
   { key: 'model' as const, label: '绘画模型' },
   { key: 'blocks' as const, label: '共用属性' },
-  { key: 'layout' as const, label: '版式' },
-]
+  { key: 'layout' as const, label: `${typeLabel.value}版式` },
+])
 
 /**
- * 打开抽屉：把已保存的配置按类型铺进三份草稿。
+ * 打开抽屉：把已保存的**当前类型**配置铺进草稿。
  *
- * 版式：`layoutPrompt` 为空（`undefined` = 从没配过）时预填推荐文本作底稿，用户可见可改；
+ * 版式：`layoutPrompt` 为 `undefined`（从没配过）时预填推荐文本作底稿，用户可见可改；
  * 已经是空串（用户主动清空过）就保持空 —— 否则「清空」会被悄悄填回来。
  */
 watch(() => props.modelValue, (visible) => {
   if (!visible) return
-  activeType.value = props.initialType ?? 'character'
   activeTab.value = 'model'
-  for (const field of typeFields) {
-    const resolved = cloneTypeGenConfig(resolveTypeGenConfig(props.config, field.type))
-    resolved.layoutPrompt = resolved.layoutPrompt ?? RECOMMENDED_LAYOUT_SPECS[field.type]
-    resolved.sharedBlocks = JSON.parse(JSON.stringify(resolved.sharedBlocks ?? []))
-    drafts[field.type] = resolved
-  }
+  pendingSync.value = []
+  const resolved = cloneTypeGenConfig(resolveTypeGenConfig(props.config, currentType.value))
+  resolved.layoutPrompt = resolved.layoutPrompt ?? RECOMMENDED_LAYOUT_SPECS[currentType.value]
+  resolved.sharedBlocks = JSON.parse(JSON.stringify(resolved.sharedBlocks ?? []))
+  Object.assign(draft, emptyTypeGenConfig(), resolved)
   void loadStyleTemplates()
 })
 
@@ -374,38 +361,41 @@ function splitOptions(raw?: string): string[] {
   return raw.split(/[,，]/).map((item) => item.trim()).filter(Boolean)
 }
 
-const selectedImageModel = computed(() => props.imageModels.find((model) => model.id === activeConfig.value.imageModelId))
+const selectedImageModel = computed(() => props.imageModels.find((model) => model.id === draft.imageModelId))
 const availableAspectRatios = computed(() => splitOptions(selectedImageModel.value?.aspectRatios))
 const availableResolutions = computed(() => splitOptions(selectedImageModel.value?.resolutions))
 const availableQualities = computed(() => splitOptions(selectedImageModel.value?.qualities))
 
 /** 换模型后，当前比例 / 分辨率 / 质量若不在新模型支持范围内就清空（回落「默认」）。 */
 function onImageModelChange() {
-  const config = activeConfig.value
-  if (!availableAspectRatios.value.includes(config.aspectRatio)) config.aspectRatio = ''
-  if (!availableResolutions.value.includes(config.resolution)) config.resolution = ''
-  if (!availableQualities.value.includes(config.quality ?? '')) config.quality = ''
+  if (!availableAspectRatios.value.includes(draft.aspectRatio)) draft.aspectRatio = ''
+  if (!availableResolutions.value.includes(draft.resolution)) draft.resolution = ''
+  if (!availableQualities.value.includes(draft.quality ?? '')) draft.quality = ''
 }
 
-/** 快捷手段：把当前类型的整份配置深拷贝给目标类型（共用属性块也拷成独立对象）。 */
+/**
+ * 快捷手段：把当前类型的整份配置深拷贝给目标类型（共用属性块也拷成独立对象）。
+ * 只记在 `pendingSync` 里，点「保存配置」时一起写 —— 取消不留痕。
+ */
 function syncTo(target: LongProjectAssetType) {
-  const label = typeFields.find((field) => field.type === target)?.label ?? target
-  drafts[target] = cloneTypeGenConfig(activeConfig.value)
-  toast.success(`已把「${activeLabel.value}」的配置同步到「${label}」，保存后生效`)
+  const label = ASSET_GEN_TYPE_FIELDS.find((field) => field.type === target)?.label ?? target
+  if (pendingSync.value.includes(target)) {
+    pendingSync.value = pendingSync.value.filter((item) => item !== target)
+    toast.success(`已取消同步到「${label}」`)
+    return
+  }
+  pendingSync.value = [...pendingSync.value, target]
+  toast.success(`已把「${typeLabel.value}」的配置同步到「${label}」，保存后生效`)
 }
 
+/** 保存：只写回当前类型（其它两类与提示词选择原样保留），待同步的一并深拷贝。 */
 function handleSave() {
-  const next: AssetGenConfig = {
-    ...(props.config ?? {}),
-    byType: {
-      character: cloneTypeGenConfig(drafts.character),
-      scene: cloneTypeGenConfig(drafts.scene),
-      prop: cloneTypeGenConfig(drafts.prop),
-    },
-  }
+  let next = withTypeGenConfig(props.config, currentType.value, draft)
+  if (pendingSync.value.length) next = syncTypeGenConfig(next, currentType.value, pendingSync.value)
   emit('save', JSON.parse(JSON.stringify(next)) as AssetGenConfig)
   emit('update:modelValue', false)
 }
+
 
 function handleClose() {
   emit('update:modelValue', false)
@@ -420,15 +410,15 @@ const showImagePreview = ref(false)
 const previewImages = ref<string[]>([])
 const previewImageIndex = ref(0)
 
-const activeBlocks = computed(() => activeConfig.value.sharedBlocks ?? [])
+const activeBlocks = computed(() => draft.sharedBlocks ?? [])
 const frontBlocks = computed(() => getBlocksByPosition(activeBlocks.value, 'front'))
 const backBlocks = computed(() => getBlocksByPosition(activeBlocks.value, 'back'))
 const imageNumberMap = computed(() => computeBlockImageNumbers(activeBlocks.value))
 const sharedImageCount = computed(() => getSharedRefImages(activeBlocks.value))
 
-/** 写回当前类型的共用属性（只动 `drafts[activeType]`）。 */
+/** 写回共用属性（只动当前类型的草稿）。 */
 function setBlocks(list: SharedPromptBlock[]) {
-  activeConfig.value.sharedBlocks = reindexBlockSortOrders(list)
+  draft.sharedBlocks = reindexBlockSortOrders(list)
 }
 
 const loadStyleTemplates = async () => {
