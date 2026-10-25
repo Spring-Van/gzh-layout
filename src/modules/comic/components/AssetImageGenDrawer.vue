@@ -414,7 +414,8 @@ const activeBlocks = computed(() => draft.sharedBlocks ?? [])
 const frontBlocks = computed(() => getBlocksByPosition(activeBlocks.value, 'front'))
 const backBlocks = computed(() => getBlocksByPosition(activeBlocks.value, 'back'))
 const imageNumberMap = computed(() => computeBlockImageNumbers(activeBlocks.value))
-const sharedImageCount = computed(() => getSharedRefImages(activeBlocks.value))
+/** 当前类型「插入最前」组里已启用的共用参考图张数（`getSharedRefImages` 返回数组，这里必须取 length）。 */
+const sharedImageCount = computed(() => getSharedRefImages(activeBlocks.value).length)
 
 /** 写回共用属性（只动当前类型的草稿）。 */
 function setBlocks(list: SharedPromptBlock[]) {
