@@ -118,23 +118,27 @@ describe('normalizeGenPromptSlot — 旧/中间态数据的空值保护', () => 
     expect(normalized.uploadedRefs).toEqual([]);
   });
 
-  it('条名与条级参考图必须透传（机位图全靠这两个字段）', () => {
+  it('条名与母图必须透传（机位图全靠这两个字段）', () => {
     // 🔴 归一化是读写都要过的口径：漏字段 = 机位图条退回「提示词 N」、母图丢失
     const normalized = normalizeGenPromptSlot({
       id: 'cam',
       text: '九宫格机位',
       label: '机位图',
-      refImageIds: ['app-image://comic/1/a.jpg'],
+      baseImageId: 'app-image://comic/1/a.jpg',
       attachShared: true,
     });
     expect(normalized.label).toBe('机位图');
-    expect(normalized.refImageIds).toEqual(['app-image://comic/1/a.jpg']);
-    // 深拷贝：不能和库里那份共享同一个数组
-    expect(normalized.refImageIds).not.toBe(
-      normalizeGenPromptSlot({ id: 'cam', text: '', label: '机位图', refImageIds: ['x'], attachShared: true }).refImageIds,
-    );
-    // 老数据没有这两个字段时补空值，不能变成 undefined 数组
-    expect(normalizeGenPromptSlot({ id: 'b', text: 'x', attachShared: true }).refImageIds).toEqual([]);
+    expect(normalized.baseImageId).toBe('app-image://comic/1/a.jpg');
+    // 普通条没有母图 → 不能变成空串/假地址
+    expect(normalizeGenPromptSlot({ id: 'b', text: 'x', attachShared: true }).baseImageId).toBeUndefined();
+  });
+
+  it('旧字段迁移：条级 refImageIds[0] 读成 baseImageId（上一版数据不丢母图）', () => {
+    const legacy = { id: 'cam', text: '九宫格', label: '机位图', refImageIds: ['old.jpg'], attachShared: true } as unknown as GenPromptSlot;
+    const normalized = normalizeGenPromptSlot(legacy);
+    expect(normalized.baseImageId).toBe('old.jpg');
+    // 写回时不再带旧字段，否则两套字段会长期并存
+    expect((normalized as unknown as { refImageIds?: string[] }).refImageIds).toBeUndefined();
   });
 
   it('自动写入跳过机位图条：当前选中的是机位图条时落到第 1 条（九宫格规则不能被冲掉）', () => {
@@ -142,7 +146,7 @@ describe('normalizeGenPromptSlot — 旧/中间态数据的空值保护', () => 
       imagePrompt: '普通描述',
       genPrompts: [
         { id: 'p1', text: '普通描述', attachShared: true },
-        { id: 'cam', text: '九宫格机位规则', label: '机位图', refImageIds: ['img-a'], attachShared: true },
+        { id: 'cam', text: '九宫格机位规则', label: '机位图', baseImageId: 'img-a', attachShared: true },
       ],
       activeGenPromptId: 'cam',
     };

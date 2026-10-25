@@ -30,7 +30,8 @@
               <!--
                 机位图（2026-10-25）：**不是新状态，而是本状态里多一条提示词**。
                 位置＝按钮组最左（输入框上方右侧第一个）；**本状态有成品图才启用**（没图就没有母图可选）。
-                点击 → 弹窗选一张成品图当母图 → 新建「机位图」提示词条（已有则只换母图，始终只有一条）。
+                点击 → 弹窗选一张成品图当母图 → 母图**加入下方「参考图」**（作为参考图发给模型）
+                + 新建「机位图」提示词条（已有则只换母图，始终只有一条）。
               -->
               <button
                 v-if="assetType === 'scene'"
@@ -42,12 +43,12 @@
                 <LayoutGrid :size="13" class="shrink-0" />
                 机位图
               </button>
+              <!-- 机位图条不给 AI 重写：一重写就把九宫格规则冲成普通场景描述，且界面上看不出被改过 -->
               <button
+                v-if="!isActiveCameraSheet"
                 class="secondary-button h-7 px-2.5 text-xs"
-                :disabled="promptBusy || isActiveCameraSheet"
-                :title="isActiveCameraSheet
-                  ? '机位图条的正文是按母图画九宫格的规则，AI 重写会把它冲成一段普通场景描述 —— 请直接手改'
-                  : (activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词')"
+                :disabled="promptBusy"
+                :title="activeSlotHasText ? 'AI 重写提示词' : 'AI 生成提示词'"
                 @click="$emit('rewrite-prompt', variant)"
               >
                 <LoaderCircle v-if="promptBusy" :size="13" class="shrink-0 animate-spin" />
@@ -128,7 +129,7 @@
               <span v-else-if="model.savedAt" class="ml-1 text-xs text-emerald-500">已保存 ✓</span>
             </div>
             <!-- 机位图条的母图被删掉了：必须显式提示，否则拼接时图号段会静默消失、模型没有空间基准 -->
-            <span v-if="cameraBaseMissing" class="text-[11px] text-amber-500" title="这条机位提示词选的母图已被删除，点「机位图」重新选一张">
+            <span v-if="cameraBaseMissing" class="text-[11px] text-amber-500" title="这条机位提示词选的母图已不在参考图里，点「机位图」重新选一张">
               母图已删除，请重新选
             </span>
             <ToggleSwitch
@@ -172,8 +173,14 @@
               class="absolute bottom-1 left-1 rounded-sm bg-black/70 px-1 text-[10px] leading-4 text-cyan-200"
               :title="`生图时作为第 ${refImageNumber(index)} 张参考图发送（共用属性图占前 ${sharedImageCount} 张）`"
             >图{{ refImageNumber(index) }}</span>
+            <!-- 母图角标：这一张就是当前机位图条的母图（母图本身是普通参考图，只是被指了一下） -->
+            <span
+              v-if="isCameraBaseImage(image)"
+              class="absolute right-1 top-1 rounded bg-cyan-500 px-1 text-[10px] font-medium leading-4 text-black"
+              title="机位图母图：以这张的空间结构为基准画九宫格"
+            >母图</span>
             <button
-              class="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
+              class="absolute right-1 bottom-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
               title="删除"
               @click.stop="$emit('remove-image', { variant, index })"
             ><X :size="12" /></button>
@@ -393,8 +400,8 @@
               <div class="min-w-0">
                 <h2 class="text-base font-semibold text-text-primary">选择机位图母图</h2>
                 <p class="mt-1 text-[11px] leading-5 text-text-muted">
-                  从「{{ variant.name }}」的成品图里选一张当空间基准。它作为**最后一张参考图**（图{{ cameraBaseImageNumber }}）发出，
-                  提示词里的图号由程序按实际发送顺序现算，不用手写。
+                  从「{{ variant.name }}」的成品图里选一张当空间基准。确定后会把它加进下方「参考图」（图{{ cameraBaseImageNumber }}），
+                  作为参考图一起发给模型；提示词里的图号由程序按实际发送顺序现算，不用手写。
                 </p>
                 <p v-if="cameraSheetExists" class="mt-1 text-[11px] text-cyan-300">
                   已存在「机位图」提示词条 → 确定只换母图，不会新建第二条。
@@ -419,7 +426,7 @@
             </div>
             <footer class="flex shrink-0 items-center justify-between gap-4 border-t border-border-subtle px-5 py-3">
               <p class="min-w-0 text-[11px] text-text-muted">
-                {{ cameraSheetExists ? '换母图只改这一条的参考图，正文不动' : '确定后新增一条「机位图」提示词，正文已按九宫格规则填好' }}
+                {{ cameraSheetExists ? '换母图：参考图里的旧母图被替换，正文不动' : '确定后：母图加入「参考图」+ 新增一条「机位图」提示词（正文已填好）' }}
               </p>
               <div class="flex shrink-0 items-center gap-3">
                 <button class="secondary-button h-9 px-4 text-xs" @click="cameraPickerVisible = false">取消</button>
@@ -462,7 +469,7 @@ import { effectiveVariantRefImages } from '@comic/services/panelPromptService'
 import { processImage, type ImageStorageMode } from '@comic/services/uploadService'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
-import { CAMERA_SHEET_SLOT_PROMPT, buildCameraSheetSlot, findCameraSheetSlot, isCameraSheetSlot } from '@comic/services/cameraSheetSpec'
+import { CAMERA_SHEET_SLOT_PROMPT, buildCameraSheetSlot, findCameraSheetSlot, isCameraSheetSlot, withCameraBaseImage } from '@comic/services/cameraSheetSpec'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
 
 /** 图片所属区域：成品图（生成 / 自上传） / 参考图（只给模型看的输入）。 */
@@ -521,6 +528,11 @@ const emit = defineEmits<{
   (e: 'detach-chapter', variant: LongProjectAssetVariant): void
   (e: 'remove-image', payload: { variant: LongProjectAssetVariant; index: number }): void
   (e: 'add-image', payload: { variant: LongProjectAssetVariant; url: string }): void
+  /**
+   * 参考图整体替换（机位图选母图用）：母图要**进参考图区**，换母图还得把旧的那张摘掉，
+   * 用 `add-image` 只能追加、`remove-image` 只能按下标删，两次事件 = 两段中间态。
+   */
+  (e: 'set-reference-images', payload: { variant: LongProjectAssetVariant; images: string[] }): void
   (e: 'pick-images', variant: LongProjectAssetVariant): void
   (e: 'preview', payload: { images: string[]; index: number; source: ImageSource }): void
 }>()
@@ -583,43 +595,59 @@ const cameraSheetButtonTitle = computed(() => {
 /** 打开母图弹窗：已有机位图条时预选它当前的母图；母图被删了就不用悬空那张。 */
 function openCameraSheetPicker() {
   if (!assetImages.value.length) return
-  const current = findCameraSheetSlot(slots.value)?.refImageIds?.[0] ?? ''
+  const current = findCameraSheetSlot(slots.value)?.baseImageId ?? ''
   cameraBaseDraft.value = assetImages.value.includes(current) ? current : assetImages.value[0]
   cameraPickerVisible.value = true
 }
 
 /**
- * 母图在发送数组里的图号：共用属性图（拼了才发）→ 状态参考图 → 母图。
+ * 母图在发送数组里的图号：共用属性图（拼了才发）→ 状态参考图。
  *
- * 算的是**确定之后**那一条：已有机位图条按它自己的开关；新建的条默认拼共用属性（`buildCameraSheetSlot`）。
+ * 母图**就是一张普通参考图**（用户要求放在「参考图」里），所以图号 = 它在参考图数组里的位置；
+ * 换母图时按「并进数组之后」的顺序算（`withCameraBaseImage` 与确定时的写入口径同一个函数）。
  * 只用于弹窗里给用户看的「图N」，真正的图号声明由 `composeAssetPrompt` 现算。
  */
 const cameraBaseImageNumber = computed(() => {
   const target = findCameraSheetSlot(slots.value)
   const attachShared = target ? target.attachShared !== false : true
   const shared = attachShared ? props.sharedImageCount : 0
-  return shared + props.variant.referenceImageIds.length + 1
+  const draft = cameraBaseDraft.value || (target?.baseImageId ?? '')
+  if (!draft) return shared + props.variant.referenceImageIds.length + 1
+  const next = withCameraBaseImage(props.variant.referenceImageIds, draft, target?.baseImageId)
+  return shared + next.indexOf(draft) + 1
 })
 
+/** 这张参考图是否当前机位图条的母图（参考图区打「母图」角标）。 */
+function isCameraBaseImage(image: string): boolean {
+  return isActiveCameraSheet.value && Boolean(activeSlot.value?.baseImageId) && activeSlot.value?.baseImageId === image
+}
+
 /**
- * 当前条是机位图条、但母图已不在本状态成品图里（被删了）。
+ * 当前条是机位图条、但母图已不在参考图里（被删了）。
  * 必须显式提示：拼接时图号段会整段消失，模型就没有空间基准，画出来的是凭空的九宫格。
  */
 const cameraBaseMissing = computed(() => {
   if (!isActiveCameraSheet.value) return false
-  const base = activeSlot.value?.refImageIds?.[0]
-  return !base || !assetImages.value.includes(base)
+  const base = activeSlot.value?.baseImageId
+  return !base || !props.variant.referenceImageIds.includes(base)
 })
 
-/** 确定：已有条 → 只换母图；没有 → 新建一条（正文自动灌模板，不留空框）。 */
+/**
+ * 确定：已有条 → 只换母图；没有 → 新建一条（正文自动灌模板，不留空框）。
+ *
+ * 母图**放进下方「参考图」**（用户明确要求：它就是作为参考图传给模型的一张图，
+ * 要在界面上看得见、能删），条上只记 `baseImageId` 指向它。
+ * 换母图时旧母图从参考图里摘掉 —— 否则下次生图会同时收到两张空间基准不同的图。
+ */
 function confirmCameraSheet() {
   const base = cameraBaseDraft.value
   if (!base) return
   // 先把直接编辑的草稿落库，否则下面换条会把没保存的正文带走
   flushPromptSave()
   const existing = findCameraSheetSlot(slots.value)
+  const nextReferenceImages = withCameraBaseImage(props.variant.referenceImageIds, base, existing?.baseImageId)
   if (existing) {
-    existing.refImageIds = [base]
+    existing.baseImageId = base
     // 正文被清空过就补回模板 —— 否则换成母图照样画不出九宫格
     if (!existing.text.trim()) existing.text = CAMERA_SHEET_SLOT_PROMPT
     activeId.value = existing.id
@@ -632,6 +660,10 @@ function confirmCameraSheet() {
   model.promptDirty = false
   model.savedAt = false
   cameraPickerVisible.value = false
+  // 参考图与候选条一起写；同一 tick 的两个补丁会被父级攒成一次落库
+  if (nextReferenceImages.join('\u0000') !== props.variant.referenceImageIds.join('\u0000')) {
+    emit('set-reference-images', { variant: props.variant, images: nextReferenceImages })
+  }
   persistSlots()
 }
 
@@ -643,7 +675,7 @@ function slotLabel(slot: GenPromptSlot, index: number): string {
 /** 提示词条 hover 文案（机位图条额外说明母图状态）。 */
 function slotTitle(slot: GenPromptSlot, index: number): string {
   if (isCameraSheetSlot(slot)) {
-    return `机位图提示词：3×3 九宫格机位资料图，母图${slot.refImageIds?.[0] ? '已选' : '未选'}；可切换后直接编辑正文`
+    return `机位图提示词：3×3 九宫格机位资料图，母图${slot.baseImageId ? '已选（在下方参考图里）' : '未选'}；可切换后直接编辑正文`
   }
   return `切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`
 }

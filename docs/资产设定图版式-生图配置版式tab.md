@@ -52,7 +52,7 @@
 ## 三条口径（别踩）
 
 - **机位图是唯一例外**：场景视觉状态里的「机位图」提示词条不拼场景版式（`resolveLayoutPrompt` 第三参 `cameraSheet` 为真时返回空串），因为 3×3 九宫格规则写在**它自己那条正文**里（见 `services/cameraSheetSpec.ts` 的 `CAMERA_SHEET_SLOT_PROMPT`）。两种版式同时拼会互相打架。
-- 机位图的**母图**那段也不受这里影响：它由 `composeAssetPrompt` 按实际发送数组现算图号后拼在参考描述之后。
+- 机位图的**母图**那段也不受这里影响：母图本身就是视觉状态「参考图」里的一张（由 `variant.referenceImageIds` 承载，`slot.baseImageId` 只是指向它），图号由 `composeAssetPrompt` 按实际发送数组现算后拼在参考描述之后。
 - **图号不受影响**：版式是纯文字，不挂参考图、不参与 `getSharedRefImages`。这也是它优于「按类型过滤共用属性块」的关键 —— 那种做法会让同一块的图号在不同类型下不同，文字里的「图N」与实际发送的图就会错位。
 - **分镜侧没有这个字段**：`layoutPrompts` 只存在于 `AssetGenConfig`，`composeFinalPrompt` 不读它；分镜绘图配置抽屉也不显示「版式」tab。
 

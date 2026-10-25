@@ -20,12 +20,16 @@ export function createGenPromptSlot(id: string, text: string): GenPromptSlot {
  * 且会连累父页面补丁（页签藏不住、下拉菜单关不掉）。开关同理，缺省一律按「开」。
  */
 export function normalizeGenPromptSlot(slot: GenPromptSlot): GenPromptSlot {
+  // 2026-10-25 起母图改存 `baseImageId`（指向视觉状态参考图里的一张）。
+  // 更早一版存的是 `refImageIds: string[]`（条级参考图，图不在参考图区里），读旧数据时取第一张迁移过来，
+  // 之后写回就只有 `baseImageId` —— 别让两套字段长期并存。
+  const legacyBaseImage = (slot as GenPromptSlot & { refImageIds?: string[] }).refImageIds?.[0]
   return {
     id: slot.id,
     text: typeof slot.text === 'string' ? slot.text : '',
-    // 条名与条级参考图必须透传：归一化是读写都要过的口径，漏字段会被静默吞掉（机位图条会退回「提示词 N」）
+    // 条名与母图必须透传：归一化是读写都要过的口径，漏字段会被静默吞掉（机位图条会退回「提示词 N」、母图丢失）
     label: slot.label,
-    refImageIds: [...(slot.refImageIds ?? [])],
+    baseImageId: slot.baseImageId ?? legacyBaseImage,
     attachShared: slot.attachShared !== false,
     useAssetRefs: slot.useAssetRefs !== false,
     uploadedRefs: [...(slot.uploadedRefs ?? [])],

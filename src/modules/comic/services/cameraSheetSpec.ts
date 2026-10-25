@@ -11,8 +11,9 @@
  *    只是多一条「按母图的空间画 3×3 九宫格机位图」的提示词。
  *
  * 三个落点：
- * - **母图**：`slot.refImageIds`（条级参考图，只服务这一条）。用户在该状态的成品图里选一张，
- *   拼接时排在图片数组**最末**，图号由 `composeAssetPrompt` 现算；
+ * - **母图**：用户在该状态的成品图里选一张 → **追加进这个视觉状态的参考图区**（`variant.referenceImageIds`，
+ *   用户在界面上看得见、能删、会真的发给模型），同时把地址记进 `slot.baseImageId`。
+ *   拼接时图号按参考图顺序现算，正文里**从不写图号**；
  * - **版式**：`resolveLayoutPrompt` 对机位图条返回空串（九宫格版式写在它自己的正文里，
  *   再拼场景全景版式会互相打架）。判定同时看**条名**与历史**状态名**（老数据还在）；
  * - **分镜**：生成结果按用户要求仍写 `variant.generatedImageIds`，同时记进
@@ -36,8 +37,8 @@ export const CAMERA_SHEET_VARIANT_NAME = CAMERA_SHEET_SLOT_LABEL
  * 机位图提示词的默认正文（新建机位图条时自动灌入，之后可自由改）。
  *
  * 🔴 **正文里不写图号**（不写「图1」「参考图1」）：实际发送的图片数组 =
- * 共用属性图 + 状态参考图 + 母图，母图是第几张会随配置与增删位移；
- * 写死编号 = 某次改完配置后静默照着错图去画。
+ * 共用属性图 + 状态参考图（母图就在这一排里，位置由用户上传顺序决定），
+ * 母图是第几张会随配置与增删位移；写死编号 = 某次改完配置后静默照着错图去画。
  * 图号声明由 `composeAssetPrompt` 在拼接那一刻现算成「【场景母图】图N = 母图…」。
  *
  * 空间事实（结构、材质、固定物件方位、光线）刻意**不复写** —— 那份事实在母图上，
@@ -59,8 +60,7 @@ export function isCameraSheetVariant(name: string | undefined | null): boolean {
  * 这条候选提示词是否是机位图条。
  *
  * 判定只按 `label`（含「机位图」即可，兼容「夜间·机位图」这类写法），**不做正文文本匹配**：
- * 正文用户随时会改写，靠内容猜会误伤；`refImageIds` 有值也不能当判据 ——
- * 它只是「本条自带参考图」的通用字段，将来别的条也可能用。
+ * 正文用户随时会改写，靠内容猜会误伤。
  */
 export function isCameraSheetSlot(slot: GenPromptSlot | undefined | null): boolean {
   return (slot?.label ?? '').includes(CAMERA_SHEET_SLOT_LABEL)
@@ -72,16 +72,37 @@ export function findCameraSheetSlot(slots: GenPromptSlot[] | undefined | null): 
 }
 
 /**
- * 构造机位图条（正文自动灌模板、默认拼接共用属性、母图挂条上）。
+ * 构造机位图条（正文自动灌模板、默认拼接共用属性、母图记在 `baseImageId`）。
  *
  * `attachShared` 默认 **true**（用户要求「默认拼接」）：九宫格与场景默认图要同一套画风/风格约束，
  * 关掉它等于让九宫格单独换一个画风。共用属性的图照样进请求，图号由拼接时现算。
+ *
+ * ⚠️ 这里的 `baseImageId` 只是引用 —— 调用方必须**先把这张图放进 `variant.referenceImageIds`**
+ * （参考图区），否则拼接时算不出图号，卡片也会提示「母图已删除」。
  */
 export function buildCameraSheetSlot(baseImage: string, options: { id?: string } = {}): GenPromptSlot {
   return {
     ...createGenPromptSlot(options.id ?? uuidv4(), CAMERA_SHEET_SLOT_PROMPT),
     label: CAMERA_SHEET_SLOT_LABEL,
-    refImageIds: baseImage ? [baseImage] : [],
+    baseImageId: baseImage || undefined,
     attachShared: true,
   }
+}
+
+/**
+ * 把母图并进参考图数组 —— 机位图的母图就是视觉状态的一张参考图（用户要求「放到下面参考图」）。
+ *
+ * 规则：
+ * - 已有这张 → 不动顺序（用户排的图号别因为选个母图就整体位移）；
+ * - 换母图（`previous !== base`）→ **把旧母图摘掉**，新母图接到末尾：
+ *   旧母图是上一轮自动加进来的，留着会让下一次生图多收一张空间基准不同的图；
+ * - 新母图不在数组里 → 追加到末尾。
+ *
+ * 纯函数、不改入参，返回新数组（调用方拿来一次性 patch `referenceImageIds`）。
+ */
+export function withCameraBaseImage(referenceImageIds: string[], base: string, previous?: string): string[] {
+  if (!base) return [...referenceImageIds]
+  const next = referenceImageIds.filter((url) => url !== previous || url === base)
+  if (next.includes(base)) return next
+  return [...next, base]
 }

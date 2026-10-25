@@ -136,6 +136,7 @@
             @detach-chapter="(v) => emit('detach-chapter', { asset: selectedItem!.asset, variant: v })"
             @remove-image="(payload) => removeImage(selectedItem!.asset, payload)"
             @add-image="(payload) => addImage(selectedItem!.asset, payload)"
+            @set-reference-images="(payload) => setReferenceImages(selectedItem!.asset, payload)"
             @pick-images="(v) => openAssetPicker(selectedItem!.asset, v)"
             @preview="(payload) => openPreview(payload)"
           />
@@ -1048,7 +1049,7 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
   // 参考描述（状态级手写）紧贴共用属性之后；它说明的是「本状态的参考图怎么用」，
   // 本状态自己的图即使关掉共用属性也照样发送，所以**不受 attachShared 影响**。
   const refNote = buildRefNoteSection(variant.referenceNote, type)
-  // 机位图条的母图段：图号在**这里现算**（共用属性图 → 状态参考图 → 母图），正文里不写死编号
+  // 机位图条的母图段：图号在**这里现算**（共用属性图 + 状态参考图，母图就在参考图里）
   const baseImage = buildBaseImageSection(variant, type, slot)
   // 机位图条跳过场景版式（九宫格规则在正文里）；历史遗留的「机位图状态」也照样豁免
   const cameraSheet = isCameraSheetSlot(slot) || isCameraSheetVariant(variant.name)
@@ -1060,19 +1061,20 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
 /**
  * 母图段（机位图条的唯一入口）：说明「哪一张是母图、拿它干什么」。
  *
- * 图号必须**按实际发送数组现算**（与 `genRefImages` 同源）—— 共用属性开关、增删参考图都会让母图换位，
+ * 母图是参考图区里的一张（`slot.baseImageId` 指向 `variant.referenceImageIds` 里的某一项），
+ * 图号必须**按实际发送数组现算**（与 `genRefImages` 同源）—— 共用属性开关、增删参考图都会让它换位，
  * 写死在正文里 = 某次改完配置后静默照着另一张图去画（已记录的红线）。
- * 母图已被删除（不在发送数组里）时**整段不写**：宁可不写，也不能写一个指向别人图的假图号。
+ * 母图被从参考图里删掉（不在发送数组里）时**整段不写**：宁可不写，也不能写一个指向别人图的假图号。
  */
 function buildBaseImageSection(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot): string {
-  const base = slot.refImageIds?.[0]
+  const base = slot.baseImageId
   if (!base) return ''
   const index = genRefImages(variant, type).indexOf(base)
   if (index < 0) return ''
   const no = `图${index + 1}`
   const body = type === 'scene'
-    ? `${no} = 母图（本状态的一张成品图）。空间结构、材质、固定物件的位置与朝向、光源方向以${no} 为准，只改机位。`
-    : `${no} = 母图（本状态的一张成品图），主体外观与结构以${no} 为准。`
+    ? `${no} = 母图（本状态参考图里的一张机位基准图）。空间结构、材质、固定物件的位置与朝向、光源方向以${no} 为准，只改机位。`
+    : `${no} = 母图（本状态参考图里的一张基准图），主体外观与结构以${no} 为准。`
   return `${ASSET_BASE_IMAGE_TITLES[type]}\n${body}`
 }
 
@@ -1181,8 +1183,8 @@ function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetTy
   const slot = activeGenSlot(variant)
   // 关掉「拼接共用属性」时共用属性图也不发，本状态上传图直接从「图1」起（与卡片角标同一口径）。
   const shared = slotAttachShared(slot) ? getSharedRefImages(sharedBlocksOf(type)) : []
-  // 条级参考图（机位图的母图）永远排在最后 —— 图号靠这个顺序算，改顺序等于改提示词里的「图N」
-  return [...shared, ...variant.referenceImageIds, ...(slot.refImageIds ?? [])]
+  // 机位图的母图就在 `referenceImageIds` 里（用户要求放参考图区），不再有「条级参考图」这一层
+  return [...shared, ...variant.referenceImageIds]
 }
 
 /** 共用属性参考图张数（按当前资产的类型）：本状态上传图的图号从这之后续编（图 N+1 起）。 */
@@ -1329,6 +1331,14 @@ function removeImage(asset: LongProjectAsset, payload: { variant: LongProjectAss
 
 function addImage(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; url: string }) {
   emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch: { referenceImageIds: [...payload.variant.referenceImageIds, payload.url] } })
+}
+
+/**
+ * 参考图整体替换（机位图选母图走这里）：母图要进参考图区、换母图还要摘掉旧的，
+ * 追加 / 按下标删都不合适 —— 交给卡片算好整份数组，这里只写一次库。
+ */
+function setReferenceImages(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; images: string[] }) {
+  emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch: { referenceImageIds: payload.images } })
 }
 
 function openPreview(payload: { images: string[]; index: number }) {
