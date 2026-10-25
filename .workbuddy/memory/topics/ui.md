@@ -89,3 +89,6 @@
   生图工作台右栏 = **宽度由图片比例倒推（零横向留白）+ 高度按原比例 + 与上下文字紧挨（图区不 `flex-1`）**。
   用户否掉过「固定图高 + `w-auto`」（各比例大小差太多）、「`aspect-[3/4]` + `object-cover`」（裁切 + 看着不舒服）、
   「右栏叠牌折叠」（图太小）、「图区 `flex-1` 居中」（图和上下文字之间空一大截）。
+- 🔴 **模板里插值「数量」时，computed 必须返回数字**：`xxxCount` 这类命名的 computed 若直接返回数组（如
+  `getSharedRefImages(blocks)` → `string[]`），模板会把整个数组 toString 插进文案（用户实报：共用属性标题变成
+  `道具共用 ["app-image://…", …] 张参考图`）。所有 `Count / Total / length` 语义的 computed 结尾必须落 `.length`。
