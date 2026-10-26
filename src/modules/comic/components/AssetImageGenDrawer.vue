@@ -195,9 +195,18 @@
             <!-- 版式 Tab：**一个输入框**，只属于当前类型；生图前拼在共用属性（插入最前）之后、绘画提示词之前 -->
             <template v-if="activeTab === 'layout'">
               <div class="rounded-lg border border-border-subtle bg-surface p-4">
-                <div class="mb-2 flex items-center justify-between">
+                <div class="mb-2 flex items-center justify-between gap-2">
                   <span class="text-[11px] text-text-secondary">{{ typeLabel }}版式</span>
-                  <span class="text-[11px] text-text-muted">留空 = {{ typeLabel }}不拼接版式</span>
+                  <div class="flex shrink-0 items-center gap-2">
+                    <span class="text-[11px] text-text-muted">留空 = {{ typeLabel }}不拼接版式</span>
+                    <!-- 恢复入口（2026-10-26）：版式清空后无法再拿回推荐文本（'' 不是空值、不会预填），
+                         误改或被「同步到」覆盖（旧版连版式一起拷）时只能手写 —— 给一颗一键还原。 -->
+                    <button
+                      class="rounded border border-border-subtle px-1.5 py-0.5 text-[11px] text-text-secondary transition-colors hover:border-cyan-500/40 hover:text-cyan-400"
+                      :title="`把输入框替换成「${typeLabel}」的推荐版式（只改草稿，点保存才生效）`"
+                      @click="fillRecommendedLayout"
+                    >恢复推荐版式</button>
+                  </div>
                 </div>
                 <textarea
                   v-model="draft.layoutPrompt"
@@ -357,6 +366,20 @@ watch(() => props.modelValue, (visible) => {
   Object.assign(draft, emptyTypeGenConfig(), resolved)
   void loadStyleTemplates()
 })
+
+/**
+ * 把输入框替换成**当前类型的推荐版式**（`RECOMMENDED_LAYOUT_SPECS[type]`）。
+ *
+ * 为什么需要这个入口：版式一旦被清空（`''`）就再也回不到推荐文本 —— 打开抽屉的预填只在
+ * `undefined`（从没配过）时生效，`''` 是「用户主动清空」必须原样保留；而旧版「同步到」
+ * 会把源类型的版式拷过来（人物版式里可能写着「不出现人物」），手改无从下手。
+ *
+ * 只改草稿，点「保存配置」才落库；不保存关掉抽屉 = 没动过。
+ */
+function fillRecommendedLayout() {
+  draft.layoutPrompt = RECOMMENDED_LAYOUT_SPECS[currentType.value]
+  toast.success(`已填入「${typeLabel.value}」推荐版式，保存后生效`)
+}
 
 /** 模型支持范围：逗号分隔字符串拆成选项，与分镜绘图配置同一口径。 */
 function splitOptions(raw?: string): string[] {
