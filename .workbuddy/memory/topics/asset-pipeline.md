@@ -264,12 +264,14 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 | 项 | 口径 |
 |---|---|
 | 入口 | 卡片内**提示词按钮组最左**（输入框上方右侧第一个）的「机位图」按钮；`asset.type === 'scene'` 且**本状态有成品图**才可用（没图就没得选参考图） |
-| 参考图 | 点按钮 → 弹窗从**本状态成品图**（生成图 + 自上传图）单选一张 → **加进下方「参考图」**（`variant.referenceImageIds`，用户看得见、能删、会真的发给模型）+ 条上只记 `slot.baseImageId` 指向它。换图走 `withCameraBaseImage(refs, base, oldBase)`：旧的那张摘掉、新的接末尾、已在数组里则不动顺序。🔴 **没有「母图」概念**了：不拼独立段落、参考图区不打角标、没有条级参考图数组（`refImageIds` 已废弃） |
+| 参考图 | 点按钮 → 弹窗从**本状态成品图**（生成图 + 自上传图）单选一张 → 记在**这条自己的** `slot.baseImageId` 上，**不进** `variant.referenceImageIds`（2026-10-26 用户拍板）。切到机位图条时参考图区**只显示这一张**（`visibleReferenceImages`），普通条的参考图不发给机位图；上传 / 从资产选择按钮在该条下隐藏，换图只走上面的「机位图」按钮。🔴 **没有「母图」概念**：不拼独立段落、不打角标、没有条级参考图数组 |
 | 只生成一个 | 同一状态最多一条机位图条：已存在 → 弹窗预选当前参考图，确定只换图（不新建第二条） |
 | 提示词 | 新建时**自动灌模板并填进输入框**（`CAMERA_SHEET_SLOT_PROMPT`），不留空框；之后可自由改 |
-| 🔴 图号 | 正文**只存占位符 `{基准图}`**（`CAMERA_SHEET_REF_TOKEN`），不存「图3」。输入框显示与最终提示词拼接都走 `renderCameraSheetPrompt(text, n)` 现算；`n` = 它在本次实际发送数组里的序号（`genRefImages` 同源）。写回库走 `encodeCameraSheetRef(display, n)` 还原成占位符 —— 否则用户改一个字保存就把当时的图号写死了。算不出（还没选 / 图被从参考图删掉）→ 降级成「指定的参考图」，**绝不谎报编号** |
+| 🔴 图号 | 正文**只存占位符 `{基准图}`**（`CAMERA_SHEET_REF_TOKEN`），不存「图3」。输入框显示与最终提示词拼接都走 `renderCameraSheetPrompt(text, n)` 现算；`n` = 它在本次实际发送数组里的序号。因为机位图只发「共用属性图 + 这一张」，**`n` 恒为「共用属性图数 + 1」**。写回库走 `encodeCameraSheetRef(display, n)` 还原成占位符 —— 否则用户改一个字保存就把当时的图号写死了。算不出（还没选 / 被删）→ 降级成「指定的参考图」，**绝不谎报编号** |
 | 模板正文 | 3×3 九宫格 + 9 个固定机位语义 + 每格标数字 + 「以{基准图}所示空间为唯一基准、只改机位」+ 不出现人物 |
-| 取图顺序 | 共用属性图（拼了才发）→ **状态参考图（基准图就在这一排里）**；图号与参考图区缩略图上的「图N」角标同源 |
+| 取图顺序 | 共用属性图（拼了才发）→ **这一张基准图**（`cameraSheetRefImages(shared, slot)`）；普通条仍是「共用属性图 → 状态参考图」。图号与参考图区缩略图上的「图N」角标同源 |
+| 参考描述 | 🔴 **机位图条不拼** `variant.referenceNote`：那段话的图号是按「共用属性图 + 状态参考图」算的，而机位图不发那批图 → 拼上去等于描述一张不存在的图（卡片上也隐藏该按钮） |
+| 删图清理 | 原图（成品图）被删 / 参考图区点删 → 一并清掉对应条的 `baseImageId`（`withoutCameraBase`），正文自动降级、生图前 `toast` 提示重新选图；批量生图遇到没基准图的机位图条直接跳过并计失败 |
 | 默认拼接 | `attachShared: true`（用户指定）：九宫格与场景默认图要同一套画风约束；关掉则共用属性文字与图都不发 |
 | 版式豁免 | `resolveLayoutPrompt(config, type, cameraSheet)` 第三参布尔：机位图条不拼场景全景版式（「单张单格、不要多视角」与九宫格正相反） |
 | 生成结果 | **存进这个视觉状态**（`generatedImageIds`，用户指定，图墙里直接看得到）+ 同时记 `variant.cameraSheetImageIds` 作来源标记 |
@@ -279,12 +281,16 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 
 ⚠️ **新增任何「只服务某类状态」的规则，别再写进系统模板** —— 写成「状态自己的那条提示词 + 新建时自动灌的默认文本」。
 
-⚠️ **字段沿革**：`GenPromptSlot.baseImageId`（基准参考图地址，指向参考图里的一张）取代了更早的 `refImageIds: string[]`；
+⚠️ **字段沿革**：`GenPromptSlot.baseImageId`（基准参考图地址，**这条自己的**一张图）取代了更早的 `refImageIds: string[]`；
 `normalizeGenPromptSlot` 读旧数据时把 `refImageIds[0]` 迁移成 `baseImageId` 并不再写回，别让两套字段并存。
+2026-10-26 起它**不再是指向 `referenceImageIds` 的指针**，所以 `baseImageId` / `cameraSheetImageIds` 都必须进
+`electron/services/comic-database.service.ts` 的 `IMAGE_FIELD_KINDS`（否则内联 base64 永远不外置，
+外置后两边 URL 不一致还会让「排除九宫格」的比对失效）。
 
 ⚠️ **`slot.text` 存的是占位符、`model.prompt` 存的是渲染后的显示值** —— 卡片里任何「读正文显示」的地方走 `displaySlotText()`、
-任何「写回库」的地方走 `storeSlotText()`（`commitDraft` 已改）。还要 watch `referenceImageIds / sharedImageCount / attachShared`，
-换位后重新渲染输入框（非 dirty 时才覆盖）。交付命名旧约定 `LOC-<场景名>-机位图.png` 已随模板段删除，不再强制。
+任何「写回库」的地方走 `storeSlotText()`（`commitDraft` 已改）。还要 watch `sharedImageCount / attachShared`，
+换位后重新渲染输入框（非 dirty 时才覆盖）。**状态参考图的增删已经不影响机位图图号**，不用再 watch `referenceImageIds`。
+交付命名旧约定 `LOC-<场景名>-机位图.png` 已随模板段删除，不再强制。
 
 ### 7.9 人物四联设定版式：**整张图只保留一处高分辨率人脸**（2026-10-05 定稿）
 
@@ -458,7 +464,8 @@ visualVersionName: variant?.name ?? (asset ? undefined : visualVersionName)
 ### 7.18 资产绘画提示词的三层拼装与「版式」归属（2026-10-05 定稿，从主记忆下沉）
 
 **最终提示词 = 共用属性（最前）+ 参考描述 + 本类型版式 + 绘画提示词 + 共用属性（最后）**，在生图那一刻拼、不落库。
-（机位图条只是正文里有 `{基准图}` 占位符，拼接时渲染成「图3」；没有独立的母图段，见 §7.8。）
+（机位图条：正文里有 `{基准图}` 占位符，拼接时渲染成「图3」；**参考描述不拼**、场景版式也不拼，见 §7.8。
+它发出去的图也只有「共用属性图 + 自己那张基准图」。）
 
 - `asset-prompt` 模板**只写主体自身**（人物＝外貌与服装／场景＝空间与光线／道具＝轮廓与材质），
   **版式绝不写进提示词正文** —— 写进去就是每条复述一遍，把外貌细节稀释掉。

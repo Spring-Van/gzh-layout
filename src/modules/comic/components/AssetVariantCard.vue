@@ -30,7 +30,8 @@
               <!--
                 机位图（2026-10-25）：**不是新状态，而是本状态里多一条提示词**。
                 位置＝按钮组最左（输入框上方右侧第一个）；**本状态有成品图才启用**（没图就没得选参考图）。
-                点击 → 弹窗从本状态成品图里选一张 → 它**加进下方「参考图」**（作为参考图发给模型）
+                点击 → 弹窗从本状态成品图里选一张 → 它成为**这条提示词自己的基准参考图**
+                （不进状态参考图；切到这条时下方参考图区只显示这一张）
                 + 机位图正文填进输入框，正文里的图号按实际发送顺序自动算
                 （库里存 `{基准图}` 占位符，避免图号被写死）。
               -->
@@ -138,13 +139,17 @@
           </div>
         </div>
 
-      <!-- 参考图区（左栏）：用户上传，作为生图参数发给模型 -->
+      <!--
+        参考图区（左栏）：用户上传，作为生图参数发给模型。
+        ⚠️ **跟着当前提示词条走**：普通条 = 状态级参考图（`referenceImageIds`）；
+        机位图条 = 它自己那一张基准图（`activeSlot.baseImageId`）。用户明确要求切条时这里要换。
+      -->
       <div class="flex min-w-0 flex-col gap-1.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-xs text-text-secondary">
-            参考图{{ variant.referenceImageIds.length ? `（${variant.referenceImageIds.length}）` : '' }}
+            参考图{{ visibleReferenceImages.length ? `（${visibleReferenceImages.length}）` : '' }}
           </span>
-          <div class="flex shrink-0 items-center gap-1.5">
+          <div v-if="!isActiveCameraSheet" class="flex shrink-0 items-center gap-1.5">
             <div class="inline-flex h-6 rounded-md border border-border-subtle bg-elevated p-0.5" title="上传图片的存储方式：本地 = 转为 base64 直存；云端 = 上传云端图床">
               <button
                 v-for="option in storageOptions"
@@ -158,14 +163,15 @@
         </div>
         <div class="flex flex-wrap gap-2">
           <div
-            v-for="(image, index) in variant.referenceImageIds"
+            v-for="(image, index) in visibleReferenceImages"
             :key="image"
             class="group relative h-20 w-20 cursor-pointer overflow-hidden rounded-lg border border-border-subtle bg-elevated"
+            :class="isActiveCameraSheet ? 'border-cyan-500/40' : ''"
             title="点击预览大图"
-            @click="$emit('preview', { images: variant.referenceImageIds, index, source: 'reference' })"
+            @click="$emit('preview', { images: visibleReferenceImages, index, source: 'reference' })"
           >
             <img :src="toFastDisplayImageUrl(image)" class="h-full w-full object-cover" loading="lazy" decoding="async" :alt="`${variant.name} 图${refImageNumber(index)}`" />
-            <!-- 图号：共用属性参考图编完后，本状态上传图按上传顺序续编（与实际发送数组同序） -->
+            <!-- 图号：共用属性参考图编完后，按发送顺序续编（与实际发送数组同序） -->
             <span
               class="absolute bottom-1 left-1 rounded-sm bg-black/70 px-1 text-[10px] leading-4 text-cyan-200"
               :title="`生图时作为第 ${refImageNumber(index)} 张参考图发送（共用属性图占前 ${sharedImageCount} 张）`"
@@ -173,38 +179,49 @@
             <button
               class="absolute right-1 bottom-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 hover:text-red-400"
               title="删除"
-              @click.stop="$emit('remove-image', { variant, index })"
+              @click.stop="removeReferenceImage(index)"
             ><X :size="12" /></button>
           </div>
-          <!-- 上传预览框：点击/拖拽上传本地或云端参考图 -->
-          <button
-            class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="model.uploading"
-            :title="`上传参考图（${storageMode === 'local' ? '本地' : '云端'}存储）`"
-            @click="triggerUpload"
-            @dragover.prevent
-            @drop.prevent="handleDrop"
-          >
-            <LoaderCircle v-if="model.uploading" :size="18" class="animate-spin" />
-            <template v-else>
-              <Upload :size="18" />
-              <span>上传参考图</span>
-            </template>
-          </button>
-          <!-- 资产库选择：从项目资产图勾选追加为参考图 -->
-          <button
-            class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
-            title="从项目资产库选择图片作为参考图（弹窗里可同时写「参考描述」）"
-            @click="$emit('pick-images', variant)"
-          >
-            <Images :size="18" />
-            <span>从资产选择</span>
-          </button>
+          <!-- 机位图条：参考图只有一张基准图，上传 / 从资产择图在这里没有意义 —— 换图走上方的「机位图」按钮 -->
+          <template v-if="!isActiveCameraSheet">
+            <!-- 上传预览框：点击/拖拽上传本地或云端参考图 -->
+            <button
+              class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="model.uploading"
+              :title="`上传参考图（${storageMode === 'local' ? '本地' : '云端'}存储）`"
+              @click="triggerUpload"
+              @dragover.prevent
+              @drop.prevent="handleDrop"
+            >
+              <LoaderCircle v-if="model.uploading" :size="18" class="animate-spin" />
+              <template v-else>
+                <Upload :size="18" />
+                <span>上传参考图</span>
+              </template>
+            </button>
+            <!-- 资产库选择：从项目资产图勾选追加为参考图 -->
+            <button
+              class="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-subtle text-[11px] text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
+              title="从项目资产库选择图片作为参考图（弹窗里可同时写「参考描述」）"
+              @click="$emit('pick-images', variant)"
+            >
+              <Images :size="18" />
+              <span>从资产选择</span>
+            </button>
+          </template>
         </div>
+        <!--
+          机位图条说明：它只发这一张基准图（+ 共用属性图），状态参考图与参考描述都不发。
+          「被删了」也要说清楚 —— 否则用户只会看到空白的参考图区和一句降级的正文。
+        -->
+        <p v-if="isActiveCameraSheet" class="text-[11px] leading-4 text-text-muted">
+          <template v-if="activeSlot?.baseImageId">机位图只使用这张基准参考图；换图请点上方「机位图」。</template>
+          <template v-else>基准参考图已被删除，请点上方「机位图」重新选一张（否则无法生成）。</template>
+        </p>
         <!-- 参考描述：选图时一并写的用途话术，生图时拼在共用属性（插入最前）之后。
-             有值才显示，点一下回到选图弹窗里改。 -->
+             有值才显示，点一下回到选图弹窗里改。机位图条不发状态参考图 → 也不拼这段描述。 -->
         <button
-          v-if="variant.referenceNote?.trim()"
+          v-if="!isActiveCameraSheet && variant.referenceNote?.trim()"
           class="flex w-full items-start gap-1.5 rounded-md border border-border-subtle bg-elevated/60 px-2 py-1.5 text-left text-[11px] leading-4 text-text-muted transition-colors hover:border-border-strong hover:text-text-secondary"
           title="参考描述：生图时拼在共用属性之后；点击修改"
           @click="$emit('pick-images', variant)"
@@ -381,7 +398,8 @@
 
     <!--
       机位图选图弹窗：从**本状态的成品图**里单选一张当参考图。
-      确定后：这张图进下方「参考图」+ 机位图正文填进输入框（图号按实际发送顺序算）；
+      确定后：它成为这条机位图提示词**自己的**基准参考图（切到这条时下方参考图区只显示它）
+      + 机位图正文填进输入框（图号按实际发送顺序算）；
       没有机位图条 → 新建一条（用户要求「只生成一个机位图」，已有则只换参考图）。
     -->
     <Teleport to="body">
@@ -392,8 +410,8 @@
               <div class="min-w-0">
                 <h2 class="text-base font-semibold text-text-primary">选择机位图参考图</h2>
                 <p class="mt-1 text-[11px] leading-5 text-text-muted">
-                  从「{{ variant.name }}」的成品图里选一张。确定后会把它加进下方「参考图」（图{{ cameraBaseImageNumber }}），
-                  作为参考图一起发给模型，同时把九宫格机位提示词填进输入框（图号按实际发送顺序自动算）。
+                  从「{{ variant.name }}」的成品图里选一张。确定后它会成为**这条「机位图」提示词自己的基准参考图**（图{{ cameraBaseImageNumber }}），
+                  切到这条提示词时下方参考图区只显示它；同时把九宫格机位提示词填进输入框（图号按实际发送顺序自动算）。
                 </p>
                 <p v-if="cameraSheetExists" class="mt-1 text-[11px] text-cyan-300">
                   已存在「机位图」提示词条 → 确定只换这张参考图，不会新建第二条。
@@ -418,7 +436,7 @@
             </div>
             <footer class="flex shrink-0 items-center justify-between gap-4 border-t border-border-subtle px-5 py-3">
               <p class="min-w-0 text-[11px] text-text-muted">
-                {{ cameraSheetExists ? '换参考图：旧的那张会被替换，提示词照旧填回输入框' : '确定后：这张图加进「参考图」+ 新增一条「机位图」提示词（正文已填好）' }}
+                {{ cameraSheetExists ? '换参考图：这张会替换原来的基准参考图，提示词照旧填回输入框' : '确定后：新增一条「机位图」提示词（正文已填好，这张图作为它的基准参考图）' }}
               </p>
               <div class="flex shrink-0 items-center gap-3">
                 <button class="secondary-button h-9 px-4 text-xs" @click="cameraPickerVisible = false">取消</button>
@@ -468,7 +486,6 @@ import {
   findCameraSheetSlot,
   isCameraSheetSlot,
   renderCameraSheetPrompt,
-  withCameraBaseImage,
 } from '@comic/services/cameraSheetSpec'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
 
@@ -529,10 +546,10 @@ const emit = defineEmits<{
   (e: 'remove-image', payload: { variant: LongProjectAssetVariant; index: number }): void
   (e: 'add-image', payload: { variant: LongProjectAssetVariant; url: string }): void
   /**
-   * 参考图整体替换（机位图选参考图用）：选中的图要**进参考图区**，换图还得把旧的那张摘掉，
-   * 用 `add-image` 只能追加、`remove-image` 只能按下标删，两次事件 = 两段中间态。
+   * 清掉机位图条的基准参考图（参考图区里点删除 / 原图被删时的兜底）。
+   * 机位图的基准图是这条自己的（`baseImageId`），不在 `referenceImageIds` 里 → 不能用 `remove-image`。
    */
-  (e: 'set-reference-images', payload: { variant: LongProjectAssetVariant; images: string[] }): void
+  (e: 'clear-camera-base', variant: LongProjectAssetVariant): void
   (e: 'pick-images', variant: LongProjectAssetVariant): void
   (e: 'preview', payload: { images: string[]; index: number; source: ImageSource }): void
 }>()
@@ -586,18 +603,15 @@ const cameraPickerVisible = ref(false)
 const cameraBaseDraft = ref('')
 
 /**
- * 基准参考图在**本次实际发送数组**里的图号（1 起；0 = 算不出）。
+ * 基准参考图在**本次实际发送数组**里的图号（1 起；0 = 还没选 / 已被删）。
  *
- * 顺序与 `genRefImages` 同源：共用属性图（拼了才发）→ 本状态参考图，基准图就在这一排里。
- * 所以增删参考图、切换「拼接共用属性」后图号自己会变 —— 库里正文存的是 `{基准图}` 占位符，
- * 显示和拼接时都走这个函数，永远指向真正发出去的那一张。
+ * 机位图条只发「共用属性图 + 这一张基准图」（见 `cameraSheetRefImages`），
+ * 所以图号恒为 `共用属性图数 + 1` —— 与状态参考图怎么增删无关，切「拼接共用属性」才变。
+ * 库里正文存的是 `{基准图}` 占位符，显示和拼接时都走这个函数，永远指向真正发出去的那一张。
  */
-function cameraRefNumberOf(slot: GenPromptSlot | undefined, referenceImages: string[] = props.variant.referenceImageIds): number {
-  const base = slot?.baseImageId
-  if (!base) return 0
-  const shared = slot?.attachShared === false ? 0 : props.sharedImageCount
-  const index = referenceImages.indexOf(base)
-  return index < 0 ? 0 : shared + index + 1
+function cameraRefNumberOf(slot: GenPromptSlot | undefined): number {
+  if (!slot?.baseImageId) return 0
+  return (slot.attachShared === false ? 0 : props.sharedImageCount) + 1
 }
 
 /** 库里的正文 → 输入框显示值（机位图条的 `{基准图}` 渲染成「图3」）。 */
@@ -613,11 +627,31 @@ function storeSlotText(slot: GenPromptSlot | undefined, display: string): string
   return encodeCameraSheetRef(display, cameraRefNumberOf(slot))
 }
 
+/**
+ * 参考图区当前显示的那几张 —— **跟着提示词条走**（用户 2026-10-26 要求）：
+ * - 普通条 = 状态级参考图 `variant.referenceImageIds`（所有普通条共用一套）；
+ * - 机位图条 = 只有它自己的基准图一张（状态参考图不发，显示出来只会误导）。
+ */
+const visibleReferenceImages = computed<string[]>(() => {
+  if (!isActiveCameraSheet.value) return props.variant.referenceImageIds
+  const base = activeSlot.value?.baseImageId
+  return base ? [base] : []
+})
+
+/** 参考图区点删除：机位图条删的是自己的基准图（清 `baseImageId`），其它条按下标删状态参考图。 */
+function removeReferenceImage(index: number) {
+  if (isActiveCameraSheet.value) {
+    emit('clear-camera-base', props.variant)
+    return
+  }
+  emit('remove-image', { variant: props.variant, index })
+}
+
 /** 按钮提示：**禁用原因要写清楚**，否则用户只会看到一颗点不动的按钮。 */
 const cameraSheetButtonTitle = computed(() => {
   if (!assetImages.value.length) return '先生成或上传一张场景图，再用它当参考图画九宫格机位图'
   if (cameraSheetExists.value) return '已有「机位图」提示词条：点击换基准参考图（不会新建第二条）'
-  return '选一张本状态成品图加进参考图，新增一条 3×3 九宫格机位提示词'
+  return '选一张本状态成品图当基准参考图，新增一条 3×3 九宫格机位提示词'
 })
 
 /** 打开选图弹窗：已有机位图条时预选它当前的基准图；那张图被删了就退回第一张。 */
@@ -629,21 +663,22 @@ function openCameraSheetPicker() {
 }
 
 /**
- * 弹窗里预告的图号：按「确定之后」的参考图数组算（`withCameraBaseImage` 与确定时同一个函数）。
- * 只用于文案 —— 真正的图号在显示输入框与拼接提示词时现算。
+ * 弹窗里预告的图号：机位图条只发「共用属性图 + 这一张基准图」，
+ * 所以只要选了图，图号恒为 `共用属性图数 + 1`（与状态参考图多少张无关）。
  */
 const cameraBaseImageNumber = computed(() => {
   const target = findCameraSheetSlot(slots.value)
   const draft = cameraBaseDraft.value || (target?.baseImageId ?? '')
   if (!draft) return 0
-  const next = withCameraBaseImage(props.variant.referenceImageIds, draft, target?.baseImageId)
   const shared = target && target.attachShared === false ? 0 : props.sharedImageCount
-  return shared + next.indexOf(draft) + 1
+  return shared + 1
 })
 
 /**
- * 点「确定」：**把选中的图加进下方参考图**（用户要求：它就是作为参考图传给模型的一张图，
- * 要看得见、能删），并把机位图正文填进输入框。
+ * 点「确定」：把选中的图记成**这条自己的基准参考图**（`baseImageId`），并把机位图正文填进输入框。
+ *
+ * 用户 2026-10-26 明确：基准图不并进状态参考图 —— 切到机位图条时下面参考图区只显示这一张，
+ * 普通条的参考图不跟着发给机位图。所以这里**不写** `referenceImageIds`，只写候选条。
  *
  * 已有条 → 只换基准图，不新建第二条（用户要求「只生成一个机位图」）；
  * 正文里的图号由 `{基准图}` 占位符渲染，这里只负责给一个当下正确的显示值。
@@ -654,7 +689,6 @@ function confirmCameraSheet() {
   // 先把直接编辑的草稿落库，否则下面换条会把没保存的正文带走
   flushPromptSave()
   const existing = findCameraSheetSlot(slots.value)
-  const nextReferenceImages = withCameraBaseImage(props.variant.referenceImageIds, base, existing?.baseImageId)
   const target = existing ?? buildCameraSheetSlot(base)
   target.baseImageId = base
   // 正文被清空过就补回模板 —— 否则换了图照样画不出九宫格
@@ -662,24 +696,20 @@ function confirmCameraSheet() {
   if (!existing) slots.value.push(target)
   activeId.value = target.id
   const shared = target.attachShared === false ? 0 : props.sharedImageCount
-  model.prompt = renderCameraSheetPrompt(target.text, shared + nextReferenceImages.indexOf(base) + 1)
+  model.prompt = renderCameraSheetPrompt(target.text, shared + 1)
   model.promptDirty = false
   model.savedAt = false
   cameraPickerVisible.value = false
-  // 参考图与候选条一起写；同一 tick 的两个补丁会被父级攒成一次落库
-  if (nextReferenceImages.join('\u0000') !== props.variant.referenceImageIds.join('\u0000')) {
-    emit('set-reference-images', { variant: props.variant, images: nextReferenceImages })
-  }
   persistSlots()
 }
 
 /**
- * 基准参考图换位后（增删参考图 / 切「拼接共用属性」），输入框里那句正文的图号要跟着改：
+ * 基准图换位后（切「拼接共用属性」、共用属性里增删图），输入框里那句正文的图号要跟着改：
  * 库里存的是 `{基准图}` 占位符，显示值必须重新渲染，否则用户看到的还是上一轮的「图3」。
  * 正在编辑（dirty）时不覆盖 —— 免得把敲到一半的文字打回。
  */
 watch(
-  () => [props.variant.referenceImageIds.join('\u0000'), props.sharedImageCount, activeSlot.value?.attachShared] as const,
+  () => [props.sharedImageCount, activeSlot.value?.attachShared] as const,
   () => {
     if (model.promptDirty || !isActiveCameraSheet.value) return
     model.prompt = displaySlotText(activeSlot.value)
@@ -694,7 +724,7 @@ function slotLabel(slot: GenPromptSlot, index: number): string {
 /** 提示词条 hover 文案（机位图条额外说明基准参考图）。 */
 function slotTitle(slot: GenPromptSlot, index: number): string {
   if (isCameraSheetSlot(slot)) {
-    return `机位图提示词：3×3 九宫格机位资料图，基准参考图${slot.baseImageId ? '已选（在下方参考图里）' : '未选'}；可切换后直接编辑正文`
+    return `机位图提示词：3×3 九宫格机位资料图，基准参考图${slot.baseImageId ? '已选（切到这条时下方只显示它）' : '未选'}；可切换后直接编辑正文`
   }
   return `切换到提示词 ${index + 1}${(slot.text ?? '').trim() ? '' : '（空）'}`
 }
@@ -764,7 +794,8 @@ function flushPromptSave() {
   model.promptDirty = false
   model.savedAt = true
   commitDraft()
-  if (activeSlotIndex.value === 0) emit('update:prompt', model.prompt)
+  // 镜像的是**第 1 条的存库正文**（机位图条存的是 `{基准图}` 占位符，不是显示值里的「图3」）
+  if (activeSlotIndex.value === 0) emit('update:prompt', activeSlot.value?.text ?? model.prompt)
   persistSlots()
   setTimeout(() => { model.savedAt = false }, 1500)
 }

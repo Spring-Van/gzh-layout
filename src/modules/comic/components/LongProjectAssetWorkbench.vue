@@ -136,7 +136,7 @@
             @detach-chapter="(v) => emit('detach-chapter', { asset: selectedItem!.asset, variant: v })"
             @remove-image="(payload) => removeImage(selectedItem!.asset, payload)"
             @add-image="(payload) => addImage(selectedItem!.asset, payload)"
-            @set-reference-images="(payload) => setReferenceImages(selectedItem!.asset, payload)"
+            @clear-camera-base="(v) => clearCameraBaseImage(selectedItem!.asset, v)"
             @pick-images="(v) => openAssetPicker(selectedItem!.asset, v)"
             @preview="(payload) => openPreview(payload)"
           />
@@ -308,7 +308,7 @@ import { AssetPromptParseError, describeParseFailure, parseAssetPromptResponse, 
 import type { AssetUsageIndex } from '@comic/services/assetUsageService'
 import { resolveLayoutPrompt } from '@comic/services/assetLayoutSpecs'
 import { ASSET_GEN_TYPE_FIELDS, resolveTypeGenConfig } from '@comic/services/assetTypeGenConfig'
-import { isCameraSheetSlot, isCameraSheetVariant, renderCameraSheetPrompt } from '@comic/services/cameraSheetSpec'
+import { cameraSheetRefImages, isCameraSheetSlot, isCameraSheetVariant, renderCameraSheetPrompt } from '@comic/services/cameraSheetSpec'
 import type { AssetGenConfig, AssetTypeGenConfig, GenPromptSlot, LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectChapterAsset, ModelConfig, PromptTemplate } from '@comic/types'
 
 interface Props {
@@ -1035,10 +1035,12 @@ function activeGenSlot(variant: LongProjectAssetVariant): GenPromptSlot {
  * **参考描述**（`variant.referenceNote`）：用户在选图弹窗里手写的「这几张图怎么用」，
  * 紧贴共用属性之后（用户指定的位置）。图号由弹窗「插入图号」按确认后的最终数组算好，
  * 所以它永远与实际发送的图片同序，也不需要另起清单。
+ * ⚠️ **机位图条不拼这段**（2026-10-26）：机位图只发自己那张基准图，而这段描述里的图号
+ * 是按「共用属性图 + 状态参考图」算的 —— 拼上去等于在描述一张不会发出去的图。
  *
  * **只拼当前选中那条**：关掉它的「拼接共用属性」就前后置都不拼（对应的图也从 `genRefImages` 里剔除），
  * 否则提示词会指向一批根本没发出去的图。版式是纯文字、不挂图，因此**不受该开关影响**；
- * 参考描述同理不受开关影响 —— 本状态自己的图照样发送，那段话就仍然成立。
+ * 普通条的参考描述同理不受开关影响 —— 本状态自己的图照样发送，那段话就仍然成立。
  */
 function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectAssetType): string {
   const slot = activeGenSlot(variant)
@@ -1046,11 +1048,12 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
   const sharedBlocks = sharedBlocksOf(type)
   const front = attachShared ? buildSharedBlockSection(sharedBlocks, 'front') : ''
   const back = attachShared ? buildSharedBlockSection(sharedBlocks, 'back') : ''
-  // 参考描述（状态级手写）紧贴共用属性之后；它说明的是「本状态的参考图怎么用」，
-  // 本状态自己的图即使关掉共用属性也照样发送，所以**不受 attachShared 影响**。
-  const refNote = buildRefNoteSection(variant.referenceNote, type)
   // 机位图条跳过场景版式（九宫格规则在正文里）；历史遗留的「机位图状态」也照样豁免
-  const cameraSheet = isCameraSheetSlot(slot) || isCameraSheetVariant(variant.name)
+  const slotIsCameraSheet = isCameraSheetSlot(slot)
+  const cameraSheet = slotIsCameraSheet || isCameraSheetVariant(variant.name)
+  // 参考描述（状态级手写）紧贴共用属性之后。⚠️ **机位图条不拼**：它只发自己那张基准图，
+  // 而这段描述里的图号是按「共用属性图 + 状态参考图」算的 —— 拼上去就是在说有张根本没发的图。
+  const refNote = slotIsCameraSheet ? '' : buildRefNoteSection(variant.referenceNote, type)
   const layout = sectionWithTitle(resolveLayoutPrompt(props.assetGenConfig, type, cameraSheet), ASSET_LAYOUT_TITLES[type])
   // 机位图条正文里的 `{基准图}` 在这一刻渲染成实际图号（与 `genRefImages` 同序）
   const body = cameraSheet ? renderCameraSheetPrompt(slot.text, cameraSheetRefNumber(variant, type, slot)) : slot.text
@@ -1068,7 +1071,7 @@ function composeAssetPrompt(variant: LongProjectAssetVariant, type: LongProjectA
 function cameraSheetRefNumber(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot): number {
   const base = slot.baseImageId
   if (!base) return 0
-  const index = genRefImages(variant, type).indexOf(base)
+  const index = genRefImages(variant, type, slot).indexOf(base)
   return index < 0 ? 0 : index + 1
 }
 
@@ -1086,6 +1089,11 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
   const model = imageModelOf(asset.type)
   if (!model) { toast.error(`请先在「${typeLabelOf(asset.type)}生图配置」中选择生图模型`); configDrawerVisible.value = true; return }
   if (!activeGenSlot(variant).text?.trim()) { toast.error('请先生成或填写绘画提示词'); return }
+  // 机位图条只发自己那张基准图：没选 → 正文里没有图号可指，画出来的九宫格空间是编的
+  if (isCameraSheetSlot(activeGenSlot(variant)) && !activeGenSlot(variant).baseImageId) {
+    toast.error('机位图缺少基准参考图，请点「机位图」重新选一张')
+    return
+  }
   genBusyIds.add(variant.id)
   try {
     const result = await imageGenerationService.generateWithModel(
@@ -1127,6 +1135,13 @@ async function runBatchGen() {
   batchTotal.value = genTargets.value.length
   let failed = 0
   for (const { asset, variant } of genTargets.value) {
+    const slot = activeGenSlot(variant)
+    // 机位图条没选基准图 → 直接算一次失败，别发一个没有空间基准的九宫格请求
+    if (isCameraSheetSlot(slot) && !slot.baseImageId) {
+      failed += 1
+      batchDone.value += 1
+      continue
+    }
     genBusyIds.add(variant.id)
     try {
       const config = typeGenConfig(asset.type)
@@ -1170,14 +1185,15 @@ function buildGenResultPatch(variant: LongProjectAssetVariant, imageUrl: string)
 /**
  * 资产生图实际发送的参考图，顺序决定图号（与提示词里的「图N」一致）：
  * 1. 共用属性「插入最前」且启用参考图的图（按属性顺序、块内上传顺序）；
- * 2. 这个视觉状态自己上传的参考图接在后面。
+ * 2. 普通条：这个视觉状态自己上传的参考图接在后面；
+ *    **机位图条**：只接它自己那一张基准图（`slot.baseImageId`）—— 状态参考图不发，
+ *    否则九宫格会被一批正文没引用的图干扰（用户 2026-10-26 拍板）。
  * 「插入最后」的共用属性不参与取图。
  */
-function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetType): string[] {
-  const slot = activeGenSlot(variant)
-  // 关掉「拼接共用属性」时共用属性图也不发，本状态上传图直接从「图1」起（与卡片角标同一口径）。
+function genRefImages(variant: LongProjectAssetVariant, type: LongProjectAssetType, slot: GenPromptSlot = activeGenSlot(variant)): string[] {
+  // 关掉「拼接共用属性」时共用属性图也不发，本状态的图直接从「图1」起（与卡片角标同一口径）。
   const shared = slotAttachShared(slot) ? getSharedRefImages(sharedBlocksOf(type)) : []
-  // 机位图的基准参考图就在 `referenceImageIds` 里（它本来就是一张普通参考图），没有「条级参考图」这一层
+  if (isCameraSheetSlot(slot)) return cameraSheetRefImages(shared, slot)
   return [...shared, ...variant.referenceImageIds]
 }
 
@@ -1315,12 +1331,29 @@ function removeAssetImage(asset: LongProjectAsset, payload: { variant: LongProje
   const patch: Partial<LongProjectAssetVariant> = source === 'generated'
     ? { generatedImageIds: (payload.variant.generatedImageIds ?? []).filter((url) => url !== payload.image) }
     : { uploadedImageIds: (payload.variant.uploadedImageIds ?? []).filter((url) => url !== payload.image) }
+  // 这张图正好是某条「机位图」的基准参考图 → 一并清掉（用户 2026-10-26 明确要求）：
+  // 原图没了就没有空间基准可指，正文降级成「指定的参考图」，生图前会提示重新选一张。
+  const slots = withoutCameraBase(payload.variant, payload.image)
+  if (slots) patch.genPrompts = slots
   emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch })
 }
 
+/** 清掉「把这张图当基准参考图」的提示词条（`baseImageId`）；没有条用它时返回 null。 */
+function withoutCameraBase(variant: LongProjectAssetVariant, image: string): GenPromptSlot[] | null {
+  const slots = variant.genPrompts ?? []
+  if (!slots.some((slot) => slot.baseImageId === image)) return null
+  return slots.map((slot) => (slot.baseImageId === image ? { ...slot, baseImageId: undefined } : slot))
+}
+
 function removeImage(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; index: number }) {
+  const removed = payload.variant.referenceImageIds[payload.index]
   const next = payload.variant.referenceImageIds.filter((_, index) => index !== payload.index)
-  emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch: { referenceImageIds: next } })
+  const patch: Partial<LongProjectAssetVariant> = { referenceImageIds: next }
+  // 历史数据里机位图的基准图曾并进参考图（现在不并了）：删掉它时要一并清 `baseImageId`，
+  // 否则正文永远停在降级措辞、「机位图」按钮还显示已选。
+  const slots = removed ? withoutCameraBase(payload.variant, removed) : null
+  if (slots) patch.genPrompts = slots
+  emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch })
 }
 
 function addImage(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; url: string }) {
@@ -1328,11 +1361,17 @@ function addImage(asset: LongProjectAsset, payload: { variant: LongProjectAssetV
 }
 
 /**
- * 参考图整体替换（机位图选参考图走这里）：选中的图要进参考图区、换图还要摘掉旧的，
- * 追加 / 按下标删都不合适 —— 交给卡片算好整份数组，这里只写一次库。
+ * 参考图整体替换已废弃（机位图的基准图不再并进参考图）。
+ * 现在只保留「清掉某条的基准参考图」：用户在参考图区删掉那一张时走这里。
  */
-function setReferenceImages(asset: LongProjectAsset, payload: { variant: LongProjectAssetVariant; images: string[] }) {
-  emit('update:asset', { assetId: asset.id, variantId: payload.variant.id, patch: { referenceImageIds: payload.images } })
+function clearCameraBaseImage(asset: LongProjectAsset, variant: LongProjectAssetVariant) {
+  const slots = variant.genPrompts ?? []
+  if (!slots.some((slot) => isCameraSheetSlot(slot))) return
+  emit('update:asset', {
+    assetId: asset.id,
+    variantId: variant.id,
+    patch: { genPrompts: slots.map((slot) => (isCameraSheetSlot(slot) ? { ...slot, baseImageId: undefined } : slot)) },
+  })
 }
 
 function openPreview(payload: { images: string[]; index: number }) {

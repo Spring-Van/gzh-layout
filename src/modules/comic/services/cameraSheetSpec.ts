@@ -11,11 +11,13 @@
  *    只是多一条「照着一张参考图画 3×3 九宫格机位图」的提示词。
  *
  * 三个落点：
- * - **基准参考图**：弹窗里从本状态成品图选一张 → **加进这个视觉状态的参考图区**
- *   （`variant.referenceImageIds`，界面上看得见、能删、会真的发给模型），地址记进 `slot.baseImageId`。
- *   它就是一个普通参考图，没有独立的「母图」段落、没有角标、没有条级参考图；
+ * - **基准参考图**：弹窗里从本状态成品图选一张 → 地址只记在这条提示词上（`slot.baseImageId`，单张），
+ *   **不进** `variant.referenceImageIds`。用户 2026-10-26 明确：切到机位图条时下方参考图区只显示这一张，
+ *   普通提示词的参考图不跟着发给机位图（那批图机位图正文没引用，发了只会干扰九宫格）。
+ *   所以机位图条的发送数组 = 共用属性图（拼了才发）+ 这一张，**图号恒为「共用属性图数 + 1」**。
+ *   原图被删（成品图 / 参考图两个删除口都会清 `baseImageId`）→ 正文自动降级、生图前提示重新选图；
  * - **图号**：正文里写 `{基准图}` 占位符（**不写死「图3」**），显示与拼接时按实际发送顺序现算。
- *   参考图增删、共用属性开关、属性里加图都会让那张图换位，写死编号 = 静默照着另一张图画；
+ *   共用属性开关、属性里加图都会让那张图换位，写死编号 = 静默照着另一张图画；
  * - **版式 / 分镜**：`resolveLayoutPrompt` 对机位图条返回空串（九宫格版式写在它自己的正文里，
  *   再拼场景全景版式会互相打架）；生成结果写 `generatedImageIds`（用户要求存进这个状态），
  *   同时记进 `variant.cameraSheetImageIds`，分镜取图据此排除 —— 九宫格绝不进漫画格参考图。
@@ -37,8 +39,8 @@ export const CAMERA_SHEET_VARIANT_NAME = CAMERA_SHEET_SLOT_LABEL
 /**
  * 正文里「基准参考图图号」的占位符。
  *
- * 🔴 **正文里绝不写死「图3」**：实际发送的图片数组 = 共用属性图（拼了才发）+ 本状态参考图，
- * 基准那张是第几张会随用户增删参考图、开关共用属性而位移；写死编号 = 某次改完配置后静默照着错图去画。
+ * 🔴 **正文里绝不写死「图3」**：实际发送的图片数组 = 共用属性图（拼了才发）+ 这条自己的基准图，
+ * 基准那张是第几张会随共用属性开关与图数位移；写死编号 = 某次改完配置后静默照着错图去画。
  * 存库存占位符，输入框与最终提示词都在用到的那一刻渲染成实际图号（`renderCameraSheetPrompt`）。
  */
 export const CAMERA_SHEET_REF_TOKEN = '{基准图}'
@@ -115,8 +117,8 @@ export function encodeCameraSheetRef(display: string, refNumber?: number): strin
  * `attachShared` 默认 **true**（用户要求「默认拼接」）：九宫格与场景默认图要同一套画风/风格约束，
  * 关掉它等于让九宫格单独换一个画风。共用属性的图照样进请求，图号由显示/拼接时现算。
  *
- * ⚠️ 这里的 `baseImageId` 只是引用 —— 调用方必须**先把这张图放进 `variant.referenceImageIds`**
- * （参考图区），否则算不出图号，正文会降级成「指定的参考图」。
+ * ⚠️ `baseImageId` 是这条自己的一份参考图，**不需要**（也不要）另外塞进 `variant.referenceImageIds` ——
+ * 塞进去会让普通提示词生图时也收到这张九宫格基准图。发送数组见 `cameraSheetRefImages`。
  */
 export function buildCameraSheetSlot(baseImage: string, options: { id?: string } = {}): GenPromptSlot {
   return {
@@ -128,19 +130,15 @@ export function buildCameraSheetSlot(baseImage: string, options: { id?: string }
 }
 
 /**
- * 把选中的基准图并进参考图数组 —— 机位图的基准图就是视觉状态的一张普通参考图。
+ * 机位图条本次实际发送的参考图（顺序决定图号）：**共用属性图 + 它自己那一张基准图**。
  *
- * 规则：
- * - 已有这张 → 不动顺序（用户排好的图号别因为选一次基准图就整体位移）；
- * - 换基准图（`previous !== base`）→ **把旧的那张摘掉**，新的接到末尾：
- *   旧的是上一轮自动加进来的，留着会让下一次生图多收一张空间基准不同的图；
- * - 不在数组里 → 追加到末尾。
+ * 与普通提示词条刻意不同：普通条发「共用属性图 + 状态参考图」，机位图条只发自己的基准图。
+ * 所以基准图的图号恒为 `shared.length + 1`，与状态参考图怎么增删都无关。
+ * `slot` 为空（没建过机位图条）或没选基准图 → 只发共用属性图。
  *
- * 纯函数、不改入参，返回新数组（调用方拿来一次性 patch `referenceImageIds`）。
+ * @param sharedImages - 已按「拼接共用属性」开关过滤过的共用属性参考图（关了就是空数组）
  */
-export function withCameraBaseImage(referenceImageIds: string[], base: string, previous?: string): string[] {
-  if (!base) return [...referenceImageIds]
-  const next = referenceImageIds.filter((url) => url !== previous || url === base)
-  if (next.includes(base)) return next
-  return [...next, base]
+export function cameraSheetRefImages(sharedImages: readonly string[], slot: GenPromptSlot | undefined | null): string[] {
+  const base = slot?.baseImageId
+  return base ? [...sharedImages, base] : [...sharedImages]
 }

@@ -5,12 +5,12 @@ import {
   CAMERA_SHEET_SLOT_PROMPT,
   CAMERA_SHEET_VARIANT_NAME,
   buildCameraSheetSlot,
+  cameraSheetRefImages,
   encodeCameraSheetRef,
   findCameraSheetSlot,
   isCameraSheetSlot,
   isCameraSheetVariant,
   renderCameraSheetPrompt,
-  withCameraBaseImage,
 } from '../../src/modules/comic/services/cameraSheetSpec'
 import type { GenPromptSlot } from '../../src/modules/comic/types'
 
@@ -21,7 +21,7 @@ import type { GenPromptSlot } from '../../src/modules/comic/types'
  * ① 正文自带 3×3 九宫格规则与 9 个机位语义（模板里已不再输出，只能在这条正文里）；
  * ② 正文里**只有占位符 `{基准图}`、没有写死的图号** —— 图号在显示与拼接时按实际发送顺序现算；
  * ③ 显示（渲染成「图3」）与存库（还原成占位符）互为逆运算，保存一次不会把图号写死；
- * ④ 新建机位图条 = 灌好正文 + 记下基准参考图地址（图本身在状态参考图里）+ 默认拼接共用属性；
+ * ④ 新建机位图条 = 灌好正文 + 记下基准参考图地址（**这条自己的**，不并进状态参考图）+ 默认拼接共用属性；
  * ⑤ 判定只认条名，同一状态只认一条（用户要求「只生成一个机位图」）。
  */
 describe('cameraSheetSpec · 机位图条（视觉状态里的一条提示词）', () => {
@@ -97,12 +97,12 @@ describe('cameraSheetSpec · 机位图条（视觉状态里的一条提示词）
     expect(isCameraSheetVariant(undefined)).toBe(false)
   })
 
-  it('新建机位图条：正文已灌模板 + baseImageId 指向参考图里那张 + 默认拼接共用属性', () => {
+  it('新建机位图条：正文已灌模板 + baseImageId 指向这张自己的参考图 + 默认拼接共用属性', () => {
     const base = 'app-image://comic/1/reference/a.jpg'
     const slot = buildCameraSheetSlot(base)
     expect(slot.text).toBe(CAMERA_SHEET_SLOT_PROMPT)
     expect(slot.label).toBe(CAMERA_SHEET_SLOT_LABEL)
-    // 基准图只记地址（引用），图本身在视觉状态的「参考图」里 —— 没有条级参考图数组这一层
+    // 基准图只记地址，**不进** variant.referenceImageIds —— 否则普通提示词生图也会收到这张九宫格基准图
     expect(slot.baseImageId).toBe(base)
     expect((slot as unknown as { refImageIds?: string[] }).refImageIds).toBeUndefined()
     // 用户要求默认拼接（九宫格与场景默认图要同一套画风约束）
@@ -112,26 +112,20 @@ describe('cameraSheetSpec · 机位图条（视觉状态里的一条提示词）
     expect(buildCameraSheetSlot(base).id).not.toBe(buildCameraSheetSlot(base).id)
   })
 
-  it('参考图并进数组：已有则不动顺序、没有则追加到末尾', () => {
-    const base = 'a.jpg'
-    // 用户已经把它当参考图用过 → 顺序不能因为选基准图而整体位移（图号会跟着变）
-    expect(withCameraBaseImage(['x.jpg', 'a.jpg', 'y.jpg'], base)).toEqual(['x.jpg', 'a.jpg', 'y.jpg'])
-    expect(withCameraBaseImage([], base)).toEqual([base])
-    expect(withCameraBaseImage(['x.jpg'], base)).toEqual(['x.jpg', base])
+  it('发送数组：机位图条 = 共用属性图 + 它自己那一张基准图（状态参考图不进来）', () => {
+    const base = 'base.jpg'
+    const shared = ['s1.jpg', 's2.jpg']
+    // 没建过 / 没选基准图 → 只发共用属性图（图号算不出来，正文降级）
+    expect(cameraSheetRefImages(shared, undefined)).toEqual(shared)
+    expect(cameraSheetRefImages(shared, { id: 'a', text: '', attachShared: true })).toEqual(shared)
+    // 选了基准图 → 永远接在共用属性图后面，图号恒为 shared.length + 1
+    const slot = buildCameraSheetSlot(base)
+    expect(cameraSheetRefImages(shared, slot)).toEqual([...shared, base])
+    expect(cameraSheetRefImages([], slot)).toEqual([base])
     // 入参不被改动（纯函数）
-    const refs = ['x.jpg']
-    withCameraBaseImage(refs, base)
-    expect(refs).toEqual(['x.jpg'])
-  })
-
-  it('换基准图：旧的那张从参考图里摘掉，新的接到末尾（否则会同时收到两张空间基准）', () => {
-    expect(withCameraBaseImage(['x.jpg', 'old.jpg'], 'new.jpg', 'old.jpg')).toEqual(['x.jpg', 'new.jpg'])
-    // 旧的不在数组里 → 只追加
-    expect(withCameraBaseImage(['x.jpg'], 'new.jpg', 'old.jpg')).toEqual(['x.jpg', 'new.jpg'])
-    // 重选同一张：不重复追加
-    expect(withCameraBaseImage(['x.jpg', 'a.jpg'], 'a.jpg', 'a.jpg')).toEqual(['x.jpg', 'a.jpg'])
-    // 没有旧值时不能误删
-    expect(withCameraBaseImage(['old.jpg'], 'new.jpg')).toEqual(['old.jpg', 'new.jpg'])
+    const refs = ['s1.jpg']
+    cameraSheetRefImages(refs, slot)
+    expect(refs).toEqual(['s1.jpg'])
   })
 
   it('同一状态只取一条机位图条（用户要求「只生成一个机位图」）', () => {
