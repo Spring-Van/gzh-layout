@@ -492,6 +492,7 @@ import { v4 as uuidv4 } from 'uuid'
 import type { GenPromptSlot, LongProjectAssetType, LongProjectAssetVariant } from '@comic/types'
 import type { AssetVariantUsage } from '@comic/services/assetUsageService'
 import { effectiveVariantRefImages } from '@comic/services/panelPromptService'
+import { lastKnownAssetAspect } from '@comic/services/assetAspectMemory'
 import { processImage, type ImageStorageMode } from '@comic/services/uploadService'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
@@ -911,18 +912,21 @@ const currentAssetImage = computed(() => assetImages.value[assetIndex.value] ?? 
 const ASSET_IMAGE_MAX_HEIGHT = 490
 const ASSET_COL_MIN = 240
 const ASSET_COL_MAX = 370
-/** 图片原始宽高比（`naturalWidth / naturalHeight`）。默认 3:4 —— 图还没加载完时先按竖图排。 */
-const imageAspect = ref(0.75)
+/** 本卡片自己量到的比例（有图且加载完之后才有值；删光图也留着，宽度别跟着跳）。 */
+const ownAssetAspect = ref(0)
+/** 栏宽用的比例：自己量到的 > 全页最近一张的 > 兜底 0.75（共享值让「还没图」的卡片跟着图走）。 */
+const imageAspect = computed(() => ownAssetAspect.value || lastKnownAssetAspect.value)
 const assetColumnWidth = computed(() => {
   const byHeight = Math.round(imageAspect.value * ASSET_IMAGE_MAX_HEIGHT)
   return `${Math.min(ASSET_COL_MAX, Math.max(ASSET_COL_MIN, byHeight))}px`
 })
 
-/** 图片加载完才知道真实比例：记下来 → 栏宽随之贴合，图始终零留白。 */
+/** 图片加载完才知道真实比例：记下来 → 栏宽随之贴合，图始终零留白；顺便给「还没图的卡片」当参照。 */
 function trackImageAspect(event: Event) {
   const img = event.target as HTMLImageElement | null
   if (!img?.naturalWidth || !img?.naturalHeight) return
-  imageAspect.value = img.naturalWidth / img.naturalHeight
+  ownAssetAspect.value = img.naturalWidth / img.naturalHeight
+  lastKnownAssetAspect.value = ownAssetAspect.value
 }
 
 /**
