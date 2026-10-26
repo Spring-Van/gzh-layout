@@ -23,7 +23,7 @@
 
 import { app } from 'electron';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -48,6 +48,15 @@ const UNSAFE_DIR_CHARS_GLOBAL_RE = new RegExp(UNSAFE_DIR_CHARS_SOURCE, 'g');
 /** `app-image://comic/` 前缀，外置引用与已外置引用都靠它识别。 */
 export const COMIC_IMAGE_URL_PREFIX = 'app-image://comic/';
 
+/**
+ * 孤儿回收的保护期：落盘不到 10 分钟的文件不删。
+ *
+ * 外置发生在写库**之前**（`saveProject` → externalize → save），正常只差几毫秒；
+ * 但一旦某次写盘失败或进程被强杀，刚写完的图还没出现在库引用里 ——
+ * 这时候按引用扫描就会把它当孤儿。保护期就是给这个窗口兜底。
+ */
+const DEFAULT_PRUNE_MIN_AGE_MS = 10 * 60 * 1000;
+
 export interface ParsedComicImageUrl {
   /** 磁盘上的项目目录名（已解码）。 */
   dirName: string;
@@ -55,6 +64,31 @@ export interface ParsedComicImageUrl {
   filename: string;
   /** 文件名主体，即图片内容的 sha1。 */
   hash: string;
+}
+
+/** 磁盘上的一张外置图片（`listProjectImages` 的返回项）。 */
+export interface ProjectImageFile {
+  dirName: string;
+  kind: ProjectImageKind;
+  filename: string;
+  /** 规范化后的 `app-image://comic/...` 引用，可直接与库里的引用值比对。 */
+  url: string;
+  /** 磁盘绝对路径。 */
+  path: string;
+  bytes: number;
+  /** 落盘时间（毫秒），用于给「刚写完还没落库」的文件留保护期。 */
+  mtimeMs: number;
+}
+
+/** 孤儿回收结果。 */
+export interface PruneOrphanResult {
+  /** 被删除的文件引用（规范化后的 url）。 */
+  removed: string[];
+  removedBytes: number;
+  /** 因为「太新（保护期内）」而跳过的文件数 —— 可能是刚刚写完、还没落库的图。 */
+  skippedRecent: number;
+  /** 被清空的目录名（分类目录 / 项目目录）。 */
+  removedDirs: string[];
 }
 
 export function isProjectImageKind(value: string): value is ProjectImageKind {
@@ -113,6 +147,22 @@ export function parseComicImageUrl(url: string): ParsedComicImageUrl | null {
   }
   if (!isSafeProjectDirName(dirName)) return null;
   return { dirName, kind, filename, hash };
+}
+
+/**
+ * 把一条 `app-image://comic/...` 引用规范化成**可直接做集合比对**的形式。
+ *
+ * 库里的引用与磁盘上扫出来的引用必须用同一套编码：目录名走 `encodeURIComponent`，
+ * 但历史数据可能出现过大小写不同（`%e5` / `%E5`）或未编码的写法 —— 直接字符串比较会认成两张图，
+ * 于是「明明在引用」的文件被判成孤儿删掉。所以一律解析后重新拼。
+ *
+ * 不是本项目图片引用（dataURL / 远程 / 非法）返回 null。
+ */
+export function normalizeComicImageUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const parsed = parseComicImageUrl(value);
+  if (!parsed) return null;
+  return `${COMIC_IMAGE_URL_PREFIX}${encodeURIComponent(parsed.dirName)}/${parsed.kind}/${parsed.filename}`;
 }
 
 interface ParsedDataUrl {
@@ -259,6 +309,167 @@ export class ProjectImageStore {
         removed = true;
       } catch (error) {
         console.warn('[project-images] 项目图片目录清理失败（残留文件不影响数据）', error);
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * 精确删除若干项目目录（按目录名，不做后缀匹配）。
+   *
+   * ⚠️ 与 `removeProjectDirByProjectId` 的区别在这：后缀只有 6 位，
+   * 两个项目 id 撞上前 6 位（不同项目名）时，按后缀删会把**别人项目的目录一起 rm -rf**。
+   * 删除项目应该走这里 —— 目录名从「库内引用」里拿，一定是这个项目自己的。
+   */
+  removeProjectDirs(dirNames: Iterable<string>): string[] {
+    const removed: string[] = [];
+    for (const dirName of new Set(dirNames)) {
+      if (!isSafeProjectDirName(dirName)) continue;
+      const target = this.projectDirPath(dirName);
+      if (!existsSync(target)) continue;
+      try {
+        rmSync(target, { recursive: true, force: true });
+        this.createdDirs.delete(dirName);
+        removed.push(dirName);
+      } catch (error) {
+        console.warn('[project-images] 项目图片目录清理失败（残留文件不影响数据）', error);
+      }
+    }
+    return removed;
+  }
+
+  /**
+   * 列出磁盘上所有外置图片（含大小与落盘时间）。
+   * 只认「内容寻址」的文件名（40 位 sha1 + 白名单扩展名），别的杂项一律忽略 ——
+   * 后续 GC 是**按这份清单删文件**的，多认一个杂项就可能误删用户放进来的东西。
+   */
+  listProjectImages(): ProjectImageFile[] {
+    const root = this.root;
+    if (!existsSync(root)) return [];
+    const files: ProjectImageFile[] = [];
+    for (const dirEntry of readdirSync(root, { withFileTypes: true })) {
+      if (!dirEntry.isDirectory() || !isSafeProjectDirName(dirEntry.name)) continue;
+      const projectDir = path.join(root, dirEntry.name);
+      let kindEntries;
+      try {
+        kindEntries = readdirSync(projectDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const kindEntry of kindEntries) {
+        if (!kindEntry.isDirectory() || !isProjectImageKind(kindEntry.name)) continue;
+        const kindDir = path.join(projectDir, kindEntry.name);
+        let fileEntries;
+        try {
+          fileEntries = readdirSync(kindDir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const fileEntry of fileEntries) {
+          if (!fileEntry.isFile()) continue;
+          const filename = fileEntry.name;
+          const dot = filename.lastIndexOf('.');
+          if (dot <= 0) continue;
+          if (!HASH_RE.test(filename.slice(0, dot))) continue;
+          if (!ALLOWED_EXTENSION_RE.test(filename.slice(dot + 1).toLowerCase())) continue;
+          const fullPath = path.join(kindDir, filename);
+          let stat;
+          try {
+            stat = statSync(fullPath);
+          } catch {
+            continue;
+          }
+          files.push({
+            dirName: dirEntry.name,
+            kind: kindEntry.name,
+            filename,
+            url: `${COMIC_IMAGE_URL_PREFIX}${encodeURIComponent(dirEntry.name)}/${kindEntry.name}/${filename}`,
+            path: fullPath,
+            bytes: stat.size,
+            mtimeMs: stat.mtimeMs,
+          });
+        }
+      }
+    }
+    return files;
+  }
+
+  /**
+   * 按引用回收孤儿图片：磁盘上有、库里没有任何一处引用的文件删掉，顺手清空目录。
+   *
+   * 为什么必须按引用而不是「删图时顺手删文件」：
+   * 文件名是内容 sha1、**项目内去重**，同一张图可能同时被「生成图」和「参考图」字段引用；
+   * 删掉一处就删文件，另一处立刻断图。只有拿到全库引用全集才能判断。
+   *
+   * @param referencedUrls 全库引用（任意形态，内部会规范化；非本项目引用自动忽略）
+   * @param options.minAgeMs 保护期：落盘不到这个时间的文件不删 —— 外置发生在写库之前，
+   *   万一某次写盘失败，刚写完的图还没出现在库引用里，直接删就是数据丢失
+   * @param options.dryRun 只统计不真删（排查用）
+   */
+  pruneOrphanImages(
+    referencedUrls: Iterable<unknown>,
+    options: { minAgeMs?: number; dryRun?: boolean } = {},
+  ): PruneOrphanResult {
+    const referenced = new Set<string>();
+    for (const url of referencedUrls) {
+      const normalized = normalizeComicImageUrl(url);
+      if (normalized) referenced.add(normalized);
+    }
+
+    const minAgeMs = options.minAgeMs ?? DEFAULT_PRUNE_MIN_AGE_MS;
+    const now = Date.now();
+    const result: PruneOrphanResult = { removed: [], removedBytes: 0, skippedRecent: 0, removedDirs: [] };
+
+    for (const file of this.listProjectImages()) {
+      if (referenced.has(file.url)) continue;
+      if (now - file.mtimeMs < minAgeMs) {
+        result.skippedRecent += 1;
+        continue;
+      }
+      if (!options.dryRun) {
+        try {
+          unlinkSync(file.path);
+        } catch (error) {
+          console.warn('[project-images] 孤儿文件删除失败（跳过，下次再试）', file.path, error);
+          continue;
+        }
+      }
+      result.removed.push(file.url);
+      result.removedBytes += file.bytes;
+    }
+
+    if (!options.dryRun) result.removedDirs = this.removeEmptyDirs();
+    return result;
+  }
+
+  /** 清掉空的分类目录 / 项目目录（只删空目录，非空一律不动）。 */
+  private removeEmptyDirs(): string[] {
+    const removed: string[] = [];
+    const root = this.root;
+    if (!existsSync(root)) return removed;
+    for (const dirEntry of readdirSync(root, { withFileTypes: true })) {
+      if (!dirEntry.isDirectory() || !isSafeProjectDirName(dirEntry.name)) continue;
+      const projectDir = path.join(root, dirEntry.name);
+      for (const kind of PROJECT_IMAGE_KINDS) {
+        const kindDir = path.join(projectDir, kind);
+        if (!existsSync(kindDir)) continue;
+        try {
+          if (readdirSync(kindDir).length) continue;
+          // 必须是 rmdirSync：`rmSync(path)` 不带 recursive 时对目录直接报 EISDIR（Windows 上更隐晦）
+          rmdirSync(kindDir);
+          removed.push(`${dirEntry.name}/${kind}`);
+        } catch {
+          // 目录非空或被占用：留着，下次再试
+        }
+      }
+      try {
+        if (!readdirSync(projectDir).length) {
+          rmdirSync(projectDir);
+          this.createdDirs.delete(dirEntry.name);
+          removed.push(dirEntry.name);
+        }
+      } catch {
+        // 同上
       }
     }
     return removed;

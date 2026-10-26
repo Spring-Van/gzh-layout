@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, utimesSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,10 +29,12 @@ let buildProjectDirName: typeof import('../../electron/services/project-image-st
 let parseComicImageUrl: typeof import('../../electron/services/project-image-store').parseComicImageUrl;
 let hashImageDataUrl: typeof import('../../electron/services/project-image-store').hashImageDataUrl;
 let resolveComicImageToFsPath: typeof import('../../electron/services/project-image-store').resolveComicImageToFsPath;
+let normalizeComicImageUrl: typeof import('../../electron/services/project-image-store').normalizeComicImageUrl;
 let externalizeProjectImages: typeof import('../../electron/services/comic-database.service').externalizeProjectImages;
 let externalizeAssetImages: typeof import('../../electron/services/comic-database.service').externalizeAssetImages;
 let externalizeMaterialImage: typeof import('../../electron/services/comic-database.service').externalizeMaterialImage;
 let hasInlineProjectImages: typeof import('../../electron/services/comic-database.service').hasInlineProjectImages;
+let collectReferencedImageUrls: typeof import('../../electron/services/comic-database.service').collectReferencedImageUrls;
 let ComicDatabaseService: typeof import('../../electron/services/comic-database.service').ComicDatabaseService;
 
 beforeAll(async () => {
@@ -44,12 +46,14 @@ beforeAll(async () => {
     parseComicImageUrl,
     hashImageDataUrl,
     resolveComicImageToFsPath,
+    normalizeComicImageUrl,
   } = await import('../../electron/services/project-image-store'));
   ({
     externalizeProjectImages,
     externalizeAssetImages,
     externalizeMaterialImage,
     hasInlineProjectImages,
+    collectReferencedImageUrls,
     ComicDatabaseService,
   } = await import('../../electron/services/comic-database.service'));
 });
@@ -410,5 +414,119 @@ describe('resolveComicImageToFsPath', () => {
     expect(resolveComicImageToFsPath('/Users/x/a.png')).toBeNull();
     expect(resolveComicImageToFsPath(`app-image://comic/../../etc/generated/${hash}.png`)).toBeNull();
     expect(resolveComicImageToFsPath(`app-image://comic/dir/unknown/${hash}.png`)).toBeNull();
+  });
+});
+
+/** 第三张内容不同的图（只需 hash 不同，不要求真能显示）。 */
+const THIRD_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+describe('normalizeComicImageUrl', () => {
+  it('percent-encoding 大小写不同也归一到同一条（否则「在引用」的文件会被判成孤儿）', () => {
+    const hash = 'c'.repeat(40);
+    const upper = `app-image://comic/%E5%92%96%E5%95%A1/generated/${hash}.png`;
+    const lower = `app-image://comic/%e5%92%96%e5%95%a1/generated/${hash}.png`;
+    expect(normalizeComicImageUrl(upper)).toBe(normalizeComicImageUrl(lower as string));
+    expect(normalizeComicImageUrl(upper)).toContain('generated/');
+  });
+
+  it('不是外置引用的一律返回 null', () => {
+    expect(normalizeComicImageUrl(PNG_DATA_URL)).toBeNull();
+    expect(normalizeComicImageUrl('https://example.com/a.png')).toBeNull();
+    expect(normalizeComicImageUrl(undefined)).toBeNull();
+  });
+});
+
+describe('collectReferencedImageUrls', () => {
+  it('按值的形态扫描：白名单里没有的字段名同样能扫到', () => {
+    const hash = 'b'.repeat(40);
+    const url = `app-image://comic/${encodeURIComponent('某项目__x1')}/reference/${hash}.png`;
+    const refs = collectReferencedImageUrls({
+      // 故意用一个「不认识」的字段名 —— 孤儿 GC 不能依赖 IMAGE_FIELD_KINDS
+      奇怪字段: url,
+      nested: { list: [url, 'http://a.png', 123, null] },
+      dict: { [hash]: url, other: 'https://b.png' },
+    });
+    expect([...refs]).toEqual([url]);
+  });
+});
+
+describe('孤儿图片回收（pruneOrphanImages）', () => {
+  /** 把文件做旧到保护期之外。 */
+  function ageFile(filePath: string): void {
+    const old = new Date(Date.now() - 3_600_000);
+    utimesSync(filePath, old, old);
+  }
+
+  it('删无引用文件、保留在用的、保护期内的新文件不动', async () => {
+    const store = new ProjectImageStore();
+    const dir = '回收测试__abcd01';
+    const liveUrl = (await store.persistProjectImage(PNG_DATA_URL, dir, 'generated')) as string;
+    const deadUrl = (await store.persistProjectImage(OTHER_PNG_DATA_URL, dir, 'generated')) as string;
+    const livePath = store.resolveImagePath(`${dir}/generated/${hashImageDataUrl(PNG_DATA_URL)}.png`) as string;
+    const deadPath = store.resolveImagePath(`${dir}/generated/${hashImageDataUrl(OTHER_PNG_DATA_URL)}.png`) as string;
+    ageFile(livePath);
+    ageFile(deadPath);
+    // 刚落盘还没被引用（模拟「外置成功、写库失败」）：保护期必须挡住，否则直接丢图
+    const freshUrl = (await store.persistProjectImage(THIRD_PNG_DATA_URL, dir, 'reference')) as string;
+
+    const result = store.pruneOrphanImages([liveUrl], { minAgeMs: 60_000 });
+
+    expect(result.removed).toEqual([deadUrl]);
+    expect(result.removed).not.toContain(freshUrl);
+    // 前面测试留下的文件都在保护期内，所以只断言「至少自己这张新图被跳过」
+    expect(result.skippedRecent).toBeGreaterThanOrEqual(1);
+    expect(existsSync(deadPath)).toBe(false);
+    expect(existsSync(livePath)).toBe(true);
+  });
+
+  it('dryRun 只统计不落删', async () => {
+    const store = new ProjectImageStore();
+    const dir = '只统计__abcd03';
+    const deadUrl = (await store.persistProjectImage(OTHER_PNG_DATA_URL, dir, 'uploaded')) as string;
+    const deadPath = store.resolveImagePath(`${dir}/uploaded/${hashImageDataUrl(OTHER_PNG_DATA_URL)}.png`) as string;
+    ageFile(deadPath);
+
+    const result = store.pruneOrphanImages([], { minAgeMs: 0, dryRun: true });
+
+    expect(result.removed).toContain(deadUrl);
+    expect(existsSync(deadPath)).toBe(true);
+  });
+
+  it('文件删空后把分类目录与项目目录一并清掉', async () => {
+    const store = new ProjectImageStore();
+    const dir = '全空目录__abcd04';
+    await store.persistProjectImage(THIRD_PNG_DATA_URL, dir, 'uploaded');
+    const filePath = store.resolveImagePath(`${dir}/uploaded/${hashImageDataUrl(THIRD_PNG_DATA_URL)}.png`) as string;
+    ageFile(filePath);
+
+    store.pruneOrphanImages([], { minAgeMs: 0 });
+
+    expect(existsSync(filePath)).toBe(false);
+    expect(existsSync(path.join(temporaryDirectory, 'comic-images', dir))).toBe(false);
+  });
+});
+
+describe('deleteProjectCascade 的图片回收', () => {
+  it('只删本项目目录：id 前 6 位相同的另一个项目不受影响（老写法按后缀匹配会连坐）', async () => {
+    const service = new ComicDatabaseService();
+    await service.init();
+    // 两个项目 id 前缀相同 → 目录名都是 `__aaa111` 结尾
+    const alpha = makeLongProject('aaa111aa-1111-2222-3333-444444444444', '项目甲');
+    const beta = makeLongProject('aaa111bb-1111-2222-3333-444444444444', '项目乙');
+    await service.saveProject(alpha);
+    await service.saveProject(beta);
+
+    const alphaDir = path.join(temporaryDirectory, 'comic-images', '项目甲__aaa111');
+    const betaDir = path.join(temporaryDirectory, 'comic-images', '项目乙__aaa111');
+    expect(buildProjectDirName('项目甲', alpha.id)).toBe('项目甲__aaa111');
+    expect(buildProjectDirName('项目乙', beta.id)).toBe('项目乙__aaa111');
+    expect(existsSync(alphaDir)).toBe(true);
+    expect(existsSync(betaDir)).toBe(true);
+
+    await service.deleteProjectCascade(alpha.id);
+
+    expect(existsSync(alphaDir)).toBe(false);
+    expect(existsSync(betaDir)).toBe(true);
   });
 });

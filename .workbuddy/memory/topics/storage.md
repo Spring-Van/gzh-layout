@@ -133,11 +133,28 @@ dataURL → 带 LRU（上限 32）的 Blob URL 缓存；非 data 地址回落 `t
     `referenceImageIds`/`sharedBlocks.referenceImages` → reference。
   - 去重范围 = **项目内**（遍历时用 `Map<sha1, url>`，先由已有 `app-image://` 反向填充保证幂等），跨项目各存一份。
   - 目录名含项目名 → **项目重命名要跟着 `rename` 目录，并替换项目内所有引用前缀**（先 rename 成功再改引用；失败保持旧名，宁旧不断链）。
-  - **删项目 = 删目录**：`deleteProjectCascade` 里库记录删除**成功之后**才 `rm -rf`（顺序反了会「项目还在图没了」）。
+  - 🔴 **删项目 = 删目录**：`deleteProjectCascade` 里库记录删除**成功之后**才删（顺序反了会「项目还在图没了」）。
+    判据必须是「**该目录在删完之后的库里不再被任何引用指向**」：删数据前先记下这个项目引用到的目录名，
+    删完再减掉剩余库仍在引用的目录。**不能按 id 前 6 位后缀匹配** —— 后缀只有 6 位，
+    两个项目撞上前 6 位（名字不同）时会把另一个项目的整目录 `rm -rf`（2026-10-26 修掉的真实隐患）。
   - 已否决：扁平内容寻址（翻不了目录）、语义化文件名（改名传染+孤儿）、`index.json`（保持精简）、导出时把文件名语义化（内部缓存与用户导出是两套，文件名各自独立）。
   - ⚠️ 协议现只认单层文件名（`resolveImagePath` 用 `path.basename` 相等做校验），支持三级路径时**不能只是放开**：
     kind + 文件名走白名单、目录名查 `..`、最后 `startsWith(root + sep)` 兜底。
-  - 本次不做：项目内单张删图的孤儿清理（判孤儿需全项目扫引用）→ 阶段三 GC。
+  - ✅ **项目内孤儿图片回收已实现（2026-10-26，原「阶段三 GC」）**：见下面「孤儿回收」小节。
+- **孤儿回收（`ProjectImageStore.pruneOrphanImages`）**
+  - 触发：应用启动（`ComicDatabaseService.init` 尾部）+ 删项目后（`deleteProjectCascade` 尾部）。
+  - 判据 = 磁盘上「有、但库里没有任何引用」的文件；文件名是内容 sha1，**同一张图可能被多个字段共用**，
+    所以只能拿到全库引用全集再判 —— 绝不能在「删一张图」的地方顺手删文件。
+  - 🔴 **引用全集按「值形态」扫**（`collectReferencedImageUrls`：凡 `app-image://comic/` 开头的字符串都算），
+    **刻意不复用 `IMAGE_FIELD_KINDS` 白名单**：白名单漏一个字段，外置只是少搬一张图（浪费空间）；
+    这里漏一个，就是把还在用的图删掉（数据丢失）。两处判据不能共用，一个求准、一个求全。
+  - 🔴 **10 分钟保护期**（`DEFAULT_PRUNE_MIN_AGE_MS`）：外置发生在写库**之前**，
+    写盘失败 / 进程被杀时刚写完的图还不在引用里，直接按引用扫就会误删。
+  - 引用值先过 `normalizeComicImageUrl` 归一（percent-encoding 大小写差异会让「在引用」的文件被判孤儿）。
+  - 只认内容寻址文件名（40 位 sha1 + 扩展名白名单），别的杂项不动；删空文件后顺手清空分类目录 / 项目目录（`rmdirSync`，`rmSync` 不加 recursive 对目录会报 EISDIR）。
+  - ⚠️ 外置白名单里容易漏的字段：`coverImage`（项目封面）、`styleReferenceImages`（deprecated 风格参考图）、
+    `GenerationTask.refImages` / `resultImageUrl`（任务记录也落库，会让库随任务条数膨胀）。
+  - 实测（2026-10-26）：磁盘 37 文件 / 69.24MB，其中 **35 个 / 65.61MB 是孤儿**（94.8%）—— 只增不减是真的。
 - `comicDb.getAllProjects()` 会把含 base64 的全量项目经 IPC 结构克隆给渲染层（项目首页 / 素材库 / 长资产库都调），列表其实只需要摘要。
 - 公众号项目（`pageData` / `syncData` / `pageRefImages`）也内联图片，但上微信链路
   `useWechatUpload.extractLocalImagePaths` 只认 http/https/data → 外置需单独适配，建议放阶段二。

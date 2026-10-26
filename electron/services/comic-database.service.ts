@@ -26,6 +26,7 @@ import {
   parseComicImageUrl,
   projectImageStore,
   ProjectImageStore,
+  type PruneOrphanResult,
   type ProjectImageKind,
 } from './project-image-store';
 import type {
@@ -152,6 +153,9 @@ export class ComicDatabaseService {
     this.initialized = true;
     // 数据已在构造函数中加载
     await this.migrateInlineImages();
+    // 收拾上一次运行留下的孤儿图片：删图 / 删状态 / 删资产 / 重新提取覆盖，
+    // 都只删库里的引用，磁盘文件得靠这一步回收（否则只增不减）。
+    this.pruneOrphanImages();
   }
 
   /**
@@ -196,6 +200,12 @@ export class ComicDatabaseService {
     }
     for (const material of this.data.materials) {
       await externalizeMaterialImage(material, dirNameOf(material.projectId), this.imageStore);
+    }
+    // 任务记录里也有图（历史任务的 refImages / resultImageUrl），不处理会让库随任务条数膨胀
+    for (const task of this.data.generationTasks) {
+      const refs: ProjectImageRef[] = [];
+      collectProjectImageRefs(task, refs);
+      await externalizeRefs(refs, dirNameOf(task.projectId), this.imageStore);
     }
   }
 
@@ -262,10 +272,10 @@ export class ComicDatabaseService {
     return project;
   }
 
-  deleteProject(id: string): void {
-    this.data.projects = this.data.projects.filter((p) => p.id !== id);
-    this.saveProjectDataToFile();
-  }
+  // ⚠️ 删项目只有 `deleteProjectCascade` 一个入口。
+  // 早先还留着一个「只删 projects 数组、不动资产/素材/任务/图片目录」的 deleteProject，
+  // 渲染层从未调用它（preload 的 `comic:db:deleteProject` 走的是 cascade），
+  // 但它一旦被误用就会留下一整份孤儿资产 + 一个永远没人回收的图片目录 —— 已删除。
 
   // ========== ModelConfigs ==========
 
@@ -402,16 +412,78 @@ export class ComicDatabaseService {
   /**
    * 删除项目及其所有关联数据
    * 对应原 Dexie 的级联删除逻辑
+   *
+   * 图片目录的回收顺序与判据都是刻意的：
+   * ① **删数据之前**先记下这个项目引用到的目录名 —— 删完就再也算不出来了；
+   * ② 删完数据后，把「剩余库仍然引用的目录」减掉 —— 只删真正没人用的目录。
+   *    这样即使有人把 A 项目的图手工拷进 B 项目字段（跨项目引用），也不会因为删 B 把 A 的图删掉；
+   * ③ 最后跑一遍文件级 GC，清掉同目录下已无引用的旧文件（改过名 / 被覆盖的图）。
+   *
+   * 🔴 不要退回「按 id 前 6 位后缀匹配目录名」的老写法：后缀只有 6 位，
+   * 两个项目撞上前 6 位（名字不同）时会把**另一个项目的整目录 rm -rf**。
    */
   async deleteProjectCascade(projectId: string): Promise<void> {
+    const candidateDirs = this.projectImageDirNames(projectId);
+
     this.data.generationTasks = this.data.generationTasks.filter((task) => task.projectId !== projectId);
     this.data.projectAssets = this.data.projectAssets.filter((asset) => asset.projectId !== projectId);
     this.data.materials = this.data.materials.filter((material) => material.projectId !== projectId);
     this.data.projects = this.data.projects.filter((project) => project.id !== projectId);
     this.saveProjectDataToFile();
-    // 库记录删成功之后才回收图片目录：顺序反了，一旦写盘失败就是「项目还在、图全没了」。
+
+    // 库记录删成功之后才回收文件：顺序反了，一旦写盘失败就是「项目还在、图全没了」。
     // 清理失败只留日志，残留文件不影响正确性。
-    this.imageStore.removeProjectDirByProjectId(projectId);
+    const survivors = new Set<string>();
+    for (const url of collectReferencedImageUrls(this.data)) {
+      const parsed = parseComicImageUrl(url);
+      if (parsed) survivors.add(parsed.dirName);
+    }
+    const doomed = [...candidateDirs].filter((dirName) => !survivors.has(dirName));
+    if (doomed.length) {
+      const removedDirs = this.imageStore.removeProjectDirs(doomed);
+      if (removedDirs.length) console.log(`[project-images] 回收项目图片目录 ${removedDirs.length} 个`);
+    }
+    this.pruneOrphanImages();
+  }
+
+  /** 某个项目（含它的资产 / 素材 / 任务）引用到的所有图片目录名。 */
+  private projectImageDirNames(projectId: string): Set<string> {
+    const dirs = new Set<string>();
+    const collect = (node: unknown) => {
+      for (const url of collectReferencedImageUrls(node)) {
+        const parsed = parseComicImageUrl(url);
+        if (parsed) dirs.add(parsed.dirName);
+      }
+    };
+    collect(this.data.projects.find((project) => project.id === projectId));
+    collect(this.data.projectAssets.filter((asset) => asset.projectId === projectId));
+    collect(this.data.materials.filter((material) => material.projectId === projectId));
+    collect(this.data.generationTasks.filter((task) => task.projectId === projectId));
+    return dirs;
+  }
+
+  /**
+   * 孤儿图片 GC：磁盘上有、库里没有任何引用的文件删掉。
+   *
+   * 触发时机：
+   * - **启动时**（`init` 尾部）—— 收拾上一次运行留下的残留；
+   * - **删项目后**（`deleteProjectCascade` 尾部）—— 同目录下已无引用的旧文件。
+   *
+   * 引用全集按**值形态**扫（凡 `app-image://comic/` 开头的字符串都算），
+   * 不依赖 `IMAGE_FIELD_KINDS` —— 白名单漏登记一个字段，内部外置只是「少搬一张图」，
+   * 而这里漏一个就是「把在用的图删了」。宁可多留，不能误删。
+   */
+  pruneOrphanImages(options: { minAgeMs?: number; dryRun?: boolean } = {}): PruneOrphanResult {
+    const referenced = collectReferencedImageUrls(this.data);
+    const result = this.imageStore.pruneOrphanImages(referenced, options);
+    if (result.removed.length) {
+      const mb = (result.removedBytes / 1024 / 1024).toFixed(2);
+      console.log(
+        `[project-images] 回收孤儿图片 ${result.removed.length} 个（${mb}MB）`
+        + (result.skippedRecent ? `，跳过 ${result.skippedRecent} 个保护期内的新文件` : ''),
+      );
+    }
+    return result;
   }
 
   // ========== 密钥保护（只作用于设置分区） ==========
@@ -518,8 +590,22 @@ const IMAGE_FIELD_KINDS: Record<string, ProjectImageKind> = {
   // 公众号 / 短篇项目（`ComicProject.generatedImages` 是 Record<页索引, dataURL>）
   generatedImages: 'generated',
   generatedCoverImage: 'generated',
+  /** 项目封面（单张字符串）。可能是磁盘路径 —— 非 dataURL / 非外置引用时原样保留。 */
+  coverImage: 'generated',
   // 资产（`ProjectAsset.outfits[].referenceImage` 是单张字符串，不是数组）
   referenceImage: 'reference',
+  /**
+   * 分镜绘图配置里的「风格参考图」（@deprecated，老数据可能残留 base64）。
+   * 不登记的话这批图永远留在库里，而且迁移统计里的「已无内联图片」是假象。
+   */
+  styleReferenceImages: 'reference',
+  /**
+   * 生图任务记录（`GenerationTask`）：`refImages` 是当次请求发出去的参考图，
+   * `resultImageUrl` 是结果图。任务记录也落库（`data.generationTasks`），
+   * 历史任务里的 base64 同样要吃这套外置，否则库会随任务条数一路膨胀。
+   */
+  refImages: 'reference',
+  resultImageUrl: 'generated',
 };
 
 /**
@@ -627,6 +713,40 @@ function hasInlineImagesIn(node: unknown): boolean {
 }
 
 /**
+ * 扫出一份数据里**所有**外置图片引用（`app-image://comic/...`），用于孤儿回收。
+ *
+ * 🔴 按**值的形态**扫，不看字段名 —— 这是孤儿 GC 的安全底线：
+ * `IMAGE_FIELD_KINDS` 漏登记一个字段，后果只是「那张图没被搬出去」（浪费空间）；
+ * 而这里如果漏一个引用，后果是「把还在用的图删掉」（数据丢失）。
+ * 两处的判据不能共用：白名单求准，这里求全。
+ *
+ * 任何字符串都过一遍 `startsWith`（O(1) 前缀比对，不看长度），
+ * 所以提示词那种超长正文不会拖慢扫描。
+ */
+export function collectReferencedImageUrls(
+  node: unknown,
+  into: Set<string> = new Set(),
+  seen: Set<unknown> = new Set(),
+): Set<string> {
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (value.startsWith(COMIC_IMAGE_URL_PREFIX)) into.add(value);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    if (seen.has(value)) return; // 防御循环引用
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    for (const child of Object.values(value as Record<string, unknown>)) visit(child);
+  };
+  visit(node);
+  return into;
+}
+
+/**
  * 项目里是否还有未外置的内联图片。
  *
  * 覆盖整个 project（不再只限 `longProjectData`）—— 公众号 / 短篇项目的图片挂在
@@ -636,10 +756,11 @@ export function hasInlineProjectImages(project: ComicProject): boolean {
   return hasInlineImagesIn(project);
 }
 
-/** 整库里是否还有未外置的内联图片（projects + projectAssets + materials）。 */
+/** 整库里是否还有未外置的内联图片（projects + projectAssets + materials + generationTasks）。 */
 export function hasInlineImagesInData(data: ComicProjectData): boolean {
   if (data.projects.some(hasInlineProjectImages)) return true;
   if (data.projectAssets.some((asset) => hasInlineImagesIn(asset))) return true;
+  if (data.generationTasks.some((task) => hasInlineImagesIn(task))) return true;
   return data.materials.some(
     (material) => typeof material.url === 'string' && material.url.startsWith('data:image/'),
   );
