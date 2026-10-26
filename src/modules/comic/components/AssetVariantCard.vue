@@ -245,6 +245,7 @@
       🔴 **图区不许 `flex-1`**：右栏是被拉满卡片高度的（`items-stretch`），图区一旦吃剩余高度，
       图就会在「当前资产」与「上传 / 引用」之间被上下摊开 —— 用户实报「图片和上下间隔很大」。
       现在图区**只有图那么高**，三段（标题 / 图 / 按钮）用 `gap-1.5` 紧挨着堆，多余高度全部落在按钮**下面**。
+      没图时图区换成**固定高度占位**（`min-h-[220px]`）：不占位就高度为 0，底部按钮会顶到标题下面、位置随有无图乱跳。
     -->
     <div
       class="flex min-w-0 flex-col gap-1.5 border-t border-border-subtle pt-2.5 lg:-my-3 lg:min-h-0 lg:w-[var(--asset-col-w)] lg:shrink-0 lg:border-l lg:border-t-0 lg:py-3 lg:pl-4"
@@ -258,9 +259,6 @@
           :title="`本条状态由「${linkedChapterName}」维护，图片只在原章节增删`"
         >引用自 {{ linkedChapterName }}</span>
       </span>
-
-      <p v-if="!assetImages.length && !genBusy" class="text-[11px] leading-5 text-text-muted">暂无图片：可「生成图片」、上传成品图，或引用其他章节已生成的图。</p>
-      <p v-else-if="genBusy" class="flex items-center gap-1.5 text-[11px] text-cyan-400"><LoaderCircle :size="12" class="animate-spin" />生成中…</p>
 
       <!--
         图区**只占图那么高**（不 `flex-1`、不居中）：图片与上下的间距恒等于外面的 `gap-1.5`（6px），
@@ -324,6 +322,24 @@
             ><ChevronRight :size="16" /></button>
           </template>
         </div>
+      </div>
+
+      <!-- 空态占位（2026-10-26 用户实报）：没图时图区高度为 0，「上传图片 / 引用其他章节」会顶到标题下面，
+           位置随图片有无上下乱跳。占位**撑住一段固定高度**，三段（标题 / 图 / 按钮）排布与有图时一致。
+           高度固定 220（≈ 一张 4:3 图在栏宽下的高）：不跟真图（最高 490）等高，否则空卡片会凭空变得很高。 -->
+      <div
+        v-else
+        class="flex min-h-[220px] w-full flex-col items-center justify-center gap-1.5 rounded border border-dashed border-border-subtle bg-elevated/40 px-3 text-center"
+      >
+        <template v-if="genBusy">
+          <LoaderCircle :size="20" class="animate-spin text-cyan-400" />
+          <p class="text-[11px] leading-5 text-cyan-400">生成中…</p>
+        </template>
+        <template v-else>
+          <ImagePlus :size="22" class="text-text-muted/70" />
+          <p class="text-[11px] leading-5 text-text-secondary">暂无成品图</p>
+          <p class="text-[10px] leading-4 text-text-muted">可「生成图片」、上传成品图，或引用其他章节已生成的图</p>
+        </template>
       </div>
 
       <p v-if="model.genError" class="truncate text-xs text-red-400" :title="model.genError">{{ model.genError }}</p>
