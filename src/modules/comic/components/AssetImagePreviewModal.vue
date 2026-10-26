@@ -11,6 +11,35 @@
           <X :size="26" />
         </button>
 
+        <!--
+          缩放工具栏：右上角（关闭按钮左边）。
+          不放底部居中：底部那行是「资产名 + 张数 + 删除」，图高 85vh 时会叠在一起。
+          百分比本身就是「复位」按钮 —— 放大后用户第一个念头就是点它回原图。
+        -->
+        <div class="absolute right-16 top-4 z-10 flex items-center gap-0.5 rounded-md bg-black/50 px-1 py-1 text-white/90 backdrop-blur-sm">
+          <button
+            class="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-white/15 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
+            :disabled="scale <= 1"
+            title="缩小（-）"
+            @click.stop="zoomOut"
+          >
+            <ZoomOut :size="16" />
+          </button>
+          <button
+            class="min-w-12 rounded px-1 text-[11px] tabular-nums transition-colors hover:bg-white/15 hover:text-white"
+            :title="zoomed ? '点此还原为原始大小（0）' : '当前为原始大小'"
+            @click.stop="reset"
+          >{{ percent }}%</button>
+          <button
+            class="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-white/15 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
+            :disabled="scale >= maxScale"
+            title="放大（+），也可直接用滚轮"
+            @click.stop="zoomIn"
+          >
+            <ZoomIn :size="16" />
+          </button>
+        </div>
+
         <!-- 上一张 / 下一张 -->
         <button
           v-if="images.length > 1 && currentIndex > 0"
@@ -28,18 +57,39 @@
         </button>
 
         <div class="max-w-7xl max-h-screen p-8" @click.stop>
-          <img
-            :src="displayImage"
-            :alt="alt"
-            class="max-w-full max-h-[85vh] object-contain mx-auto transition-opacity duration-150"
+          <!--
+            缩放视口：负责**裁剪**放大后的溢出（不加的话放大后的图会盖住关闭按钮和工具栏）。
+            `w-fit` 只是让裁剪框尽量贴合图片；偏移边界与锚点一律按 `<img>` 自身的布局尺寸算
+            （见 useImageZoom 里 imageEl 上的注释 —— 容器可能比图宽，拿它算会允许在空白里空拖）。
+            加载过渡的透明度挂在这一层（连同占位一起淡入），切图时不会先闪一下旧图。
+          -->
+          <div
+            ref="viewport"
+            class="relative mx-auto flex max-h-[85vh] w-fit max-w-full touch-none select-none items-center justify-center overflow-hidden transition-opacity duration-150"
             :class="imageReady ? 'opacity-100' : 'opacity-0'"
-            decoding="async"
-            @load="imageReady = true"
-            @error="imageReady = true"
-          />
+            :style="{ cursor }"
+            @wheel="handleWheel"
+            @dblclick.stop="handleDoubleClick"
+            @pointerdown="handlePointerDown"
+            @pointermove="handlePointerMove"
+            @pointerup="handlePointerUp"
+            @pointercancel="handlePointerUp"
+          >
+            <img
+              ref="imageEl"
+              :src="displayImage"
+              :alt="alt"
+              class="max-h-[85vh] max-w-full object-contain select-none transition-transform duration-150 ease-out"
+              :style="{ transform, transition: dragging ? 'none' : undefined }"
+              decoding="async"
+              draggable="false"
+              @load="imageReady = true"
+              @error="imageReady = true"
+            />
+          </div>
 
           <!-- 加载过渡：远程大图切换时不至于白屏干等 -->
-          <div v-if="!imageReady" class="absolute inset-0 flex items-center justify-center text-white/60">
+          <div v-if="!imageReady" class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-white/60">
             <LoaderCircle :size="30" class="animate-spin" />
           </div>
 
@@ -68,8 +118,9 @@
  * 资产参考图大图预览：左右切换、删除、设为首选（复用 ImagePreviewModal 交互模式，扩展操作）。
  */
 import { computed, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, LoaderCircle, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, LoaderCircle, X, ZoomIn, ZoomOut } from 'lucide-vue-next'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
+import { IMAGE_ZOOM_MAX, useImageZoom } from '@comic/composables/useImageZoom'
 
 interface Props {
   modelValue: boolean
@@ -104,7 +155,38 @@ const displayImage = computed(() => toFastDisplayImageUrl(currentImage.value))
 
 /** 当前大图是否已加载完成（未完成前显示占位过渡，避免白屏干等的卡顿感）。 */
 const imageReady = ref(false)
-watch(currentImage, () => { imageReady.value = false })
+
+/**
+ * 缩放交互（滚轮 / 拖动 / 双击 / 工具栏按钮 / `+ - 0` 快捷键）。
+ * 逻辑住在 `useImageZoom`，与通用版预览 `ImagePreviewModal` 共用同一份实现。
+ */
+const {
+  scale,
+  percent,
+  zoomed,
+  dragging,
+  cursor,
+  transform,
+  viewport,
+  imageEl,
+  reset,
+  zoomIn,
+  zoomOut,
+  handleWheel,
+  handleDoubleClick,
+  handlePointerDown,
+  handlePointerMove,
+  handlePointerUp,
+} = useImageZoom({ visible: () => props.modelValue })
+
+/** 放大按钮的禁用上限（与 composable 内的钳制常量同源）。 */
+const maxScale = IMAGE_ZOOM_MAX
+
+/** 切图：重新走一遍加载过渡 + 复位缩放（上一张放大到的位置对下一张毫无意义）。 */
+watch(currentImage, () => {
+  imageReady.value = false
+  reset()
+})
 
 /**
  * 预加载当前图前后各 2 张：多状态资产 / 多张成图左右切换时不再现等。

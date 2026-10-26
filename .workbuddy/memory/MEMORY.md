@@ -17,6 +17,7 @@
 
 - `custom-scrollbar` 只改外观不设 `overflow`；能滚三件套：父链一路 `min-h-0` + `flex-1` + `overflow-y-auto`。
 - 弹窗统一 `fixed inset-0` + Teleport 到 body（**浮层必须自己写 `position: fixed`**）。**z-index 谱系 / 按钮尺寸 / Toast 三个坑**见 `ui.md`，动之前必读。
+- 大图预览只有**两个**组件（`ImagePreviewModal` 通用 / `AssetImagePreviewModal` 资产版），缩放逻辑唯一实现在 `composables/useImageZoom.ts` —— 别再新造第三套（另有 3 处页面内联预览不在覆盖范围，见 `ui.md`）。
 - 主题色 `darkMode:'class'` + CSS 变量；用户偏好极简风、小圆角 4px、无多余装饰，大图 `object-contain` 不裁切。
 - ⚠️ **Tailwind `group` / `peer` 不可用**（构建时被 purge）→「父行 hover 才显形子按钮」写 scoped CSS。
 - 🔴 **资产相关的三块布局口径只在 `ui.md`**：① 图片 tab 的「折叠叠牌 → 弹窗瀑布流」；② 生图工作台左右两栏（**必须 flex，不能用 grid 行定位**：grid 会让右栏图高拉高左侧行、间距炸开、分隔线到不了顶）；③ 两处缩略图口径**各自独立**，别顺手同步。
