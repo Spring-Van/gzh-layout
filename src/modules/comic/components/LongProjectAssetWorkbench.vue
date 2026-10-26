@@ -15,7 +15,7 @@
               :key="group.type"
               class="flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 text-[11px] transition-colors"
               :class="activeType === group.type ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-surface hover:text-text-secondary'"
-              :title="group.busy ? `只看${group.label}（${group.total}）· 有资产正在生成` : `只看${group.label}（${group.total}）`"
+              :title="group.busy ? `只看${group.label}（${group.total} 个资产 / ${group.variantTotal} 个视觉状态）· 有资产正在生成` : `只看${group.label}（${group.total} 个资产 / ${group.variantTotal} 个视觉状态）`"
               @click="selectType(group.type)"
             >
               <component :is="group.icon" :size="11" class="shrink-0" />
@@ -24,11 +24,24 @@
               <span class="shrink-0 text-[10px]" :class="group.busy ? 'text-cyan-400' : 'opacity-70'">{{ group.total }}</span>
             </button>
           </div>
-          <div class="flex items-center justify-between px-1">
-            <p class="text-[11px] text-text-muted">资产 · {{ visibleAssets.length }}/{{ workAssets.length }}</p>
-            <label class="flex cursor-pointer items-center gap-1 text-[11px] text-text-secondary" title="只看还没有生成图的资产">
+          <!--
+            进度行（2026-10-26 重规划）：原来的「资产 · 22/22」是**全章跨类型**的可见数/总数，
+            未勾筛选时两个数恒等、且与当前 tab 的条数对不上 —— 等于一句废话。
+            现在只报**当前类型**的进度，而且走**视觉状态口径**（生图的真实单位，一个资产可能好几个状态）；
+            tab 上的数字仍是**资产**数（它数的是「列表会有几行」），两层各自标注、互不冒充。
+            「缺图 N」也是状态数：勾上筛选后列表条数会小于 N（一个资产可能缺 2 个状态），
+            差异由每行尾部的「有图/总」摊开解释。
+          -->
+          <div class="flex items-center justify-between gap-1 px-1">
+            <p class="min-w-0 truncate text-[11px]" :class="progressClass" :title="progressTitle">{{ progressText }}</p>
+            <label
+              class="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 text-[11px] transition-colors"
+              :class="filterMissing ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-secondary hover:text-text-primary'"
+              :title="`只看还有视觉状态缺图的资产（本类共 ${activeGroup.variantMissing} 个状态缺图）`"
+            >
               <input v-model="filterMissing" type="checkbox" class="h-3 w-3 accent-cyan-400" />
-              缺图
+              <span>缺图</span>
+              <span v-if="activeGroup.variantMissing" class="tabular-nums">{{ activeGroup.variantMissing }}</span>
             </label>
           </div>
         </div>
@@ -63,12 +76,21 @@
               class="animate-spin text-cyan-400"
               :title="busyAssetTitle(item.asset)"
             />
-            <span v-else class="h-1.5 w-1.5 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? '缺参考图' : '参考图齐全'" />
+            <span v-else class="h-1.5 w-1.5 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? `${item.missingCount} 个视觉状态缺成品图` : '所有视觉状态都已出图'" />
           </span>
           <span class="min-w-0 flex-1 truncate">{{ item.asset.name }}</span>
-          <span class="shrink-0 text-[11px] text-text-muted">{{ item.asset.variants.length }}</span>
+          <!--
+            行尾「有图状态 / 总状态」：原来只显示状态数（裸一个数字、没有标签），
+            看不出这条资产到底还差几张图。逐行相加 = 上面进度行的分子分母。
+          -->
+          <span
+            v-if="item.variantCount"
+            class="shrink-0 text-[11px] tabular-nums"
+            :class="item.missing ? 'text-amber-500 dark:text-amber-400' : 'text-text-muted'"
+            :title="`${item.variantCount} 个视觉状态，${item.doneCount} 个已出图${item.missingCount ? `，${item.missingCount} 个缺图` : ''}`"
+          >{{ item.doneCount }}/{{ item.variantCount }}</span>
         </button>
-        <p v-if="!activeGroup.items.length" class="px-2 py-4 text-xs text-text-muted">{{ !activeGroup.total ? `暂无${activeGroup.label}资产` : `本类资产都已生成参考图` }}</p>
+        <p v-if="!activeGroup.items.length" class="px-2 py-4 text-xs text-text-muted">{{ !activeGroup.total ? `暂无${activeGroup.label}资产` : `本类资产都已出图` }}</p>
         </div>
       </aside>
 
@@ -313,7 +335,7 @@ import AssetImagePreviewModal from './AssetImagePreviewModal.vue'
 import AssetImagePickerModal from './AssetImagePickerModal.vue'
 import { useToast } from '@comic/composables/useToast'
 import { imageGenerationService } from '@comic/services/imageGenerationService'
-import { buildSharedBlockSection, effectiveVariantRefImages } from '@comic/services/panelPromptService'
+import { buildSharedBlockSection, storyboardVariantImages } from '@comic/services/panelPromptService'
 import { getSharedRefImages } from '@comic/utils/sharedBlocks'
 import { buildRefNoteSection } from '@comic/services/assetRefManifest'
 import { ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
@@ -402,12 +424,31 @@ const ASSET_TYPE_META: Array<{ type: LongProjectAsset['type']; label: string; ic
   { type: 'prop', label: '道具', icon: Package },
 ]
 
-/** 工作资产：带缺图标记（无生成图 = 缺）。 */
-const workAssets = computed(() => props.assets.map((asset) => ({
-  asset,
-  // 「缺参考图」= 这条资产没有任何可用的成品图（生成图 + 自上传图），与分镜取图同一口径
-  missing: asset.variants.some((variant) => !effectiveVariantRefImages(variant).length),
-})))
+/**
+ * 工作资产：逐条算出「几个视觉状态已有成品图」，缺图标记由状态缺口汇总而来。
+ *
+ * 🔴 **两个层级必须分开**：列表一行是一个**资产**，但生图的单位是**视觉状态**
+ * （一个资产可以有好几个状态，每个状态各出一张图）。进度条走状态口径，
+ * 行尾标「有图状态 / 总状态」—— 逐行加起来正好等于上面那行的分子分母。
+ *
+ * 取图口径用 `storyboardVariantImages`（**排除机位图九宫格产出**）而不是 `effectiveVariantRefImages`：
+ * 九宫格是资料图、分镜不会取它，算成「已出图」会让左列表显示绿点、分镜那边照样报「缺参考图」。
+ */
+const workAssets = computed(() => props.assets.map((asset) => {
+  const variants = asset.variants ?? []
+  const doneCount = variants.filter((variant) => storyboardVariantImages(variant).length > 0).length
+  return {
+    asset,
+    /** 视觉状态总数（= 这条资产最多要出几张图）。 */
+    variantCount: variants.length,
+    /** 已有可用成品图的状态数。 */
+    doneCount,
+    /** 还缺图的状态数。 */
+    missingCount: variants.length - doneCount,
+    /** 至少有一个状态缺图 —— 「缺图」筛选与橙绿点都用它。 */
+    missing: variants.length > doneCount,
+  }
+}))
 const visibleAssets = computed(() => filterMissing.value ? workAssets.value.filter((item) => item.missing) : workAssets.value)
 
 /**
@@ -437,8 +478,10 @@ function busyAssetTitle(asset: LongProjectAsset): string {
 
 /**
  * 左列表按类型分组（人物 → 场景 → 道具）。
- * `total` = 该类型的真实条数（**不受「缺图」筛选影响**，tab 上的数字要稳定），
- * `items` = 按筛选后的条目 —— 两者分开，勾上「缺图」时 tab 数字不会跟着变 0。
+ * `total` = 该类型的**资产**条数（**不受「缺图」筛选影响**，tab 上的数字要稳定）——
+ * tab 数的是「列表会有几行」，所以只能是资产口径；
+ * `variantTotal / variantDone / variantMissing` = 该类**视觉状态**总数 / 已出图 / 缺图，进度行用这一套；
+ * `items` = 按筛选后的条目 —— 与 `total` 分开，勾上「缺图」时 tab 数字不会跟着变 0；
  * `busy` = 该类有资产正在生成（tab 上把数字染成青色）—— 生成中的资产可能不在当前 tab，
  * 不提示的话切到别的类型就完全看不见「还在跑」。
  */
@@ -447,6 +490,9 @@ const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => {
   return {
     ...meta,
     total: all.length,
+    variantTotal: all.reduce((sum, item) => sum + item.variantCount, 0),
+    variantDone: all.reduce((sum, item) => sum + item.doneCount, 0),
+    variantMissing: all.reduce((sum, item) => sum + item.missingCount, 0),
     items: filterMissing.value ? all.filter((item) => item.missing) : all,
     busy: all.some((item) => busyAssetIds.value.has(item.asset.id)),
   }
@@ -455,6 +501,31 @@ const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => {
 /** 左列表当前类型 tab：只显示这一类的资产（不再竖着堆三段）。 */
 const activeType = ref<LongProjectAsset['type']>(props.assets[0]?.type ?? 'character')
 const activeGroup = computed(() => visibleGroups.value.find((group) => group.type === activeType.value) ?? visibleGroups.value[0])
+
+/**
+ * 进度行：**视觉状态口径**（不是资产数）。
+ *
+ * 一个资产可以有好几个视觉状态、每个状态各出一张图，所以「还要生几张」只能数状态。
+ * 全齐时换成一句「已全部生成」，比盯着 `8 / 8` 更快读懂；空类给「暂无视觉状态」。
+ */
+const progressText = computed(() => {
+  const group = activeGroup.value
+  if (!group.variantTotal) return '暂无视觉状态'
+  if (!group.variantMissing) return '已全部生成'
+  return `已生成 ${group.variantDone} / ${group.variantTotal}`
+})
+/** 只有「全部出图」才染绿；空类是灰字（绿色会被误读成「已完成」）。 */
+const progressClass = computed(() => (
+  activeGroup.value.variantTotal && !activeGroup.value.variantMissing ? 'text-emerald-500 dark:text-emerald-400' : 'text-text-muted'
+))
+/** tooltip 把「资产 / 状态」两层都摊开，并说明筛选后列表条数为什么和缺图数不同。 */
+const progressTitle = computed(() => {
+  const group = activeGroup.value
+  const base = `${group.label}：${group.total} 个资产共 ${group.variantTotal} 个视觉状态，${group.variantDone} 个已出图，${group.variantMissing} 个缺图`
+  if (!filterMissing.value) return base
+  const shown = group.items.length
+  return `${base}\n列表已按「缺图」筛选：显示 ${shown} 个资产（含缺图状态的那些）`
+})
 
 /** 切类型：列表换类的同时把选中项落到该类第一条，中栏不会停在一个已经看不见的资产上。 */
 function selectType(type: LongProjectAsset['type']) {
