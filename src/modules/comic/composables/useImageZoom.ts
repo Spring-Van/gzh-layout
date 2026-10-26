@@ -100,15 +100,22 @@ export function useImageZoom(options: ImageZoomOptions) {
     clampOffset()
   }
 
-  /** 事件坐标 → 相对**图片布局中心**的锚点；量不到元素时返回 `undefined`（退化成居中缩放）。 */
-  function anchorFromEvent(event: MouseEvent | WheelEvent) {
+  /** 屏幕坐标 → 相对**图片布局中心**的锚点；量不到元素时返回 `undefined`（退化成居中缩放）。 */
+  function anchorAt(clientX: number, clientY: number) {
     const el = imageEl.value
     if (!el) return undefined
     const rect = el.getBoundingClientRect()
     // transform 以元素中心为原点：视觉中心 = 布局中心 + 当前平移量，减回去才是稳定的锚点原点
-    const centerX = rect.left + rect.width / 2 - offsetX.value
-    const centerY = rect.top + rect.height / 2 - offsetY.value
-    return { x: event.clientX - centerX, y: event.clientY - centerY }
+    const originX = rect.left + rect.width / 2 - offsetX.value
+    const originY = rect.top + rect.height / 2 - offsetY.value
+    return { x: clientX - originX, y: clientY - originY }
+  }
+
+  /** 视口中心的锚点：工具栏按钮 / 键盘用（没有光标位置，取用户正在看的区域中心）。 */
+  function anchorAtViewportCenter() {
+    const rect = viewport.value?.getBoundingClientRect()
+    if (!rect) return undefined
+    return anchorAt(rect.left + rect.width / 2, rect.top + rect.height / 2)
   }
 
   function handleWheel(event: WheelEvent) {
@@ -121,16 +128,16 @@ export function useImageZoom(options: ImageZoomOptions) {
      * factor 夹在 0.7~1.4：个别浏览器/驱动会给出巨大的 deltaY，不夹会一步跳飞。
      */
     const factor = Math.min(1.4, Math.max(0.7, Math.exp(-event.deltaY * 0.0016)))
-    zoomTo(scale.value * factor, anchorFromEvent(event))
+    zoomTo(scale.value * factor, anchorAt(event.clientX, event.clientY))
   }
 
-  /** 工具栏按钮 / 键盘：以视口中心缩放（没有更合适的锚点）。 */
+  /** 工具栏按钮 / 键盘：以视口中心为锚缩放（不锚定的话放大后画面会往一边跑）。 */
   function zoomIn() {
-    zoomTo(scale.value * ZOOM_STEP)
+    zoomTo(scale.value * ZOOM_STEP, anchorAtViewportCenter())
   }
 
   function zoomOut() {
-    zoomTo(scale.value / ZOOM_STEP)
+    zoomTo(scale.value / ZOOM_STEP, anchorAtViewportCenter())
   }
 
   /** 双击：未放大 → 放大到 2.5x；已放大 → 复位（用户默认的「还原」手势）。 */
@@ -139,7 +146,7 @@ export function useImageZoom(options: ImageZoomOptions) {
       reset()
       return
     }
-    zoomTo(DOUBLE_CLICK_SCALE, anchorFromEvent(event))
+    zoomTo(DOUBLE_CLICK_SCALE, anchorAt(event.clientX, event.clientY))
   }
 
   let pointerStart = { x: 0, y: 0, offsetX: 0, offsetY: 0 }
