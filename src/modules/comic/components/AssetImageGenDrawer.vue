@@ -238,11 +238,10 @@
             </div>
           </div>
 
-          <!-- 页脚：保存范围说明 + 「同步到」（把这一类的整份配置深拷贝给别的类型，取消则整体不生效） -->
+          <!-- 页脚：「同步到」（把这一类的模型 + 共用属性深拷贝给别的类型，取消则整体不生效）。
+               保存范围（只写 `byType[type]`，其它两类不动）不再写在界面上 —— 用户要求删掉那句，口径见 handleSave 注释。 -->
           <footer class="relative flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-border-subtle px-6 py-4">
             <div class="mr-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-text-muted">
-              <span>只保存「{{ typeLabel }}」这一类，其它两类保持不变</span>
-              <span class="h-3 w-px bg-border-subtle" />
               <!-- 同步范围写全：模型四项 + 共用属性（含图）；版式跟类型强绑定，绝不跨类型复制 -->
               <span title="同步内容：生图模型 / 图片比例 / 分辨率 / 图片质量 / 共用属性（含共用属性里的参考图）。版式与并发不复制。">同步到</span>
               <button
