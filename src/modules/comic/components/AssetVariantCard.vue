@@ -242,10 +242,11 @@
       多张时 hover 才浮出 ← →（循环切换）、点图放大当前图（`preview` → 父组件大图预览 z-200）。
       🔴 **分隔线要跑满整卡高度**：`-my-3` + `py-3` 抵掉卡片自身的 `p-3`，让右栏的盒子长到卡片边框上，
       于是 `border-l` 从卡片顶端一直画到底端（否则只能从卡片内容区起算，看起来「没到顶」）。
-      🔴 **图区不许 `flex-1`**：右栏是被拉满卡片高度的（`items-stretch`），图区一旦吃剩余高度，
-      图就会在「当前资产」与「上传 / 引用」之间被上下摊开 —— 用户实报「图片和上下间隔很大」。
-      现在图区**只有图那么高**，三段（标题 / 图 / 按钮）用 `gap-1.5` 紧挨着堆，多余高度全部落在按钮**下面**。
-      没图时图区换成**固定高度占位**（`min-h-[220px]`）：不占位就高度为 0，底部按钮会顶到标题下面、位置随有无图乱跳。
+      🔴 **三段式：标题贴顶 / 图区居中 / 按钮固定底部**（2026-10-26 用户定稿，推翻早先的「图区不许 flex-1」）：
+      用户要的是「底部按钮固定在底，中间图片垂直居中」—— 16:9 这类扁图就该上下都留白，而不是紧贴标题。
+      所以图区 `flex-1` 吃掉全部剩余高度、内容 `items-center`；底部条因此永远压在卡片底边。
+      ⚠️ 图区**不要加 `min-h-0`**：留着 `min-height: auto` 的内容保护，图才不会被 flex 压扁。
+      没图时给一个**和真图同尺寸**的占位（同栏宽 + 同比例 + 同 `max-h`）：出图前后高度不跳、按钮不动。
     -->
     <div
       class="flex min-w-0 flex-col gap-1.5 border-t border-border-subtle pt-2.5 lg:-my-3 lg:min-h-0 lg:w-[var(--asset-col-w)] lg:shrink-0 lg:border-l lg:border-t-0 lg:py-3 lg:pl-4"
@@ -261,14 +262,14 @@
       </span>
 
       <!--
-        图区**只占图那么高**（不 `flex-1`、不居中）：图片与上下的间距恒等于外面的 `gap-1.5`（6px），
-        右栏比这一段高出来的空间全部沉到最底部，不会插进「标题 / 图 / 按钮」中间。
+        图区「吃掉剩余高度 + 内容垂直居中」：图片 / 占位永远落在标题与底部按钮的正中间。
         🔴 图 `w-full h-auto`（宽度恒等于栏宽），而栏宽又由图片比例倒推 → **横向永远零留白**。
         `max-h-[490px]`（= ASSET_IMAGE_MAX_HEIGHT）只是极端高瘦图（比例 < 0.49、栏宽被 240 下限撑宽）的兜底。
+        ⚠️ 两条分支各自 `flex-1`（有图直接长在 group 上、占位外面套一层），别再包一层共同父级 —— 缩进会白改一片。
       -->
       <div
         v-if="assetImages.length"
-        class="group relative flex min-w-0 items-start justify-start outline-none"
+        class="group relative flex min-w-0 flex-1 items-center justify-start outline-none"
         tabindex="0"
         :title="`第 ${assetIndex + 1} / ${assetImages.length} 张 · 点击放大查看`"
         @keydown.left.prevent="stepAsset(-1)"
@@ -324,27 +325,30 @@
         </div>
       </div>
 
-      <!-- 空态占位（2026-10-26 用户实报）：没图时图区高度为 0，「上传图片 / 引用其他章节」会顶到标题下面，
-           位置随图片有无上下乱跳。占位**撑住一段固定高度**，三段（标题 / 图 / 按钮）排布与有图时一致。
-           高度固定 220（≈ 一张 4:3 图在栏宽下的高）：不跟真图（最高 490）等高，否则空卡片会凭空变得很高。 -->
-      <div
-        v-else
-        class="flex min-h-[220px] w-full flex-col items-center justify-center gap-1.5 rounded border border-dashed border-border-subtle bg-elevated/40 px-3 text-center"
-      >
-        <template v-if="genBusy">
-          <LoaderCircle :size="20" class="animate-spin text-cyan-400" />
-          <p class="text-[11px] leading-5 text-cyan-400">生成中…</p>
-        </template>
-        <template v-else>
-          <ImagePlus :size="22" class="text-text-muted/70" />
-          <p class="text-[11px] leading-5 text-text-secondary">暂无成品图</p>
-          <p class="text-[10px] leading-4 text-text-muted">可「生成图片」、上传成品图，或引用其他章节已生成的图</p>
-        </template>
+      <!-- 空态占位（2026-10-26 用户口径）：尺寸**就等于一张真图** —— 同栏宽（`w-full`）+ 同比例（`aspect-ratio`）
+           + 同 `max-h`。16:9 就矮一点、竖图就 490，出图前后高度不跳、底部按钮也不动。
+           没图时高度为 0 会连带把按钮顶到标题下面（早先实报过），所以必须有这个占位。 -->
+      <div v-else class="flex min-w-0 flex-1 items-center justify-start">
+        <div
+          class="flex max-h-[490px] w-full flex-col items-center justify-center gap-1.5 rounded border border-dashed border-border-subtle bg-elevated/40 px-3 text-center"
+          :style="{ aspectRatio: String(imageAspect) }"
+        >
+          <template v-if="genBusy">
+            <LoaderCircle :size="20" class="animate-spin text-cyan-400" />
+            <p class="text-[11px] leading-5 text-cyan-400">生成中…</p>
+          </template>
+          <template v-else>
+            <ImagePlus :size="22" class="text-text-muted/70" />
+            <p class="text-[11px] leading-5 text-text-secondary">暂无成品图</p>
+            <p class="text-[10px] leading-4 text-text-muted">可「生成图片」、上传成品图，或引用其他章节已生成的图</p>
+          </template>
+        </div>
       </div>
 
       <p v-if="model.genError" class="truncate text-xs text-red-400" :title="model.genError">{{ model.genError }}</p>
 
-      <!-- 补图入口紧贴图片下方（**不 `mt-auto`**）：拉开就会重现「图片和按钮之间空一大截」。
+      <!-- 底部条**固定在底**（用户要求）：图区那段 `flex-1` 已经吃掉全部剩余高度，这条自然压在卡片底边，
+           不用也不需要 `mt-auto`（没有剩余空间可分配）。
            按钮 `h-[22px]`（18 太小 → 放大一档，仍比原来的 h-6 矮 2px），上边距 `pt-1` 保持紧凑。 -->
       <div class="flex flex-wrap items-center gap-1 border-t border-border-subtle pt-1">
         <button
