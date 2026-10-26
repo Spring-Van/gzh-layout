@@ -29,7 +29,8 @@ function block(id: string, name: string): SharedPromptBlock {
  * 这些断言守住四件事：
  * ① `byType` 优先、缺省回落旧字段（升级不改数据也不改行为）；
  * ② 写回只动目标类型，别把 `promptModelId`（提示词弹窗记忆）冲掉；
- * ③ 同步是**深拷贝**，复制过去之后两类不能共享同一个数组 / 同一个块对象；
+ * ③ 同步是**深拷贝**，复制过去之后两类不能共享同一个数组 / 同一个块对象；且只同步「绘画模型 + 共用属性」，
+ *    **版式保留目标自己的**（三类版式互斥，跨类型复制会被拼进对方提示词）；
  * ④ 版式 `undefined`（从没配过）与 `''`（主动清空）必须能区分。
  */
 describe('assetTypeGenConfig · 按资产类型分开的配置', () => {
@@ -112,14 +113,38 @@ describe('assetTypeGenConfig · 按资产类型分开的配置', () => {
     expect(config.byType?.scene).toBeUndefined()
   })
 
-  it('同步其他类型：整份复制且是深拷贝，之后各改各的互不影响', () => {
+  it('同步其他类型：只带绘画模型 + 共用属性，版式保留目标自己的（绝不跨类型复制）', () => {
     const config: AssetGenConfig = {
-      byType: { character: { imageModelId: 'char-model', aspectRatio: '3:4', resolution: '2K', sharedBlocks: [block('b1', '人物风格')], layoutPrompt: '人物版式' } },
+      byType: {
+        character: {
+          imageModelId: 'char-model',
+          aspectRatio: '3:4',
+          resolution: '2K',
+          quality: 'high',
+          sharedBlocks: [block('b1', '人物风格')],
+          layoutPrompt: '人物版式',
+        },
+        scene: {
+          imageModelId: 'scene-model',
+          aspectRatio: '16:9',
+          resolution: '1K',
+          sharedBlocks: [block('b9', '场景风格')],
+          layoutPrompt: '场景版式',
+        },
+      },
     }
     const synced = syncTypeGenConfig(config, 'character', ['scene', 'prop'])
+    // 绘画模型 tab 四项都过来
     expect(synced.byType?.scene?.imageModelId).toBe('char-model')
-    expect(synced.byType?.scene?.layoutPrompt).toBe('人物版式')
+    expect(synced.byType?.scene?.aspectRatio).toBe('3:4')
+    expect(synced.byType?.scene?.resolution).toBe('2K')
+    expect(synced.byType?.scene?.quality).toBe('high')
+    // 共用属性 tab 整份覆盖
     expect(synced.byType?.prop?.sharedBlocks?.map((item) => item.name)).toEqual(['人物风格'])
+    // 🔴 版式不跨类型（三类版式互斥：人物 1×4 / 场景全景「不出现人物」/ 道具三视图）
+    expect(synced.byType?.scene?.layoutPrompt).toBe('场景版式')
+    // 目标从没配过版式 → 同步后仍是 undefined（生图时用该类型的推荐文本兜底）
+    expect(synced.byType?.prop?.layoutPrompt).toBeUndefined()
 
     // 深拷贝：改场景的块 / 数组不能影响到人物
     synced.byType!.scene!.sharedBlocks![0].name = '被改过的名字'
@@ -129,7 +154,23 @@ describe('assetTypeGenConfig · 按资产类型分开的配置', () => {
 
     // 源类型自己不会被复制成自己那份
     const onlyProp = syncTypeGenConfig(config, 'character', ['character'])
-    expect(onlyProp.byType?.scene).toBeUndefined()
+    expect(onlyProp.byType?.scene?.imageModelId).toBe('scene-model')
+  })
+
+  it('同步时「主动清空版式」（空串）也是目标自己的状态，不能被源覆盖', () => {
+    const synced = syncTypeGenConfig(
+      {
+        byType: {
+          prop: { imageModelId: 'prop-model', aspectRatio: '1:1', resolution: '2K', sharedBlocks: [], layoutPrompt: '道具版式' },
+          character: { imageModelId: '', aspectRatio: '', resolution: '', sharedBlocks: [], layoutPrompt: '' },
+        },
+      },
+      'prop',
+      ['character'],
+    )
+    expect(synced.byType?.character?.imageModelId).toBe('prop-model')
+    // '' = 用户主动清空（不拼版式），不是「没配过」，必须原样保留
+    expect(synced.byType?.character?.layoutPrompt).toBe('')
   })
 
   it('legacy 判定：没有 byType 才算旧版（UI 用它提示「改一次就分成三份」）', () => {

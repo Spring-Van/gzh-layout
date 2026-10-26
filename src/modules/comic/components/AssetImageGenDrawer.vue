@@ -234,7 +234,8 @@
             <div class="mr-auto flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-text-muted">
               <span>只保存「{{ typeLabel }}」这一类，其它两类保持不变</span>
               <span class="h-3 w-px bg-border-subtle" />
-              <span>同步到</span>
+              <!-- 同步范围写全：模型四项 + 共用属性（含图）；版式跟类型强绑定，绝不跨类型复制 -->
+              <span title="同步内容：生图模型 / 图片比例 / 分辨率 / 图片质量 / 共用属性（含共用属性里的参考图）。版式与并发不复制。">同步到</span>
               <button
                 v-for="field in syncTargets"
                 :key="field.type"
@@ -242,9 +243,10 @@
                 :class="pendingSync.includes(field.type)
                   ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-300'
                   : 'border-border-subtle text-text-secondary hover:border-cyan-500/40 hover:text-cyan-400'"
-                :title="`把「${typeLabel}」的整份配置（含共用属性与版式）复制给「${field.label}」，保存后生效`"
+                :title="`把「${typeLabel}」的绘画模型与共用属性复制给「${field.label}」，保存后生效（版式各自保留，不会互相覆盖）`"
                 @click="syncTo(field.type)"
               >{{ field.label }}{{ pendingSync.includes(field.type) ? ' ✓' : '' }}</button>
+              <span class="text-text-muted/60">（绘画模型 + 共用属性，版式不复制）</span>
             </div>
             <button class="rounded-lg px-4 py-2 text-sm text-text-secondary transition-colors hover:bg-elevated hover:text-text-primary" @click="handleClose">取消</button>
             <button
@@ -275,7 +277,8 @@
  * - 共用属性：左右分栏（插入最前 / 插入最后），编辑的是 `byType[type].sharedBlocks`；
  * - 版式：**只有一个输入框**（`byType[type].layoutPrompt`，标题为「人物版式 / 场景版式 / 道具版式」），
  *   生图前拼在共用属性之后、绘画提示词之前；
- * - 底部「同步到 场景 / 道具」：把当前类型的整份配置**深拷贝**给目标类型（之后各改各的，不共享引用）。
+ * - 底部「同步到 场景 / 道具」：把当前类型的**绘画模型 + 共用属性**深拷贝给目标类型（之后各改各的，不共享引用）；
+ *   🔴 **版式不同步**：三类版式是互斥的物理约束，跨类型复制会被拼进对方最终提示词（从道具同步到人物 =「不出现人物」）。
  *
  * 保存只写回 `byType[type]`（`withTypeGenConfig`），其它两类的配置与提示词弹窗记住的
  * `promptModelId / promptTemplateId` 原样保留 —— 绝不能用「三份草稿一起提交」，否则
@@ -374,7 +377,8 @@ function onImageModelChange() {
 }
 
 /**
- * 快捷手段：把当前类型的整份配置深拷贝给目标类型（共用属性块也拷成独立对象）。
+ * 快捷手段：把当前类型的**绘画模型 + 共用属性**深拷贝给目标类型（共用属性块也拷成独立对象）。
+ * 版式不跟着走（见 `syncTypeGenConfig` 的红线），目标类型保留自己的「人物版式 / 场景版式 / 道具版式」。
  * 只记在 `pendingSync` 里，点「保存配置」时一起写 —— 取消不留痕。
  */
 function syncTo(target: LongProjectAssetType) {
@@ -385,7 +389,7 @@ function syncTo(target: LongProjectAssetType) {
     return
   }
   pendingSync.value = [...pendingSync.value, target]
-  toast.success(`已把「${typeLabel.value}」的配置同步到「${label}」，保存后生效`)
+  toast.success(`已把「${typeLabel.value}」的绘画模型与共用属性同步到「${label}」（版式不复制），保存后生效`)
 }
 
 /** 保存：只写回当前类型（其它两类与提示词选择原样保留），待同步的一并深拷贝。 */

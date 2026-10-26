@@ -510,9 +510,9 @@ const IMAGE_FIELD_KINDS: Record<string, ProjectImageKind> = {
   uploadedImageIds: 'uploaded',
   referenceImageIds: 'reference',
   referenceImages: 'reference',
-  // 机位图（2026-10-26）：基准图是**这条提示词自己的**一张参考图（不再是 referenceImageIds 里的指针），
-  // 九宫格产出与生成图同一个来源。两个字段都要登记，否则内联 base64 永远留在库里、
-  // 且外置后两边 URL 不一致会让「排除九宫格」的比对失效。
+  // 机位图（2026-10-26）：基准图就是本状态参考图区里的一张（`slot.baseImageId` 是**指针**，不是另一份图），
+  // 参考图区增删会改它的图号 → 正文存 `{基准图}` 占位符现算。两个字段都要登记：`baseImageId` 若是内联 base64
+  // 不登记就永远留在库里；`cameraSheetImageIds` 不登记则外置后两边 URL 不一致，会让「排除九宫格」的比对失效。
   baseImageId: 'reference',
   cameraSheetImageIds: 'generated',
   // 公众号 / 短篇项目（`ComicProject.generatedImages` 是 Record<页索引, dataURL>）

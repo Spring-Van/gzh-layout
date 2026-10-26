@@ -95,6 +95,16 @@ export function withTypeGenConfig(
 /**
  * 把某一类型的配置复制给另外几类（配置抽屉的「同步到其他类型」）。
  *
+ * **只同步两 tab 的内容**（用户 2026-10-26 定）：
+ * - 绘画模型 tab：`imageModelId / aspectRatio / resolution / quality`；
+ * - 共用属性 tab：`sharedBlocks`。
+ *
+ * 🔴 **版式 `layoutPrompt` 绝不能跨类型复制**：三类版式是互斥的物理约束
+ * （人物 1×4 非等宽 / 场景空间全景「不出现人物与动物」/ 道具三视图「不出现人物、不出现手持」），
+ * 拷过去会被拼进对方最终提示词的 `【X版式】` 段 —— 从道具同步到人物 = 人物生图写着「不出现人物」，直接画不出人。
+ * 目标类型保留自己的版式（含 `undefined`＝从没配过→用推荐文本、`''`＝主动清空→不拼，两种状态都要原样带着）。
+ * `concurrency` 同理保留目标原值（抽屉里没有入口，它本来就回落到全局）。
+ *
  * 深拷贝：复制过去的共用属性块必须是**独立的块对象**，否则改一类的属性会连带改另一类。
  *
  * @param config - 当前配置
@@ -110,7 +120,12 @@ export function syncTypeGenConfig(
   const byType = { ...(config?.byType ?? {}) }
   for (const target of targets) {
     if (target === from) continue
-    byType[target] = cloneTypeGenConfig(source)
+    const own = resolveTypeGenConfig(config, target)
+    byType[target] = {
+      ...cloneTypeGenConfig(source),
+      layoutPrompt: own.layoutPrompt,
+      concurrency: own.concurrency,
+    }
   }
   return { ...(config ?? {}), byType }
 }
