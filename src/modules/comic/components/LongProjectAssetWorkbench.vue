@@ -15,12 +15,13 @@
               :key="group.type"
               class="flex h-6 min-w-0 flex-1 items-center justify-center gap-1 rounded px-1 text-[11px] transition-colors"
               :class="activeType === group.type ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:bg-surface hover:text-text-secondary'"
-              :title="`只看${group.label}（${group.total}）`"
+              :title="group.busy ? `只看${group.label}（${group.total}）· 有资产正在生成` : `只看${group.label}（${group.total}）`"
               @click="selectType(group.type)"
             >
               <component :is="group.icon" :size="11" class="shrink-0" />
               <span class="truncate">{{ group.label }}</span>
-              <span class="shrink-0 text-[10px] opacity-70">{{ group.total }}</span>
+              <!-- 该类有资产在生成时把数字染青（不换图标：tab 只有 70px 宽，加转圈会挤掉类型名） -->
+              <span class="shrink-0 text-[10px]" :class="group.busy ? 'text-cyan-400' : 'opacity-70'">{{ group.total }}</span>
             </button>
           </div>
           <div class="flex items-center justify-between px-1">
@@ -49,7 +50,21 @@
           :class="selectedAssetId === item.asset.id ? 'bg-cyan-500/10 text-cyan-400' : 'text-text-secondary hover:bg-app-bg'"
           @click="selectedAssetId = item.asset.id"
         >
-          <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? '缺参考图' : '参考图齐全'" />
+          <!--
+            状态点：橙 = 该资产有状态缺成品图，绿 = 全部齐图。
+            **正在生成时换成转圈**（用户要求）：生图是异步的，切到别的资产继续看时，
+            原来那一行还得能看出「谁在跑」→ 判定必须读工作台级的 busy 集合，不能只看当前卡片。
+            点与转圈都套在 12×12 定宽盒子里：标记切换时资产名不左右跳。
+          -->
+          <span class="flex h-3 w-3 shrink-0 items-center justify-center">
+            <LoaderCircle
+              v-if="busyAssetIds.has(item.asset.id)"
+              :size="11"
+              class="animate-spin text-cyan-400"
+              :title="busyAssetTitle(item.asset)"
+            />
+            <span v-else class="h-1.5 w-1.5 rounded-full" :class="item.missing ? 'bg-amber-400' : 'bg-emerald-400'" :title="item.missing ? '缺参考图' : '参考图齐全'" />
+          </span>
           <span class="min-w-0 flex-1 truncate">{{ item.asset.name }}</span>
           <span class="shrink-0 text-[11px] text-text-muted">{{ item.asset.variants.length }}</span>
         </button>
@@ -394,10 +409,38 @@ const workAssets = computed(() => props.assets.map((asset) => ({
   missing: asset.variants.some((variant) => !effectiveVariantRefImages(variant).length),
 })))
 const visibleAssets = computed(() => filterMissing.value ? workAssets.value.filter((item) => item.missing) : workAssets.value)
+
+/**
+ * 正在跑的资产 id（该资产下任一视觉状态在生图或在生成提示词）。
+ *
+ * 只有这两个集合是工作台级的（`genBusyIds` / `promptBusyIds`），卡片卸载也不会清 ——
+ * 所以「切到别的资产后还能看见谁在生成」只能靠这里算，不能放在卡片内部。
+ * 批量生图同样是逐条写这两个集合，因此批次跑到哪一条、左列表就转到哪一条。
+ */
+const busyAssetIds = computed(() => {
+  const ids = new Set<string>()
+  for (const { asset } of workAssets.value) {
+    if (asset.variants.some((variant) => genBusyIds.has(variant.id) || promptBusyIds.has(variant.id))) ids.add(asset.id)
+  }
+  return ids
+})
+
+/** 左列表转圈的提示语：生图与生成提示词分开口径，同一状态两者都在跑时优先报生图。 */
+function busyAssetTitle(asset: LongProjectAsset): string {
+  const genCount = asset.variants.filter((variant) => genBusyIds.has(variant.id)).length
+  const promptCount = asset.variants.filter((variant) => promptBusyIds.has(variant.id)).length
+  const parts: string[] = []
+  if (genCount) parts.push(genCount > 1 ? `正在生成图片（${genCount} 个视觉状态）` : '正在生成图片')
+  if (promptCount) parts.push(promptCount > 1 ? `正在生成提示词（${promptCount} 个视觉状态）` : '正在生成提示词')
+  return parts.length ? parts.join('，') : '正在处理'
+}
+
 /**
  * 左列表按类型分组（人物 → 场景 → 道具）。
  * `total` = 该类型的真实条数（**不受「缺图」筛选影响**，tab 上的数字要稳定），
  * `items` = 按筛选后的条目 —— 两者分开，勾上「缺图」时 tab 数字不会跟着变 0。
+ * `busy` = 该类有资产正在生成（tab 上把数字染成青色）—— 生成中的资产可能不在当前 tab，
+ * 不提示的话切到别的类型就完全看不见「还在跑」。
  */
 const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => {
   const all = workAssets.value.filter((item) => item.asset.type === meta.type)
@@ -405,6 +448,7 @@ const visibleGroups = computed(() => ASSET_TYPE_META.map((meta) => {
     ...meta,
     total: all.length,
     items: filterMissing.value ? all.filter((item) => item.missing) : all,
+    busy: all.some((item) => busyAssetIds.value.has(item.asset.id)),
   }
 }))
 
