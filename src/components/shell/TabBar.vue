@@ -38,16 +38,27 @@
     <!-- 新建菜单 -->
     <div class="relative flex items-center" ref="menuRef">
       <button
+        ref="menuButtonRef"
         class="flex items-center justify-center w-7 h-7 self-center rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors"
         :title="`打开新任务(最多 ${MAX_TASK_TABS} 个)`"
-        @click="menuOpen = !menuOpen"
+        @click="toggleMenu"
       >
         <Plus :size="15" />
       </button>
+    </div>
 
+    <!--
+      下拉/右键菜单都 Teleport 到 body：
+      本组件自身带 z-30 堆叠上下文，内部的 z-index 再高也压不过页面里同为 z-30 的顶栏
+      （长篇项目的章节工具条就是 z-30 且 DOM 在后 → 会把菜单上半截整块盖住）。
+      浮层自己写 position: fixed，坐标由触发元素/鼠标位置现算。
+    -->
+    <Teleport to="body">
       <div
         v-if="menuOpen"
-        class="absolute left-0 top-9 w-48 bg-surface rounded-xl border border-border-subtle py-1.5 z-50 shadow-lg"
+        ref="panelRef"
+        class="fixed w-48 bg-surface rounded-xl border border-border-subtle py-1.5 z-[60] shadow-lg"
+        :style="{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }"
       >
         <div class="px-3 py-1 text-[11px] text-text-muted">打开新任务</div>
         <button
@@ -62,33 +73,33 @@
           </span>
         </button>
       </div>
-    </div>
 
-    <!-- 右键菜单 -->
-    <div
-      v-if="contextTab"
-      class="fixed bg-surface rounded-lg border border-border-subtle py-1 z-50 shadow-lg w-36"
-      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
-    >
-      <button
-        class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
-        @click="closeTab(contextTab.id)"
+      <!-- 右键菜单 -->
+      <div
+        v-if="contextTab"
+        class="fixed bg-surface rounded-lg border border-border-subtle py-1 z-[60] shadow-lg w-36"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
       >
-        关闭页签
-      </button>
-      <button
-        class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
-        @click="closeOthers(contextTab.id)"
-      >
-        关闭其他页签
-      </button>
-      <button
-        class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
-        @click="closeAll()"
-      >
-        关闭全部页签
-      </button>
-    </div>
+        <button
+          class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
+          @click="closeTab(contextTab.id)"
+        >
+          关闭页签
+        </button>
+        <button
+          class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
+          @click="closeOthers(contextTab.id)"
+        >
+          关闭其他页签
+        </button>
+        <button
+          class="w-full px-3 py-1.5 text-xs text-text-primary hover:bg-elevated transition-colors text-left"
+          @click="closeAll()"
+        >
+          关闭全部页签
+        </button>
+      </div>
+    </Teleport>
 
     <!-- 主题切换(全局唯一入口) -->
     <button
@@ -149,9 +160,27 @@ function iconOf(icon: string): LucideIcon {
 
 const menuOpen = ref(false);
 const menuRef = ref<HTMLElement | null>(null);
+const menuButtonRef = ref<HTMLElement | null>(null);
+const panelRef = ref<HTMLElement | null>(null);
+/** 菜单是 fixed 浮层（Teleport 到 body），坐标按按钮的视口矩形现算 */
+const menuPos = ref({ left: 0, top: 0 });
 
 const contextTab = ref<TabItem | null>(null);
 const contextMenu = ref({ x: 0, y: 0 });
+
+/** 右键菜单尺寸估算：用于贴边时向上/向左收，避免菜单跑出视口 */
+const CONTEXT_MENU_WIDTH = 144;
+const CONTEXT_MENU_HEIGHT = 104;
+
+function toggleMenu() {
+  if (menuOpen.value) {
+    menuOpen.value = false;
+    return;
+  }
+  const rect = menuButtonRef.value?.getBoundingClientRect();
+  menuPos.value = { left: rect?.left ?? 0, top: (rect?.bottom ?? 0) + 4 };
+  menuOpen.value = true;
+}
 
 function openLauncher(item: LauncherItem) {
   menuOpen.value = false;
@@ -180,12 +209,19 @@ function closeAll() {
 
 function openContextMenu(event: MouseEvent, tab: TabItem) {
   if (!tab.closable) return;
-  contextMenu.value = { x: event.clientX, y: event.clientY + 4 };
+  contextMenu.value = {
+    x: Math.min(event.clientX, window.innerWidth - CONTEXT_MENU_WIDTH - 8),
+    y: Math.min(event.clientY + 4, window.innerHeight - CONTEXT_MENU_HEIGHT - 8),
+  };
   contextTab.value = tab;
 }
 
 function handleDocClick(event: MouseEvent) {
-  if (menuRef.value && !menuRef.value.contains(event.target as Node)) {
+  // 菜单 Teleport 到了 body，不在 menuRef 的 DOM 内，必须单独判断（点菜单项不算点外面）
+  const target = event.target as Node;
+  const inTrigger = Boolean(menuRef.value?.contains(target));
+  const inPanel = Boolean(panelRef.value?.contains(target));
+  if (!inTrigger && !inPanel) {
     menuOpen.value = false;
   }
   if (contextTab.value) {
