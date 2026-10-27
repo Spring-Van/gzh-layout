@@ -155,6 +155,19 @@ dataURL → 带 LRU（上限 32）的 Blob URL 缓存；非 data 地址回落 `t
   - ⚠️ 外置白名单里容易漏的字段：`coverImage`（项目封面）、`styleReferenceImages`（deprecated 风格参考图）、
     `GenerationTask.refImages` / `resultImageUrl`（任务记录也落库，会让库随任务条数膨胀）。
   - 实测（2026-10-26）：磁盘 37 文件 / 69.24MB，其中 **35 个 / 65.61MB 是孤儿**（94.8%）—— 只增不减是真的。
+- 🔴 **图片有两套互不相干的目录，各有各的孤儿回收**（2026-10-27）
+  - `comic-images/<项目名>__<id前6位>/<分类>/<sha1>.<ext>` —— 引用在 `comic-gen.json`（上一条那套）。
+  - `image-studio/images/<id>-main.<ext>` / `<id>-ref-<n>.<ext>` —— 引用在 `image-studio/history.json`
+    （生图工作台历史，`app-image://history/...`）。此前后者**完全没有回收**：删历史条目只改 JSON，图永久留盘。
+  - 统一入口 `services/image-storage.service.ts`：`scanImageStorage()`（dryRun，供设置页显示占用）
+    与 `cleanImageStorage()`（真删）；启动时 `pruneHistoryImagesOnStartup()` 与删项目后都会跑。
+    IPC 在 `ipc/storage.ts`（`image-storage:usage` / `image-storage:clean`），设置 · 存储与上传有「磁盘图片」区块。
+  - 占用类型只有一份：`src/types/imageStorage.ts`（主进程与渲染层共用）。
+  - 🔴 **历史目录的元数据读不出来就一个文件都不删**（`metadataReadable=false`）：
+    JSON 损坏 + 「解析失败当零引用」= 把整套历史图删光。文件**不存在**才按空历史处理（那些图确实无人引用）。
+  - 🔴 **`minAgeMs: 0` 要单独处理**：保护期判定必须写成 `minAgeMs > 0 && now - mtimeMs < minAgeMs`。
+    `mtimeMs` 是浮点毫秒、可能略大于取整后的 `now`，差值为负就会被判成「太新」而**偶发不删**
+    （测试单独跑过、全量跑挂，就是这么来的）。两套 store 同修。
 - `comicDb.getAllProjects()` 会把含 base64 的全量项目经 IPC 结构克隆给渲染层（项目首页 / 素材库 / 长资产库都调），列表其实只需要摘要。
 - 公众号项目（`pageData` / `syncData` / `pageRefImages`）也内联图片，但上微信链路
   `useWechatUpload.extractLocalImagePaths` 只认 http/https/data → 外置需单独适配，建议放阶段二。

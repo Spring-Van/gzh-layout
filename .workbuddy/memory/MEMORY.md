@@ -57,6 +57,7 @@
 - **写放大红线**：一次操作只允许写一次库；批量走 `updateAssetVariants` / `applyVariantPatches`；编辑框**禁止 `@input` 直连写库**。`mutateLongProjectData` 只在同 tick 攒批。
 - **磁盘两文件**：设置类（含全部密钥）在 `comic-settings.json`，项目类在 `comic-gen.json`；设置写入绝不能落在项目库上。
 - 🔴 **图片存 `app-image://comic/…` 引用**（文件在 `userData/comic-images/`）：① 刷新用主进程返回的 project（`saveProjectAndReadBack`），长期存活的本地 ref 也要换；② 参考图发第三方前必须过 `resolveModelInputImage`；③ 新增图片字段名必须进 `IMAGE_FIELD_KINDS`。
+- 🔴 **图片有两套目录，各有各的孤儿回收**：`comic-images/`（项目图，`app-image://comic/`）与 `image-studio/images/`（生图历史，`app-image://history/`）。统一入口 `services/image-storage.service.ts`，设置·存储与上传可看占用并手动清。**历史目录元数据损坏时一个文件都不删**；保护期判定写 `minAgeMs > 0 && …`（浮点 mtime 会让 `minAgeMs:0` 偶发跳过）。
 - ⚠️ **瞬时状态归渲染层**（`runningPanelIds` / `selectedImageOverlay`），落库会 `project.value = updated` 整体替换。**切图只改内存、停手 600ms 合并写一次**。内联图片必须走 `toFastDisplayImageUrl` + `decoding="async"`。
 
 ## 时间戳语义：判断「内容变过」只能用 createdAt
