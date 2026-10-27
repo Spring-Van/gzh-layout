@@ -1,15 +1,11 @@
 <template>
-  <!-- 遮罩：拦截浮层右侧区域的点击，点击即关闭；不覆盖侧栏（left-14 起），否则触发按钮
-       hover 被遮罩夺走 → 延迟收起 → hover 恢复 → 再弹出，循环闪动 -->
-  <div v-if="visible" class="fixed inset-y-0 left-14 right-0 z-30" @click="close" />
-
-  <!-- 章节浮层：锚定触发按钮的垂直位置（anchorTop 由触发方传入），固定最大高度，超出滚动 -->
+  <!-- 章节浮层：由入口按钮 click 切换显隐（不再 hover 弹出）；
+       锚定触发按钮的垂直位置（anchorTop 由触发方传入），固定最大高度，超出滚动 -->
   <div
     v-show="visible"
+    ref="panelRef"
     class="absolute left-full z-40 flex w-72 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-xl"
     :style="{ top: `${anchorTop}px`, maxHeight: `min(70vh, 560px, calc(100vh - ${anchorTop}px - 16px))` }"
-    @mouseenter="panelEnter"
-    @mouseleave="panelLeave"
   >
     <div class="shrink-0 border-b border-border-subtle p-2">
       <input
@@ -59,10 +55,11 @@
 
 <script setup lang="ts">
 /**
- * 收缩侧栏的章节浮层：hover/点击窄条入口图标弹出，叶子优先的分组章节列表。
+ * 收缩侧栏的章节浮层：点击窄条入口图标弹出，叶子优先的分组章节列表。
  * - 默认扁平展示所有章节（叶子节点），按一级文件夹分组；第三级以下路径压入行尾 sub 前缀；
  * - 固定最大高度 min(70vh, 560px)，超出滚动，打开时自动定位到当前选中章节；
- * - hover 触发 120ms 延迟弹出、移出触发区+面板 260ms 后收起；Esc / 点击遮罩 / 选中章节后关闭；
+ * - **点击触发按钮切换显隐**（hover 不弹：hover 弹出后「再点一下」会把刚弹出的关掉，
+ *   必须移开鼠标再移回来，用户实报难用）；外部点击 / Esc / 选中章节后关闭；
  * - 只做浏览与选择，拖拽排序等管理操作在展开态侧栏完成。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -85,6 +82,7 @@ interface FlyGroup { id: string; name: string; chapters: FlyChapter[] }
 const keyword = ref("");
 const collapsedGroups = ref(new Set<string>());
 const listRef = ref<HTMLElement | null>(null);
+const panelRef = ref<HTMLElement | null>(null);
 
 const nodeMap = computed(() => new Map(props.nodes.map((node) => [node.id, node])));
 const sortNodes = (a: LongProjectNode, b: LongProjectNode) => a.order - b.order || a.createdAt - b.createdAt;
@@ -148,20 +146,44 @@ const select = (chapter: LongProjectNode) => {
   close();
 };
 
-/* ---- 显隐时机：共用 useFlyoutVisibility（hover 防误触 + 延迟收起） ---- */
-const { visible, anchorTop, triggerEnter, triggerLeave, triggerClick, panelEnter, panelLeave, close } = useFlyoutVisibility();
+/* ---- 显隐时机：点击切换（useFlyoutVisibility），外部点击 / Esc 关闭 ---- */
+const { visible, anchorTop, toggle, close } = useFlyoutVisibility();
+
+/** 触发按钮标记：同一次点击里「先把浮层关掉再 toggle 重新打开」= 永远关不掉，必须放行 */
+const TRIGGER_SELECTOR = '[data-flyout-trigger="chapter"]';
+
+/**
+ * 外部点击关闭。用 pointerdown + 捕获阶段：
+ * 页面里有些顶栏是 z-30/z-40 的堆叠元素，会盖住原来的遮罩，
+ * 遮罩方案在那些区域收不到点击 → 改为文档级监听，不再依赖遮罩。
+ */
+const onPointerDown = (event: PointerEvent) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (panelRef.value?.contains(target)) return;
+  if (target.closest(TRIGGER_SELECTOR)) return;
+  close();
+};
 
 const onKeydown = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
 
 watch(visible, (value) => {
-  if (!value) { window.removeEventListener("keydown", onKeydown); return; }
+  if (!value) {
+    window.removeEventListener("keydown", onKeydown);
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    return;
+  }
   window.addEventListener("keydown", onKeydown);
+  document.addEventListener("pointerdown", onPointerDown, true);
   nextTick(() => {
     listRef.value?.querySelector<HTMLElement>('[data-selected="true"]')?.scrollIntoView({ block: "center" });
   });
 });
 
-onBeforeUnmount(() => { window.removeEventListener("keydown", onKeydown); });
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown);
+  document.removeEventListener("pointerdown", onPointerDown, true);
+});
 
-defineExpose({ triggerEnter, triggerLeave, triggerClick, close });
+defineExpose({ toggle, close });
 </script>

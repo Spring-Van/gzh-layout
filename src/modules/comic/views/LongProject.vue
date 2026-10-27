@@ -36,15 +36,15 @@
       </template>
 
       <template v-else>
-        <div class="flex h-full flex-col items-center gap-2 py-3" @mouseleave="onRailMouseleave">
+        <div class="flex h-full flex-col items-center gap-2 py-3">
           <button class="sidebar-icon" title="展开章节栏" @click="setSidebarCollapsed(false)"><PanelLeftOpen :size="19" /></button>
           <div class="my-1 h-px w-7 bg-border-subtle" />
-          <!-- 章节浮层入口：hover/click 弹出分组章节列表（替代原 slice(0,8) 图标堆叠） -->
-          <button class="sidebar-icon relative" title="章节列表" @mouseenter="hoverChapterFlyout($event)" @mouseleave="flyoutRef?.triggerLeave()" @click="flyoutRef?.triggerClick(triggerTop($event))">
+          <!-- 章节浮层入口：click 切换显隐（hover 弹出会让「再点一下」变成关闭，必须移开再移回） -->
+          <button class="sidebar-icon relative" title="章节列表" data-flyout-trigger="chapter" @click="flyoutRef?.toggle(triggerTop($event))">
             <ListTree :size="18" />
             <span v-if="chapterCount" class="absolute -right-1 -top-1 min-w-[15px] rounded-full bg-violet-500 px-1 text-center text-[10px] leading-[15px] text-white">{{ chapterCount }}</span>
           </button>
-          <button v-if="selectedChapter" class="sidebar-icon" :class="selectedChapterId ? 'bg-cyan-500/15 text-cyan-400' : ''" :title="selectedChapter.name" @mouseenter="hoverChapterFlyout($event)" @mouseleave="flyoutRef?.triggerLeave()" @click="flyoutRef?.triggerClick(triggerTop($event))"><FileText :size="18" /></button>
+          <button v-if="selectedChapter" class="sidebar-icon" :class="selectedChapterId ? 'bg-cyan-500/15 text-cyan-400' : ''" :title="selectedChapter.name" data-flyout-trigger="chapter" @click="flyoutRef?.toggle(triggerTop($event))"><FileText :size="18" /></button>
           <button class="sidebar-icon" :class="assetLibraryOpen ? 'bg-cyan-500/15 text-cyan-400' : ''" title="资产库" @click="selectAssetLibrary"><Boxes :size="18" /></button>
           <div class="flex-1" />
           <button class="sidebar-icon" title="返回项目列表" @click="router.push('/comic/projects')"><ArrowLeft :size="18" /></button>
@@ -328,9 +328,6 @@ const sidebarCollapsed = ref(localStorage.getItem("comic-long-sidebar-collapsed"
 const flyoutRef = ref<InstanceType<typeof LongProjectChapterFlyout> | null>(null);
 /** hover 触发章节浮层时，把触发按钮的垂直位置作为浮层锚点。 */
 const triggerTop = (event: MouseEvent) => (event.currentTarget instanceof HTMLElement ? event.currentTarget.offsetTop : undefined);
-const hoverChapterFlyout = (event: MouseEvent) => { flyoutRef.value?.triggerEnter(triggerTop(event)); };
-/** 鼠标离开收缩侧栏时，浮层进入延迟收起。 */
-const onRailMouseleave = () => { flyoutRef.value?.triggerLeave(); };
 
 /** 资产库内嵌视图实例（父级 onActivated 时触发刷新，合并其他页面写库的变更）。 */
 const libraryRef = ref<InstanceType<typeof LongAssetLibraryView> | null>(null);

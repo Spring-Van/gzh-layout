@@ -8,6 +8,8 @@
 - `custom-scrollbar` 只改外观不设 `overflow`；能滚三件套：父链一路 `min-h-0` + `flex-1` + `overflow-y-auto`。
 - 弹窗统一 `fixed inset-0` + Teleport 到 body；**Teleport 浮层必须自己写 `position: fixed`**。
 - z-index 谱系：z-40 菜单｜**z-50** 常规弹窗｜z-100/101 全屏抽屉｜z-120 覆盖确认｜**z-[130]/z-[131] 抽屉内子弹窗**｜z-140 导入弹窗｜z-150 导入覆盖确认｜z-200 大图预览｜z-[210] 预览内删除确认｜**z-[9999] Toast**（Tailwind 裸值 `z-130` 无效）。通用组件用 `zIndexClass` prop。
+- 🔴 **`TabBar` 自身是 `z-30` 堆叠上下文 → 它内部的浮层 z-index 再高也出不去**。长篇项目的章节工具条是 `relative z-30` 且 DOM 在后，**同层级按 DOM 顺序**画在上面 → 顶栏「+」菜单上半截被整块盖住（用户实报）。所以 TabBar 的下拉/右键菜单必须 **Teleport 到 body + `fixed` + `z-[60]`**（坐标按按钮 `getBoundingClientRect()` 现算）；同理任何「挂在 z-30 顶栏里的浮层」都不许用 `absolute`。
+  Teleport 后 `outerRef.contains(target)` 判定失效 —— 点击外部关闭要**分别判断触发元素与浮层 ref**，否则点菜单项会先被关掉。
 - 组件 scoped 样式（0,2,0）压过 Tailwind 工具类（0,1,0）—— 局部覆盖必须在 scoped 里写同层级类，且定义在基类之后。
 - ⚠️ **Tailwind `group` / `peer` 不可用**（无 `safelist`，构建时被 purge）。「父行 hover 才显形子按钮」写 **scoped CSS**（`.row:hover .row-action`）。
 - ⚠️ `.fade-*` 过渡在本项目**没有全局定义**（各组件自己 scoped 里写），新弹窗用 `<Transition name="fade">` 要自己补四个类。
