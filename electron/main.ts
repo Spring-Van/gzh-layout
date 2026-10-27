@@ -7,6 +7,8 @@ import { registerDatabaseIpc } from './ipc/database'
 import { registerWechatIpc } from './ipc/wechat'
 import { registerExtractIpc } from './ipc/extract'
 import { registerComicIpc } from './ipc/comic'
+import { registerStorageIpc } from './ipc/storage'
+import { pruneHistoryImagesOnStartup } from './services/image-storage.service'
 import { dbService } from './services/database.service'
 import { comicDbService } from './services/comic-database.service'
 import { imageHistoryService } from './services/image-history.service'
@@ -107,6 +109,8 @@ app.on('activate', () => {
 app.whenReady().then(async () => {
   registerImageProtocol()
   await Promise.all([dbService.init(), comicDbService.init()])
+  // 生图工作台的历史图片是另一套目录（image-studio/images），不归 project-image-store 管
+  pruneHistoryImagesOnStartup()
   createWindow()
   registerFileIpc()
   registerImageIpc()
@@ -114,4 +118,5 @@ app.whenReady().then(async () => {
   registerWechatIpc()
   registerExtractIpc()
   registerComicIpc()
+  registerStorageIpc()
 })

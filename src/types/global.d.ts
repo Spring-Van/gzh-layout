@@ -1,4 +1,5 @@
 import type { ImageFile, ProjectConfig, CustomTemplate, CoverTemplate, StyleTemplate, WechatAccount } from './index';
+import type { ImageStorageCleanResult, ImageStorageUsage } from './imageStorage';
 import type {
   ExtractDownloadProgress,
   ExtractedImage,
@@ -120,6 +121,10 @@ declare global {
       imageHistory: {
         load: () => Promise<ImageHistoryRecord[]>;
         save: (history: ImageHistoryRecord[]) => Promise<ImageHistoryRecord[]>;
+      };
+      imageStorage: {
+        usage: () => Promise<ImageStorageUsage>;
+        clean: () => Promise<ImageStorageCleanResult>;
       };
       db: {
         init: () => Promise<{ success: boolean }>;

@@ -12,6 +12,7 @@ import type {
   MaterialItem,
   GenerationTask,
 } from '../modules/comic/types';
+import type { ImageStorageCleanResult, ImageStorageUsage } from '../types/imageStorage';
 
 export interface ComicAppSettings {
   exportDir?: string;
@@ -23,6 +24,15 @@ function getComicApi() {
   const api = (window as any).electronAPI?.comic;
   if (!api) {
     throw new Error('electronAPI.comic 未注入，请检查 preload 脚本');
+  }
+  return api;
+}
+
+/** 获取磁盘图片统计命名空间（挂在 electronAPI 顶层，不在 comic 下） */
+function getImageStorageApi() {
+  const api = (window as any).electronAPI?.imageStorage;
+  if (!api) {
+    throw new Error('electronAPI.imageStorage 未注入，请检查 preload 脚本');
   }
   return api;
 }
@@ -96,4 +106,12 @@ export const comicProxy = {
 /** 文件管理封装 */
 export const comicFile = {
   showInFolder: (filePath: string) => getComicApi().showInFolder(filePath),
+};
+
+/** 磁盘图片占用与孤儿清理（系统设置 · 存储与上传） */
+export const comicImageStorage = {
+  /** 统计两套图片目录的占用（不删文件） */
+  getUsage: (): Promise<ImageStorageUsage> => getImageStorageApi().usage(),
+  /** 真删两套目录里的孤儿图片，返回清理后的占用与本次回收量 */
+  cleanOrphans: (): Promise<ImageStorageCleanResult> => getImageStorageApi().clean(),
 };

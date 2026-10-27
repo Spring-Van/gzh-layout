@@ -422,7 +422,9 @@ export class ProjectImageStore {
 
     for (const file of this.listProjectImages()) {
       if (referenced.has(file.url)) continue;
-      if (now - file.mtimeMs < minAgeMs) {
+      // `minAgeMs: 0` 表示「不限保护期」。不能只写 `now - mtimeMs < minAgeMs`：
+      // mtimeMs 是浮点毫秒，可能比取整后的 now 略大，差值为负就会被判成「太新」而莫名跳过。
+      if (minAgeMs > 0 && now - file.mtimeMs < minAgeMs) {
         result.skippedRecent += 1;
         continue;
       }

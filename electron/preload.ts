@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     load: () => ipcRenderer.invoke('image-history:load'),
     save: (history: unknown[]) => ipcRenderer.invoke('image-history:save', history),
   },
+  imageStorage: {
+    usage: () => ipcRenderer.invoke('image-storage:usage'),
+    clean: () => ipcRenderer.invoke('image-storage:clean'),
+  },
   db: {
     init: () => ipcRenderer.invoke('db:init'),
     getAllProjects: () => ipcRenderer.invoke('db:getAllProjects'),
