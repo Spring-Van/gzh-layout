@@ -17,9 +17,14 @@
         class="w-full rounded-md border border-border-subtle bg-input-bg px-2 py-1.5 text-xs text-text-primary focus:outline-none focus:border-cyan-500/50"
         @change="$emit('update:filterValue', ($event.target as HTMLSelectElement).value)"
       >
-        <option v-for="option in filterOptions" :key="option.value" :value="option.value">
+        <option v-for="option in ungroupedOptions" :key="option.value" :value="option.value">
           {{ option.label }}（{{ option.count }}）
         </option>
+        <optgroup v-for="group in groupedOptions" :key="group.label" :label="group.label">
+          <option v-for="option in group.options" :key="option.value" :value="option.value">
+            {{ option.label }}（{{ option.count }}）
+          </option>
+        </optgroup>
       </select>
     </div>
 
@@ -41,6 +46,11 @@
             :class="isActive(item) ? 'bg-white/20 text-white' : 'bg-cyan-500/10 text-accent'"
           >{{ avatarChar(item.name) }}</span>
           <span class="min-w-0 flex-1 truncate text-xs">{{ item.name }}</span>
+          <span
+            v-if="item.meta"
+            class="shrink-0 rounded px-1 text-[10px] leading-4"
+            :class="isActive(item) ? 'bg-white/15 text-white/85' : 'bg-elevated text-text-muted'"
+          >{{ item.meta }}</span>
           <span
             v-if="statusOf(item)"
             class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -95,6 +105,8 @@ export interface ResourceItem {
   id: string;
   tab: string;
   name: string;
+  /** 行尾极短标记（提示词模板用它显示类型，如「原文分析」） */
+  meta?: string;
 }
 
 export interface ResourceGroup {
@@ -109,6 +121,8 @@ export interface FilterOption {
   value: string;
   label: string;
   count: number;
+  /** 分组名：同组选项在原生 select 里渲染为 optgroup；不填则平铺在分组之前 */
+  group?: string;
 }
 
 const props = defineProps<{
@@ -142,6 +156,21 @@ const visibleItems = computed(() => {
   const items = props.group?.items ?? [];
   if (!keyword) return items;
   return items.filter(item => item.name.toLowerCase().includes(keyword));
+});
+
+/** 无分组的选项（如「全部类型」），固定排在最前。 */
+const ungroupedOptions = computed(() => (props.filterOptions ?? []).filter(option => !option.group));
+
+/** 按 group 归并（不重排，组顺序 = 传入顺序，与模板类型的业务顺序一致）。 */
+const groupedOptions = computed(() => {
+  const groups: Array<{ label: string; options: FilterOption[] }> = [];
+  for (const option of props.filterOptions ?? []) {
+    if (!option.group) continue;
+    const last = groups[groups.length - 1];
+    if (last && last.label === option.group) last.options.push(option);
+    else groups.push({ label: option.group, options: [option] });
+  }
+  return groups;
 });
 
 function isActive(item: ResourceItem) {

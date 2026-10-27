@@ -5,7 +5,7 @@
         {{ template ? template.name : '添加提示词模板' }}
       </h2>
       <p class="mt-0.5 text-xs text-text-secondary">
-        提示词模板 · {{ template ? '编辑已保存配置' : '新模板，保存后加入列表' }}
+        提示词模板 · {{ currentTypeLabel }} · {{ template ? '编辑已保存配置' : '新模板，保存后加入列表' }}
       </p>
     </header>
 
@@ -15,7 +15,9 @@
         <label class="block text-xs text-text-secondary">
           <span class="mb-1.5 block">模板类型</span>
           <select v-model="form.type" class="field-control">
-            <option v-for="option in typeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            <optgroup v-for="group in typeGroups" :key="group.key" :label="group.label">
+              <option v-for="option in group.items" :key="option.type" :value="option.type">{{ option.label }}</option>
+            </optgroup>
           </select>
         </label>
       </div>
@@ -104,6 +106,7 @@ import {
   getTemplateVariables,
   normalizeTemplateVariables,
 } from '@comic/services/promptTemplateRegistry';
+import { templateTypeGroups, templateTypeLabel, templateTypeMeta } from '@comic/services/templateTypeMeta';
 import type { PromptTemplate, TemplateType } from '@comic/types';
 import SettingsFieldInput from './SettingsFieldInput.vue';
 
@@ -124,19 +127,10 @@ const emit = defineEmits<{
   'dirty-change': [dirty: boolean];
 }>();
 
-const typeOptions: Array<{ value: TemplateType; label: string; hint: string }> = [
-  { value: 'style', label: '风格模板', hint: '定义画风与视觉风格描述，生图时作为风格上下文注入。' },
-  { value: 'extract', label: '资产提取模板', hint: '从章节原文中提取人物、场景、道具等可复用资产。' },
-  { value: 'analysis', label: '原文分析模板', hint: '通读章节原文，结构化输出人物、事件、时间线等分析结果。' },
-  { value: 'script', label: '漫画剧本模板', hint: '基于章节原文与分析结果，改编为漫画剧本。' },
-  { value: 'story', label: '故事模板', hint: '用于短篇故事的创作与改编。' },
-  { value: 'storyboard', label: '分镜模板', hint: '将章节拆分为可绘制的分镜序列。' },
-  { value: 'asset-prompt', label: '资产绘画提示词模板', hint: '为资产视觉状态批量生成可直接生图的绘画提示词。' },
-  { value: 'panel-prompt', label: '分镜画面描述模板', hint: '逐镜生成可直接生图的画面描述（一次只写一镜）。' },
-  { value: 'panel-prompt-chapter', label: '分镜画面描述模板（整章一次生成）', hint: '一次把本章全部分镜交给模型，按 ## 分镜 N 分段输出各镜画面描述。' },
-];
+const typeGroups = templateTypeGroups();
 
-const typeHint = computed(() => typeOptions.find(option => option.value === form.value.type)?.hint ?? '');
+const typeHint = computed(() => templateTypeMeta(form.value.type)?.hint ?? '');
+const currentTypeLabel = computed(() => templateTypeLabel(form.value.type));
 
 const contentPlaceholder = '输入提示词内容，可用 {{变量}} 占位';
 

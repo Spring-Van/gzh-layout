@@ -667,7 +667,20 @@ export interface OpenAIImageParams {
   compatibleMode?: boolean
 }
 
-export type TemplateType = 'style' | 'extract' | 'story' | 'storyboard' | 'asset-prompt' | 'panel-prompt' | 'panel-prompt-chapter' | 'analysis' | 'script'
+/**
+ * 提示词模板类型。顺序按业务流水线排列（漫画工作台 → 公用 → 单篇项目）。
+ * 显示名 / 分组 / 说明见 `services/templateTypeMeta.ts`（那边才是 UI 的事实来源）。
+ */
+export type TemplateType =
+  | 'analysis'
+  | 'script'
+  | 'extract'
+  | 'asset-prompt'
+  | 'storyboard'
+  | 'panel-prompt'
+  | 'panel-prompt-chapter'
+  | 'style'
+  | 'story'
 
 export interface PromptTemplate {
   id: string

@@ -29,16 +29,7 @@
           @reorder="onReorderItems"
         />
 
-        <div class="flex min-w-0 flex-1 flex-col gap-2.5">
-          <SettingsItemChips
-            v-if="activeTab !== 'paths'"
-            :items="currentItems"
-            :active-id="activeItemId"
-            :creating="creating"
-            @select="onChipSelect"
-            @add="startCreate"
-          />
-
+        <div class="flex min-w-0 flex-1 flex-col">
           <section class="min-h-0 flex-1 overflow-hidden rounded-lg border border-border-subtle bg-surface">
             <StorageSettingsPanel v-if="activeTab === 'paths'" class="h-full overflow-y-auto p-5" />
 
@@ -93,10 +84,10 @@ import { comicDb } from '@/api/comic';
 import { useToast } from '@/hooks/useToast';
 import type { TestConnectionResult } from '@comic/services/llmService';
 import { migrateTemplateContent } from '@comic/services/promptTemplateRegistry';
+import { TEMPLATE_TYPE_META, templateModuleLabel, templateTypeShortLabel } from '@comic/services/templateTypeMeta';
 import type { ModelCategory, ModelConfig, PromptTemplate } from '@comic/types';
 import { useWechatAccountStore } from '@/stores/wechatAccount';
 import SettingsCategoryBar, { type CategoryTabItem } from '@/features/settings/components/SettingsCategoryBar.vue';
-import SettingsItemChips from '@/features/settings/components/SettingsItemChips.vue';
 import SettingsResourceList, { type ResourceGroup, type ResourceItem } from '@/features/settings/components/SettingsResourceList.vue';
 import ModelEditorForm, { type ModelEditorValue } from '@/features/settings/components/ModelEditorForm.vue';
 import TemplateEditorForm, { type TemplateEditorValue } from '@/features/settings/components/TemplateEditorForm.vue';
@@ -189,7 +180,13 @@ const resourceGroups = computed<ResourceGroup[]>(() => [
   },
   {
     tab: 'template', label: '提示词模板', sortable: true, duplicable: true,
-    items: templates.value.map(template => ({ id: template.id, tab: 'template', name: template.name })),
+    // meta = 类型短标：列表里混着多个模块的模板时，一眼能看出这条属于哪个环节
+    items: templates.value.map(template => ({
+      id: template.id,
+      tab: 'template',
+      name: template.name,
+      meta: templateTypeShortLabel(template.type),
+    })),
   },
   {
     tab: 'wechat', label: '微信公众号', sortable: false, duplicable: false,
@@ -209,27 +206,20 @@ const currentGroup = computed<ResourceGroup | null>(() => {
 });
 const currentItems = computed(() => currentGroup.value?.items ?? []);
 
-// 模板类型筛选（仅 template 分类显示）
+// 模板类型筛选（仅 template 分类显示）：顺序、分组、显示名全部来自 templateTypeMeta
 const templateTypeFilter = ref('all');
-const TEMPLATE_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
-  { value: 'style', label: '风格模板' },
-  { value: 'extract', label: '资产提取模板' },
-  { value: 'analysis', label: '原文分析模板' },
-  { value: 'script', label: '漫画剧本模板' },
-  { value: 'story', label: '故事模板' },
-  { value: 'storyboard', label: '分镜模板' },
-  { value: 'asset-prompt', label: '资产绘画提示词模板' },
-  { value: 'panel-prompt', label: '分镜画面描述模板' },
-  { value: 'panel-prompt-chapter', label: '分镜画面描述模板（整章一次生成）' },
-];
 const templateFilterOptions = computed(() => {
   if (activeTab.value !== 'template') return undefined;
-  const options = [{ value: 'all', label: '全部类型', count: templates.value.length }];
-  for (const option of TEMPLATE_TYPE_OPTIONS) {
+  const options: Array<{ value: string; label: string; count: number; group?: string }> = [
+    { value: 'all', label: '全部类型', count: templates.value.length },
+  ];
+  for (const meta of TEMPLATE_TYPE_META) {
     options.push({
-      value: option.value,
-      label: option.label,
-      count: templates.value.filter(template => template.type === option.value).length,
+      value: meta.type,
+      // 左栏只有 224px，用短名（如「画面描述·整章」）；完整名在编辑器下拉里
+      label: meta.shortLabel,
+      group: templateModuleLabel(meta.module),
+      count: templates.value.filter(template => template.type === meta.type).length,
     });
   }
   return options;
@@ -283,12 +273,6 @@ function onTabSelect(key: string) {
   if (tab === activeTab.value) return;
   if (!confirmLeave()) return;
   applySelection(tab, firstItemIdOf(tab));
-}
-
-function onChipSelect(id: string) {
-  if (id === activeItemId.value && !creating.value) return;
-  if (!confirmLeave()) return;
-  applySelection(activeTab.value, id);
 }
 
 function onSelectFromList(item: ResourceItem) {
