@@ -128,6 +128,7 @@ import { useConcurrentQueue } from "@comic/composables/useConcurrentQueue";
 import { processPageData } from "@comic/composables/usePageDataProcessor";
 import { usePageEditorPersistence } from "@comic/composables/usePageEditorPersistence";
 import { useTaskManager } from "@/shared/tasks/useTaskManager";
+import { notifyGenWarning } from "@/shared/ui/genWarningNotice";
 import {
   migrateLegacyImageGenConfig,
   getSharedRefImages,
@@ -882,6 +883,8 @@ const generateImage = async (
     };
     // 批量生图时多张图并发完成，用防抖保存代替全量 flush，避免主线程被持续阻塞
     savePageData();
+    // 并发批量里每页都会走到这里：按「同一句话 60 秒窗口」去重，只弹一次
+    notifyGenWarning(toast, result.warning);
     return true;
   }
 

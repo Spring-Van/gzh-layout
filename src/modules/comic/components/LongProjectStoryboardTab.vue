@@ -401,6 +401,7 @@ import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import AssetImagePreviewModal from '@comic/components/AssetImagePreviewModal.vue'
 import ImageConfigDrawer from '@comic/components/ImageConfigDrawer.vue'
 import { migrateLegacyImageGenConfig } from '@comic/utils/sharedBlocks'
+import { notifyGenWarning } from '@/shared/ui/genWarningNotice'
 import type { PanelListItem } from '@comic/components/panel-gen/PanelListSidebar.vue'
 import type {
   ComicProject,
@@ -1886,6 +1887,8 @@ async function generatePanelImage(
         toast.error('图片已生成但保存失败，退出后会丢失，请重试')
         return false
       }
+      // 图已到手也落库了：此时才提示「参考图可能没被网关识别」，不打断也不回滚
+      notifyGenWarning(toast, result.warning)
       return true
     }
     endPanelGeneration(panel.id, prevStatus)

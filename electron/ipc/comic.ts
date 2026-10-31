@@ -7,6 +7,7 @@ import { comicDbService } from '../services/comic-database.service';
 import { comicUploadService } from '../services/comic-upload.service';
 import { comicDownloadService } from '../services/comic-download.service';
 import { comicOpenaiProxyService } from '../services/comic-openai-proxy.service';
+import { imageFetchService } from '../services/image-fetch.service';
 import { llmProxyService } from '../services/llm-proxy.service';
 import type { LlmProxyRequest } from '../services/llm-proxy.service';
 
@@ -159,6 +160,12 @@ export function registerComicIpc(): void {
 
   ipcMain.handle('comic:downloadBatch', (_e, request: any) => {
     return comicDownloadService.downloadBatch(request);
+  });
+
+  // ========== 远端图片取字节（渲染进程 fetch 会被 CORS 拦掉） ==========
+
+  ipcMain.handle('comic:fetchImageBase64', (_e, url: string) => {
+    return imageFetchService.fetchAsBase64(url);
   });
 
   // ========== OpenAI 代理 ==========

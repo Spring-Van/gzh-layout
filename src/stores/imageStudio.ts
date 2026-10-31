@@ -83,6 +83,8 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
   const progressStatus = ref('')
   const currentImages = ref<GeneratedImage[]>([])
   const selectedImageIndex = ref(0)
+  /** 最近一次生成成功的软提示（如兼容模式下参考图是否被网关识别），只提示、不阻断 */
+  const warning = ref('')
 
   // ===== 历史记录 =====
   const history = ref<GeneratedImage[]>([])
@@ -181,6 +183,7 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
     progressStatus.value = '准备中'
     currentImages.value = []
     selectedImageIndex.value = 0
+    warning.value = ''
 
     try {
       const result = await imageGenerationService.generateWithModel(
@@ -196,11 +199,19 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
         }
       )
 
-      if (result.success && result.imageUrls && result.imageUrls.length > 0) {
+      // 结果可能是多张（grsai 一次回多图），也可能只有一个 imageUrl（duomi 异步任务只回一张）。
+      // 两种都要认：以前只判 imageUrls，duomi 明明成功了也会被当成失败。
+      const urls = result.imageUrls?.length
+        ? result.imageUrls
+        : result.imageUrl
+          ? [result.imageUrl]
+          : []
+
+      if (result.success && urls.length > 0) {
         // 记录当时的提示词与参考图快照
         const snapshotPrompt = prompt.value.trim()
         const snapshotRefs = referenceImages.value.length > 0 ? [...referenceImages.value] : undefined
-        const images: GeneratedImage[] = result.imageUrls.map(url => ({
+        const images: GeneratedImage[] = urls.map(url => ({
           id: uuidv4(),
           url,
           prompt: snapshotPrompt,
@@ -214,6 +225,7 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
         }))
         currentImages.value = images
         selectedImageIndex.value = 0
+        warning.value = result.warning || ''
         // 添加到历史记录
         history.value = [...images, ...history.value]
         await persistHistory()
@@ -466,6 +478,7 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
     progressStatus,
     currentImages,
     selectedImageIndex,
+    warning,
     // 历史与分类
     history,
     categories,

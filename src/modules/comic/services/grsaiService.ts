@@ -4,6 +4,8 @@
  * 支持所有 grsai 模型（nano-banana 系列、gpt-image-2 系列等）
  */
 
+import { buildApiUrl } from './apiUrl'
+
 /** 生图任务结果 */
 export interface GrsaiTaskResult {
   taskId: string
@@ -65,7 +67,8 @@ export const grsaiService = {
     if (imageSize) body.imageSize = imageSize
     if (quality) body.quality = quality
 
-    const url = `${baseUrl || this.defaultBaseUrl}/v1/api/generate`
+    // baseUrl 填到 /v1 也能用：归一规则见 apiUrl.ts（直接拼会变成 /v1/v1/api/generate）
+    const url = buildApiUrl(baseUrl, '/v1/api/generate', this.defaultBaseUrl)
 
     const response = await fetch(url, {
       method: 'POST',
@@ -101,7 +104,7 @@ export const grsaiService = {
     taskId: string,
     baseUrl: string
   ): Promise<GrsaiTaskResult> {
-    const url = `${baseUrl || this.defaultBaseUrl}/v1/api/result?id=${encodeURIComponent(taskId)}`
+    const url = buildApiUrl(baseUrl, `/v1/api/result?id=${encodeURIComponent(taskId)}`, this.defaultBaseUrl)
 
     const response = await fetch(url, {
       method: 'GET',

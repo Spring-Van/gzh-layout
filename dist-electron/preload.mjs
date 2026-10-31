@@ -17,6 +17,10 @@ electron.contextBridge.exposeInMainWorld("electronAPI", {
     load: () => electron.ipcRenderer.invoke("image-history:load"),
     save: (history) => electron.ipcRenderer.invoke("image-history:save", history)
   },
+  imageStorage: {
+    usage: () => electron.ipcRenderer.invoke("image-storage:usage"),
+    clean: () => electron.ipcRenderer.invoke("image-storage:clean")
+  },
   db: {
     init: () => electron.ipcRenderer.invoke("db:init"),
     getAllProjects: () => electron.ipcRenderer.invoke("db:getAllProjects"),
@@ -112,6 +116,7 @@ electron.contextBridge.exposeInMainWorld("electronAPI", {
     uploadFromUrl: (imageUrl, options) => electron.ipcRenderer.invoke("comic:uploadFromUrl", imageUrl, options),
     downloadSingle: (url, filename, showInFolder) => electron.ipcRenderer.invoke("comic:downloadSingle", url, filename, showInFolder),
     downloadBatch: (request) => electron.ipcRenderer.invoke("comic:downloadBatch", request),
+    fetchImageBase64: (url) => electron.ipcRenderer.invoke("comic:fetchImageBase64", url),
     openaiProxy: (request) => electron.ipcRenderer.invoke("comic:openaiProxy", request),
     llm: {
       fetchStart: (request) => electron.ipcRenderer.invoke("comic:llmFetchStart", request),

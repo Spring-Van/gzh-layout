@@ -1,27 +1,38 @@
 <template>
   <div class="h-full flex flex-col overflow-hidden">
-    <!-- 模型选择 -->
-    <div class="px-5 pt-5 pb-3 shrink-0">
-      <h3 class="text-sm font-semibold text-text-primary mb-3">模型选择</h3>
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="model in store.imageModels"
-          :key="model.id"
-          class="px-3 py-1.5 rounded-lg text-xs font-medium border transition-all duration-200"
-          :class="
-            store.selectedModelId === model.id
-              ? 'border-cyan-500/50 bg-cyan-500/10 text-accent shadow-sm shadow-cyan-500/10'
-              : 'border-border-subtle bg-input-bg text-text-secondary hover:border-border-default hover:text-text-primary'
-          "
-          @click="store.selectedModelId = model.id"
+    <!--
+      模型选择：下拉（模型一多，一排按钮要占五六行，会把下面的提示词区挤得只剩半屏）。
+      ⚠️ 右内边距比下面的滚动区多 4px：滚动区有自己的滚动条（custom-scrollbar = 4px，
+      并用 scrollbar-gutter:stable 常驻占位），头部不在滚动区里、拿不到这 4px，
+      不补上就会比提示词输入框长出一截（用户实报「太长了」）。
+    -->
+    <div class="pl-5 pr-6 pt-5 pb-3 shrink-0">
+      <label for="studio-model-select" class="block text-sm font-semibold text-text-primary mb-2">模型选择</label>
+      <div class="relative">
+        <select
+          id="studio-model-select"
+          v-model="store.selectedModelId"
+          class="w-full appearance-none bg-input-bg border border-border-subtle rounded-lg pl-3 pr-9 py-2 text-sm text-text-primary focus:outline-none focus:border-cyan-500/50 transition-colors disabled:cursor-not-allowed disabled:text-text-muted"
+          :disabled="store.imageModels.length === 0"
         >
-          {{ model.name }}
-        </button>
+          <option v-if="store.imageModels.length === 0" value="">尚未配置图片模型</option>
+          <option v-for="model in store.imageModels" :key="model.id" :value="model.id">
+            {{ model.name }}
+          </option>
+        </select>
+        <svg
+          class="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 9l6 6 6-6" />
+        </svg>
       </div>
     </div>
 
-    <!-- 可滚动参数区域 -->
-    <div class="flex-1 overflow-y-auto px-5 pb-5 space-y-5">
+    <!-- 可滚动参数区域：滚动条常驻占位，保证宽度与上方下拉框对齐 -->
+    <div class="custom-scrollbar flex-1 overflow-y-auto px-5 pb-5 space-y-5 [scrollbar-gutter:stable]">
       <!-- 提示词 -->
       <div>
         <div class="flex items-center justify-between mb-2">
@@ -77,17 +88,33 @@
           <h3 class="text-sm font-semibold text-text-primary">
             参考图 <span class="text-xs font-normal text-text-muted">可选</span>
           </h3>
-          <button
-            v-if="store.referenceImages.length > 0"
-            class="text-xs text-text-muted hover:text-text-primary transition-colors"
-            @click="store.clearReferenceImages()"
-          >
-            清空
-          </button>
+          <div class="flex items-center gap-2">
+            <!-- 上传存储方式：与漫画资产卡同口径（本地 = base64 直存；云端 = 上传图床拿链接） -->
+            <div class="inline-flex h-6 rounded-md border border-border-subtle bg-elevated p-0.5" title="上传图片的存储方式：本地 = 转为 base64 直存；云端 = 上传云端图床（部分模型限制请求体积，只接受图片链接）">
+              <button
+                v-for="option in storageOptions"
+                :key="option.value"
+                class="rounded px-2 text-[11px] transition-colors"
+                :class="storageMode === option.value ? 'bg-surface text-cyan-400 shadow-sm' : 'text-text-muted hover:text-text-primary'"
+                @click="storageMode = option.value"
+              >{{ option.label }}</button>
+            </div>
+            <button
+              v-if="store.referenceImages.length > 0"
+              class="text-xs text-text-muted hover:text-text-primary transition-colors"
+              @click="store.clearReferenceImages()"
+            >
+              清空
+            </button>
+          </div>
         </div>
 
-        <!-- 已上传的参考图 -->
-        <div v-if="store.referenceImages.length > 0" class="flex flex-wrap gap-2 mb-2">
+        <!--
+          参考图：已上传的图 + 上传预览框排在同一行，**都是正方形**（与漫画资产卡同口径）。
+          loading 必须画在「上传预览框」这个正方形里，不要拉成通栏长条 —— 通栏在窄侧栏里很占高度，
+          而且和左侧的方形缩略图不成一套。
+        -->
+        <div class="flex flex-wrap gap-2">
           <div
             v-for="(img, idx) in store.referenceImages"
             :key="idx"
@@ -103,22 +130,45 @@
               </svg>
             </button>
           </div>
-        </div>
 
-        <!-- 上传按钮 -->
-        <div
-          class="w-full py-3 rounded-lg border border-dashed border-border-subtle text-text-muted hover:border-cyan-500/50 hover:text-accent transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
-          :class="isDragOver ? 'border-cyan-500 bg-cyan-500/5 text-accent' : ''"
-          @click="triggerFileInput"
-          @dragover.prevent="isDragOver = true"
-          @dragleave.prevent="isDragOver = false"
-          @drop.prevent="handleDrop"
-        >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-          </svg>
-          点击或拖拽上传参考图
+          <!-- 上传预览框（正方形）：上传中整块变成进度态，云端逐张传不显示进度会被当成卡死 -->
+          <button
+            type="button"
+            class="relative flex w-16 h-16 shrink-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-lg border-2 border-dashed text-[10px] leading-none transition-colors disabled:cursor-wait"
+            :class="uploading
+              ? 'border-cyan-500/50 bg-cyan-500/5 text-accent'
+              : ['border-border-subtle text-text-muted hover:border-cyan-500/50 hover:text-cyan-400', isDragOver ? 'border-cyan-500 bg-cyan-500/5 text-accent' : '']"
+            :disabled="uploading"
+            :title="uploading
+              ? uploadProgressText
+              : `上传参考图（${storageMode === 'local' ? '本地 base64 直存' : '上传云端图床'}），也可拖拽到此处`"
+            @click="triggerFileInput"
+            @dragover.prevent="isDragOver = !uploading"
+            @dragleave.prevent="isDragOver = false"
+            @drop.prevent="handleDrop"
+          >
+            <template v-if="uploading">
+              <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" />
+                <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+              </svg>
+              <span class="tabular-nums">{{ uploadShortText }}</span>
+            </template>
+            <template v-else>
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 16V4m0 0L8 8m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
+              </svg>
+              <span>上传</span>
+            </template>
+            <!-- 细进度条：贴在正方形底边，按已处理张数推进 -->
+            <div
+              v-if="uploading"
+              class="absolute bottom-0 left-0 h-0.5 bg-accent transition-all duration-300"
+              :style="{ width: `${uploadPercent}%` }"
+            />
+          </button>
         </div>
+        <p v-if="uploadError" class="mt-1.5 text-[11px] leading-4 text-red-400">{{ uploadError }}</p>
         <input
           ref="fileInputRef"
           type="file"
@@ -360,6 +410,8 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useImageStudioStore } from '@/stores/imageStudio'
 import type { PromptTemplate } from '@/stores/imageStudio'
+import { processImage } from '@comic/services/uploadService'
+import type { ImageStorageMode } from '@comic/services/uploadService'
 
 const store = useImageStudioStore()
 const router = useRouter()
@@ -370,6 +422,38 @@ defineEmits<{
 
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const isDragOver = ref(false)
+
+/**
+ * 参考图上传的存储方式：本地 = 转 base64 直存（默认，与漫画资产卡一致）；
+ * 云端 = 上传图床换成链接。部分模型（如 duomi）限制请求体体积，只接受图片链接，
+ * 这类模型必须选「云端」。
+ */
+const storageMode = ref<ImageStorageMode>('local')
+const storageOptions: Array<{ value: ImageStorageMode; label: string }> = [
+  { value: 'cloud', label: '云端' },
+  { value: 'local', label: '本地' },
+]
+/** 上一次上传失败的原因（按存储方式不同，失败话术不一样，直接显示原文更有用） */
+const uploadError = ref('')
+/**
+ * 上传进度：云端模式要逐张传 PicGo，一张 2MB 的图可能要几秒。
+ * 没有可视反馈时用户会以为卡死，所以把「第几张 / 共几张」直接显示在上传区。
+ */
+const uploading = ref(false)
+const uploadDone = ref(0)
+const uploadTotal = ref(0)
+/** 进度条宽度：起步给一点（0% 会看起来像没反应），一张传完才按真实比例推进 */
+const uploadPercent = computed(() =>
+  uploadTotal.value ? Math.max(8, Math.round((uploadDone.value / uploadTotal.value) * 100)) : 8,
+)
+const uploadProgressText = computed(() => {
+  if (!uploadTotal.value) return storageMode.value === 'cloud' ? '正在上传到图床…' : '正在处理图片…'
+  return `${storageMode.value === 'cloud' ? '上传中' : '处理中'} ${Math.min(uploadDone.value + 1, uploadTotal.value)}/${uploadTotal.value}`
+})
+/** 正方形预览框里只放得下「2/3」这种短标；完整文案走 title 悬浮提示 */
+const uploadShortText = computed(() =>
+  uploadTotal.value ? `${Math.min(uploadDone.value + 1, uploadTotal.value)}/${uploadTotal.value}` : '···',
+)
 
 // ===== 常用提示词 =====
 const showPromptPopover = ref(false)
@@ -435,21 +519,42 @@ const goToPromptManager = () => {
   router.push('/prompt-templates')
 }
 
-/** 触发文件选择 */
+/** 触发文件选择（上传中不响应，避免重复叠加请求） */
 const triggerFileInput = () => {
+  if (uploading.value) return
   fileInputRef.value?.click()
 }
 
-/** 将文件列表转为 data URL 加入参考图 */
+/** 将文件列表按当前存储方式处理并加入参考图：本地→base64 直存，云端→上传图床拿链接 */
 const addFiles = async (files: FileList | File[]) => {
-  for (const file of Array.from(files)) {
-    if (!file.type.startsWith('image/')) continue
-    const dataUrl = await readFileAsDataUrl(file)
-    store.addReferenceImage(dataUrl)
+  const images = Array.from(files).filter((file) => file.type.startsWith('image/'))
+  if (!images.length) return
+
+  uploadError.value = ''
+  uploading.value = true
+  uploadDone.value = 0
+  uploadTotal.value = images.length
+  try {
+    let firstError = ''
+    for (const file of images) {
+      const result = await processImage(file, storageMode.value)
+      if (!result.success || !result.url) {
+        firstError ||= result.error || `${file.name} 处理失败`
+      } else {
+        store.addReferenceImage(result.url)
+      }
+      uploadDone.value += 1
+    }
+    uploadError.value = firstError
+  } finally {
+    // 无论成功失败都要复位，否则上传区会永久停在进度态、点不动
+    uploading.value = false
+    uploadTotal.value = 0
+    uploadDone.value = 0
   }
 }
 
-/** 处理文件上传，转为 data URL 存入 store */
+/** 处理文件选择事件，按当前存储方式处理并存入 store */
 const handleFileUpload = async (event: Event) => {
   const input = event.target as HTMLInputElement
   if (input.files && input.files.length > 0) {
@@ -462,19 +567,10 @@ const handleFileUpload = async (event: Event) => {
 /** 处理拖拽放下 */
 const handleDrop = async (event: DragEvent) => {
   isDragOver.value = false
+  if (uploading.value) return
   if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
     await addFiles(event.dataTransfer.files)
   }
-}
-
-/** 读取文件为 data URL */
-const readFileAsDataUrl = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onloadend = () => resolve(reader.result as string)
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
 }
 
 /** 从模型配置解析参数列表 */

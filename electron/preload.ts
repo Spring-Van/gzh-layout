@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     uploadFromUrl: (imageUrl: string, options?: any) => ipcRenderer.invoke('comic:uploadFromUrl', imageUrl, options),
     downloadSingle: (url: string, filename?: string, showInFolder?: boolean) => ipcRenderer.invoke('comic:downloadSingle', url, filename, showInFolder),
     downloadBatch: (request: any) => ipcRenderer.invoke('comic:downloadBatch', request),
+    fetchImageBase64: (url: string) => ipcRenderer.invoke('comic:fetchImageBase64', url),
     openaiProxy: (request: any) => ipcRenderer.invoke('comic:openaiProxy', request),
     llm: {
       fetchStart: (request: any) => ipcRenderer.invoke('comic:llmFetchStart', request),

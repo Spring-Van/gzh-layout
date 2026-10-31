@@ -98,6 +98,14 @@ export const comicDownload = {
   downloadBatch: (request: any) => getComicApi().downloadBatch(request),
 };
 
+/** 远端图片取字节（主进程下载，绕开渲染进程的 CORS 限制） */
+export const comicImage = {
+  fetchBase64: (
+    url: string,
+  ): Promise<{ success: boolean; base64?: string; mimetype?: string; error?: string }> =>
+    getComicApi().fetchImageBase64(url),
+};
+
 /** OpenAI 代理封装 */
 export const comicProxy = {
   proxy: (request: any) => getComicApi().openaiProxy(request),

@@ -11,6 +11,8 @@ export interface GenerateResult {
   imageUrls?: string[]
   error?: string
   taskId?: string
+  /** 成功但结论可能不可靠时的软提示（不阻断），如兼容模式下的参考图是否被识别 */
+  warning?: string
 }
 
 /** 从 grsai 任务结果中提取 GenerateResult */
@@ -49,6 +51,8 @@ export const imageGenerationService = {
       // 参考图统一在入口归一化：图片外置后字段里存的是 app-image:// 私有协议，
       // 而 grsai / duomi / agnes / openai 四个服务都是把参考图**原样塞进请求体**，
       // 不在这里还原就会让第三方拿到取不到的本地协议 → 出图静默丢参考。
+      // ⚠️ 这里**不做任何自动上传/压缩**：参考图用「本地」还是「云端」由用户在界面上选
+      // （本地 = base64 直发，云端 = 先传图床拿链接），服务层不能替用户决定把图外传。
       const inputImages = await resolveModelInputImages(imageUrls)
       if (apiSource === 'duomi') {
         return await this.generateWithDuomiModel(modelConfig, prompt, inputImages, aspectRatio, quality, onProgress, onTaskCreated)
@@ -176,7 +180,9 @@ export const imageGenerationService = {
       prompt,
       size: aspectRatio || undefined,
       image: imageUrls.length > 0 ? imageUrls : undefined,
-      quality: (quality as 'low' | 'medium' | 'high') || undefined,
+      // 只做透传：quality 的合法枚举（low/medium/high）由 duomiService 归一，
+      // 这里强转会把界面上填的 auto 原样发给服务端变成 400
+      quality: quality || undefined,
       baseUrl: modelConfig.baseUrl
     })
 
@@ -193,8 +199,11 @@ export const imageGenerationService = {
     )
 
     return result.imageUrl
-      ? { success: true, imageUrl: result.imageUrl, taskId: createResult.taskId }
-      : { success: false, error: result.error || '生成失败', taskId: createResult.taskId }
+      // ⚠️ `imageUrls` 不能省：生图工作台（`useImageStudioStore.generate`）判的是 imageUrls，
+      // 只给 imageUrl 会被判成失败 —— 用户实报「后台生成成功了，界面提示生成失败」。
+      ? { success: true, imageUrl: result.imageUrl, imageUrls: [result.imageUrl], taskId: createResult.taskId }
+      // 任务已经是 succeeded 却没取到图片地址，说明解析层没读对结构，别笼统报「生成失败」
+      : { success: false, error: result.error || '任务已完成，但未取到图片地址（返回结构可能与文档不符）', taskId: createResult.taskId }
   },
 
   /**
@@ -243,6 +252,7 @@ export const imageGenerationService = {
         success: true,
         imageUrl: result.images[0],
         imageUrls: result.images,
+        warning: result.warning,
       }
     }
 

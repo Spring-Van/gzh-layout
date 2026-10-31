@@ -113,7 +113,9 @@ export class ComicUploadService {
       } else {
         return {
           success: false,
-          error: result.status_txt || '上传失败',
+          // PicGo 失败时真正有用的原因在 error.message 里（如「API key can't be null」），
+          // status_txt 只有一句 "Bad Request"，照抄等于没报
+          error: result.error?.message || result.status_txt || '上传失败',
         };
       }
     } catch (error: any) {
@@ -180,7 +182,7 @@ export class ComicUploadService {
       } else {
         return {
           success: false,
-          error: result.status_txt || '上传失败',
+          error: result.error?.message || result.status_txt || '上传失败',
         };
       }
     } catch (error: any) {

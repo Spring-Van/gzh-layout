@@ -334,6 +334,7 @@ import AssetImageGenDrawer from './AssetImageGenDrawer.vue'
 import AssetImagePreviewModal from './AssetImagePreviewModal.vue'
 import AssetImagePickerModal from './AssetImagePickerModal.vue'
 import { useToast } from '@comic/composables/useToast'
+import { notifyGenWarning } from '@/shared/ui/genWarningNotice'
 import { imageGenerationService } from '@comic/services/imageGenerationService'
 import { buildSharedBlockSection, storyboardVariantImages } from '@comic/services/panelPromptService'
 import { getSharedRefImages } from '@comic/utils/sharedBlocks'
@@ -1221,9 +1222,14 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
     )
     if (result.success && result.imageUrl) {
       emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
+      // 兼容模式下参考图是链接直发网关，网关可能压根没认（静默忽略）→ 提醒用户核对成图
+      notifyGenWarning(toast, result.warning)
     } else {
       toast.error(result.error || '生成失败')
     }
+  } catch (error) {
+    // 以前只有 finally：取图 / 参数校验抛错会变成静默的未处理拒绝，用户点了没有任何反应
+    toast.error(error instanceof Error ? error.message : '生成失败')
   } finally {
     genBusyIds.delete(variant.id)
   }
@@ -1249,6 +1255,9 @@ async function runBatchGen() {
   batchDone.value = 0
   batchTotal.value = genTargets.value.length
   let failed = 0
+  let firstError = ''
+  // 兼容模式的参考图提示在批量里每张都一样：只留第一条，循环结束后弹一次（不然刷屏）
+  let firstWarning = ''
   for (const { asset, variant } of genTargets.value) {
     const slot = activeGenSlot(variant)
     // 机位图条没选基准图 → 直接算一次失败，别发一个没有空间基准的九宫格请求
@@ -1260,8 +1269,9 @@ async function runBatchGen() {
     genBusyIds.add(variant.id)
     try {
       const config = typeGenConfig(asset.type)
+      const model = imageModelOf(asset.type)!
       const result = await imageGenerationService.generateWithModel(
-        imageModelOf(asset.type)!,
+        model,
         composeAssetPrompt(variant, asset.type),
         genRefImages(variant, asset.type),
         config.aspectRatio,
@@ -1270,16 +1280,27 @@ async function runBatchGen() {
       )
       if (result.success && result.imageUrl) {
         emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
+        firstWarning ||= result.warning ?? ''
       } else {
         failed += 1
+        firstError ||= result.error || '生成失败'
       }
+    } catch (error) {
+      // 抛错也计入失败数，并留住第一条原因（批量里逐条弹 toast 会刷屏）
+      failed += 1
+      firstError ||= error instanceof Error ? error.message : '生成失败'
     } finally {
       genBusyIds.delete(variant.id)
       batchDone.value += 1
     }
   }
   batchBusy.value = false
-  toast[failed ? 'error' : 'success'](`批量生图完成：成功 ${batchTotal.value - failed}，失败 ${failed}，请在各状态预览区查看`)
+  // 风险提示排在结果 toast 之前：先说「图可能没用上参考图」，再说成功几张
+  notifyGenWarning(toast, firstWarning)
+  // 失败原因可能很长（图床错误带完整响应），截一段够定位就行，别把 toast 撑成两行
+  const brief = firstError.length > 70 ? `${firstError.slice(0, 70)}…` : firstError
+  const detail = failed && brief ? `（首个失败原因：${brief}）` : ''
+  toast[failed ? 'error' : 'success'](`批量生图完成：成功 ${batchTotal.value - failed}，失败 ${failed}${detail}，请在各状态预览区查看`)
 }
 
 /**

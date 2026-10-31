@@ -29,10 +29,8 @@
       <FieldInput
         v-model="form.baseUrl"
         label="Base URL"
-        :placeholder="form.apiSource === 'agnes' ? 'https://apihub.agnes-ai.com' : 'https://api.openai.com/v1'"
-        :hint="form.apiSource === 'agnes'
-          ? 'Agnes 默认地址：https://apihub.agnes-ai.com；程序自动拼接 /v1/images/generations'
-          : '填到版本段为止即可（如 https://xxx/v1），接口路径由程序自动拼接'"
+        :placeholder="baseUrlPlaceholder"
+        :hint="baseUrlHint"
       />
 
       <label v-if="category === 'llm'" class="flex items-start gap-2 text-xs text-text-secondary">
@@ -296,6 +294,23 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 let snapshot = '';
 
 const categoryLabel = computed(() => ({ llm: 'LLM', image: '图片', video: '视频' })[props.category]);
+
+/**
+ * Base URL 的提示按来源分派。
+ * Duomi 单独说明「填到 /v1 也行」是实打实的踩坑提示：之前它把 baseUrl 直接和
+ * '/v1/images/generations' 拼接，用户按文档填 `https://duomiapi.com/v1` 就变成
+ * /v1/v1/… 被 nginx 404，界面只剩一句「HTTP error! status: 404」。
+ */
+const baseUrlPlaceholder = computed(() => {
+  if (form.value.apiSource === 'agnes') return 'https://apihub.agnes-ai.com';
+  if (form.value.apiSource === 'duomi') return 'https://duomiapi.com';
+  return 'https://api.openai.com/v1';
+});
+const baseUrlHint = computed(() => {
+  if (form.value.apiSource === 'agnes') return 'Agnes 默认地址：https://apihub.agnes-ai.com；程序自动拼接 /v1/images/generations';
+  if (form.value.apiSource === 'duomi') return 'Duomi 默认地址：https://duomiapi.com；填到 /v1 或整段接口地址都可以，程序会自动归一';
+  return '填到版本段为止即可（如 https://xxx/v1），接口路径由程序自动拼接';
+});
 const canSave = computed(() => Boolean(form.value.name.trim() && form.value.model.trim() && form.value.baseUrl.trim()));
 const canTest = computed(() => Boolean(form.value.baseUrl && form.value.apiKey && form.value.model));
 

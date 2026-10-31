@@ -96,3 +96,67 @@ const res = await direct.fetch(url, init)   // Session.fetch，与 net.fetch 同
 - **测试连接是独立区块，不是 footer 按钮**：`测试内容` textarea（默认 `DEFAULT_TEST_PROMPT`）+「测试连接」按钮 + 结果面板，只在 `category === 'llm'` 时渲染。**别再把错误塞回按钮文字里**（按钮 `truncate` 会截断长错误，且无法复制 —— 试过，已废弃）。
 - **测试内容不持久化**：不进 `ModelConfig`，只作用于本次请求。切换模型时清结果、**保留用户填的测试内容**。
 - **`testConnection(modelConfig, options?)`**：`options.prompt` 可选，向后兼容。返回 `TestConnectionResult` 含 `content / reasoning / finishReason / url / channel`；失败分支也带 `url`。**结果面板要能一键复制整段自诊断文本**（状态+模型+地址+通道+格式+finish_reason+测试内容+错误或回复）。
+
+## 生图服务的 Base URL 归一（`apiUrl.ts`）
+
+**统一入口**：`src/modules/comic/services/apiUrl.ts` 的 `buildApiUrl(baseUrl, path, defaultBaseUrl?)`。`duomiService` / `openaiImageService.buildTargetUrl` / `grsaiService`（generate + queryResult）四处都用它，**不要再用 `${baseUrl}${path}` 裸拼**。
+
+- **规则**：先把 baseUrl 归一成站点根 —— 去掉末尾 `/v1/images/generations|edits`、去掉末尾 `/v1`，末尾斜杠一律去；再补接口路径。**只归一 `/v1` 这一段**，`/openai`、`/api` 这类反代前缀必须原样保留（否则多租户网关全废）。
+- **为什么必须归一**：设置页提示「填到版本段即可（如 https://xxx/v1）」，duomi 的文档地址也是 `https://duomiapi.com/v1`。裸拼会得到 `/v1/v1/images/generations`，实测返回 **nginx 的 HTML 404**；HTML 让 `response.json()` 抛语法错，界面只剩「HTTP error! status: 404」，肉眼完全看不出路径重复（2026-10-28 用户实报）。
+- **报错必须带地址**：非 JSON 响应（nginx/firewall 的 HTML 页）报 `接口未返回 JSON（HTTP 404，<实际 url>）：<片段>`。只给状态码等于没给线索。
+- **duomi 业务错误也是 HTTP 200**：`{code,msg,data}` 包装，`code !== 0/200` 就抛 `msg`；**先读 body 再判 `response.ok`**，否则「HTTP error! status: 200」会把真实原因吃掉。
+- **响应可能裸、也可能包一层 `data`**：`duomiService.unwrapPayload` 两种都读，但**不能「有 data 就拆」** —— 查询任务的裸响应本身就带 `data:{images,description}`，无脑拆会把图片容器当任务负载，报「缺少 state」。判据：inner 有 `state`，或「有 id 且没有 images」。
+- **可选枚举要过滤**：duomi 的 `quality` 只有 low/medium/high，配置里 OpenAI 风格的 `auto` 必须丢弃（发过去 = 服务端判非法）。
+
+## 参考图体积：duomi 卡的是「整个请求体 64KB」，解法是外链而不是压缩
+
+**实测结论**（2026-10-29，逐条打真实接口）：`POST /v1/images/generations` 的**整个 JSON 请求体**超过 65,536 字节就回 `400 {"error":{"message":"fail_to_submit_task"}}`（看着像排队失败）。判定线是字节不是像素：63,464 过 / 65,628 不过；同像素总数不同体积也是 52KB 过、73KB 不过。
+
+- **duomi 没有任何上传接口**（`/v1/files`、`/v1/upload`、`/v1/images/edits` 全 404）→ 参考图只能是内部图床的外链。
+- **http(s) 参考图不受限**：请求体 124 字节也能带 2000×3000 的图（上游自己去取）。
+- 🔴 **不要再引入「按预算压缩参考图」的方案**（做过一版 `imageDownscale.ts`，用户明确否掉并已删除）：6 张图时每张只能压到 130~300px，人脸细节全丢。**客户端缩放是在给上游的限制擦屁股，换链接才是正解。**
+
+- 🔴 **不要在服务层自动上传或自动压缩参考图**（2026-10-29 用户明确否掉，两个方案都删了）：参考图用「本地」还是「云端」是**用户在界面上做的显式选择**，服务层替用户把项目图传到外部图床属于越权，用户原话是「不要乱改」。客户端缩放更糟（6 张图时每张只能压到 130~300px，人脸全丢）。**正解 = 每个参考图上传面板都提供「云端 / 本地」切换**，让用户自己选云端拿链接。
+
+**「本地 / 云端」切换的口径**（`uploadService.processImage(file, mode)`：local=转 dataURL 直存，cloud=上传 PicGo 拿 url）：
+
+| 面板 | 状态 |
+|---|---|
+| `AssetVariantCard.vue`（漫画资产卡的参考图区） | ✅ 本来就有 |
+| `src/components/image-studio/LeftPanel.vue`（独立页「生图工作台」） | ✅ 2026-10-29 补上（`storageMode` + `processImage` + 失败红字） |
+
+- 两边都 `ref<ImageStorageMode>('local')` 默认本地、组件内不持久化；样式沿用同一套（`h-6` 圆角小按钮，选中 `bg-surface text-cyan-400`）。
+- 🔴 **云端上传必须有可视进度**（用户实报「上传云端的时候没有一个可视化的 loading」）：一张 2MB 的图传 PicGo 要几秒，`LeftPanel` 现在在上传区内显示「转圈 + 上传中 2/3 + 底边细进度条」，上传中拦截点击/拖拽/放下，`finally` 里必须复位（否则永久停在进度态、点不动）。进度条起步给 8%（0% 看着像没反应）。
+- 云端失败时**必须显式回显原因**：`LeftPanel` 之前没有 toast，加了 `uploadError` 一行红字；PicGo 的真正原因在 `result.error.message`，`status_txt` 只有一句 "Bad Request"（无 key 时实测如此）→ `comic-upload.service` 已改成优先取 `error.message`。
+- ⚠️ **前提**：云端模式要用户自己配 PicGo API Key（`comic-settings.json.appSettings.picgoApiKey`，safeStorage 加密），没配就会失败，报错要说清去哪配。
+
+**服务层只做归一，不做决策**：`imageGenerationService.generateWithModel` 里 `resolveModelInputImages` 之后**直接透传**——它只把 `app-image://` 还原成 dataURL（否则第三方取不到图），http(s) 原样返回。谁也没被自动上传。
+
+- 🔴 **两个「生图工作台」同名，改错地方过一次**：`launchers.ts` 的 `/image-studio` → `ImageStudioView.vue` → `useImageStudioStore.generate()` 才是用户嘴里的「生图工作台」；`LongProjectAssetTab` 里那个是**同名的子 tab**（`LongProjectAssetWorkbench.vue`）。给「某个页面」加能力前先确认是哪个组件。
+- 🔴 **能在通用组件/服务层收口的别在页面里接**，但**「用户选择」类能力要落到每一处上传入口**——下沉到服务层就等于绕过用户选择。
+
+## duomi 异步任务：返回结构与「成功却提示失败」的坑
+
+**实测响应**（2026-10-29，`GET /v1/tasks/{id}`）：
+
+```json
+{ "id":"...", "state":"succeeded", "progress":0, "create_time":1793282498,
+  "update_time":1793282575, "action":"generate",
+  "data": { "images":[{"url":"https://cdn3.dmiapi.com/img/.../0.png?e=...&token=...","file_name":"output.png"}] } }
+```
+
+- `running` 期间**整份响应没有 `data` 字段**（只有 id/state/progress/三个时间/action）；`unwrapPayload` 的判据必须吃住这点。
+- 🔴 **`progress` 恒为 0**：实测 21 次轮询（63 秒）progress 全是 0，最后一跳直接 `succeeded`。不要指望它驱动进度条，右侧只显示 state 文案。
+- 🔴 **`generateWithDuomiModel` 必须同时返回 `imageUrls: [imageUrl]`**：生图工作台 `useImageStudioStore.generate` 判的是 `imageUrls`，duomi 原来只给 `imageUrl` → 后台明明生成成功、界面提示「生成失败」（用户实报）。现在两处都兜：service 补 `imageUrls`，store 再用 `imageUrl` 兜底。
+- 🔴 **任务 succeeded 但取不到 url 时不要笼统报「生成失败」**：改成「任务已完成，但未取到图片地址（返回结构可能与文档不符）」，否则下一轮排查又从零开始。
+- ⚠️ **图片 URL 带签名且会过期**：`?e=1793714559&token=...` 解码出来是生成后约 **5 天**。而 `image-history.service.persistDataUrl` 只处理 dataURL、http(s) 原样存 → 历史记录 5 天后会裂图。要根治得在生成后把远端图下载落盘成 `app-image://history/...`（尚未做，等用户定）。
+
+## 渲染层不要直接 fetch 远端图片（CORS 会伪装成「参考图转换失败」）
+
+`openaiImageService` 走 `/v1/images/edits` 时要把参考图读成 Blob。**绝不能只在渲染进程 fetch**：图床/CDN 不回 `Access-Control-Allow-Origin` 时浏览器只给一句 `Failed to fetch`，而 `<img>` 显示不受同源策略限制 → 现象是「图看得见、一生成就报参考图 1 转换失败」。
+
+- 统一入口：`electron/services/image-fetch.service.ts` → IPC `comic:fetchImageBase64` → 渲染层 `comicImage.fetchBase64`（`src/api/comic.ts`）。
+- `openaiImageService.readImageBlob(url)` 三路：`data:` 本地 atob｜`app-image://` 自己 fetch（协议已带 ACAO `*`）｜`http(s)` 主进程优先、失败回落渲染层（单测/浏览器没有 electronAPI）。
+- API 返回的 URL 型结果图（`fetchImageAsDataUrl`）也走同一条路，否则失败会静默 `continue`，表现成「生成成功但没图」。
+- 已知 host 对照：`cdn3.dmiapi.com` 有 `ACAO: *`（能 fetch）；`www.picgo.net` **没有**（必失败）。所以「云端参考图 + openai 类模型」是唯一暴雷组合。
+- ⚠️ 改主进程/preload 要**重启 Electron**，HMR 不生效。

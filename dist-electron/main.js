@@ -27,8 +27,8 @@ import crypto$1 from "crypto";
 import { Buffer as Buffer$1 } from "node:buffer";
 import sharp from "sharp";
 import require$$5$1, { readFile, mkdir, writeFile, rm, rename } from "node:fs/promises";
+import fs$7, { existsSync, readdirSync, statSync, readFileSync, unlinkSync, mkdirSync, renameSync, rmSync, rmdirSync } from "node:fs";
 import { webcrypto, createHash } from "node:crypto";
-import fs$7, { mkdirSync, existsSync, renameSync, readdirSync, rmSync } from "node:fs";
 import http$2 from "http";
 import * as https$2 from "https";
 import https__default from "https";
@@ -201,6 +201,38 @@ class FileService {
     return convertedMap;
   }
 }
+const HISTORY_IMAGE_URL_PREFIX = "app-image://history/";
+const ALLOWED_EXTENSION_RE$1 = /^(?:png|jpe?g|webp|gif|avif)$/;
+const DEFAULT_PRUNE_MIN_AGE_MS$1 = 10 * 60 * 1e3;
+function historyFilenameFromUrl(value) {
+  if (!value.startsWith(HISTORY_IMAGE_URL_PREFIX)) return null;
+  const raw = value.slice(HISTORY_IMAGE_URL_PREFIX.length);
+  if (!raw || raw.includes("/") || raw.includes("\\")) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+function collectHistoryFilenames(node2, into, seen = /* @__PURE__ */ new Set()) {
+  const visit = (value) => {
+    if (typeof value === "string") {
+      const filename = historyFilenameFromUrl(value);
+      if (filename) into.add(filename);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(node2);
+  return into;
+}
 class ImageHistoryService {
   constructor(rootProvider = () => path$7.join(app.getPath("userData"), "image-studio")) {
     this.rootProvider = rootProvider;
@@ -233,6 +265,7 @@ class ImageHistoryService {
     await writeFile(temporaryPath, JSON.stringify(normalized, null, 2), "utf8");
     await rm(this.metadataPath, { force: true });
     await rename(temporaryPath, this.metadataPath);
+    this.pruneOrphanImages();
     return normalized;
   }
   resolveImagePath(filename) {
@@ -241,13 +274,94 @@ class ImageHistoryService {
     const resolved = path$7.join(this.imagesDir, safeName);
     return resolved.startsWith(`${this.imagesDir}${path$7.sep}`) ? resolved : null;
   }
+  /**
+   * 列出磁盘上的历史图片（含大小与落盘时间）。
+   * 只认图片扩展名的普通文件，别的杂项一律忽略 —— 回收是**按这份清单删文件**的。
+   */
+  listHistoryImages() {
+    const dir2 = this.imagesDir;
+    if (!existsSync(dir2)) return [];
+    const files = [];
+    for (const entry of readdirSync(dir2, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const filename = entry.name;
+      const dot = filename.lastIndexOf(".");
+      if (dot <= 0) continue;
+      if (!ALLOWED_EXTENSION_RE$1.test(filename.slice(dot + 1).toLowerCase())) continue;
+      const fullPath = path$7.join(dir2, filename);
+      let stat2;
+      try {
+        stat2 = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      files.push({ filename, path: fullPath, bytes: stat2.size, mtimeMs: stat2.mtimeMs });
+    }
+    return files;
+  }
+  /**
+   * 按引用回收孤儿历史图片：磁盘上有、history.json 里没有任何一处引用。
+   *
+   * 同步实现：启动流程与 IPC 都直接调用，不需要 await。
+   *
+   * @param options.minAgeMs 保护期：落盘不到这个时间的文件不删
+   * @param options.dryRun 只统计不真删（设置页显示占用 / 排查用）
+   */
+  pruneOrphanImages(options = {}) {
+    const result = {
+      removedFilenames: [],
+      removedBytes: 0,
+      skippedRecent: 0,
+      metadataReadable: true
+    };
+    const referenced = /* @__PURE__ */ new Set();
+    let raw = null;
+    try {
+      raw = readFileSync(this.metadataPath, "utf8");
+    } catch (error2) {
+      if (error2.code !== "ENOENT") {
+        console.warn("[image-history] 历史元数据读取失败，跳过孤儿回收", error2);
+        result.metadataReadable = false;
+        return result;
+      }
+    }
+    if (raw !== null) {
+      try {
+        collectHistoryFilenames(JSON.parse(raw), referenced);
+      } catch (error2) {
+        console.warn("[image-history] 历史元数据损坏，跳过孤儿回收", error2);
+        result.metadataReadable = false;
+        return result;
+      }
+    }
+    const minAgeMs = options.minAgeMs ?? DEFAULT_PRUNE_MIN_AGE_MS$1;
+    const now = Date.now();
+    for (const file2 of this.listHistoryImages()) {
+      if (referenced.has(file2.filename)) continue;
+      if (minAgeMs > 0 && now - file2.mtimeMs < minAgeMs) {
+        result.skippedRecent += 1;
+        continue;
+      }
+      if (!options.dryRun) {
+        try {
+          unlinkSync(file2.path);
+        } catch (error2) {
+          console.warn("[image-history] 孤儿文件删除失败（跳过，下次再试）", file2.path, error2);
+          continue;
+        }
+      }
+      result.removedFilenames.push(file2.filename);
+      result.removedBytes += file2.bytes;
+    }
+    return result;
+  }
   async persistDataUrl(value, stem) {
     const match = value.match(/^data:image\/(png|jpe?g|webp);base64,(.+)$/i);
     if (!match) return value;
     const extension = match[1].toLowerCase().replace("jpeg", "jpg");
     const filename = `${stem}.${extension}`;
     await writeFile(path$7.join(this.imagesDir, filename), Buffer.from(match[2], "base64"));
-    return `app-image://history/${encodeURIComponent(filename)}`;
+    return `${HISTORY_IMAGE_URL_PREFIX}${encodeURIComponent(filename)}`;
   }
 }
 const imageHistoryService = new ImageHistoryService();
@@ -844,6 +958,7 @@ const UNSAFE_DIR_CHARS_SOURCE = '[\\\\/:*?"<>|#\\u0000-\\u001f]';
 const UNSAFE_DIR_CHARS_RE = new RegExp(UNSAFE_DIR_CHARS_SOURCE);
 const UNSAFE_DIR_CHARS_GLOBAL_RE = new RegExp(UNSAFE_DIR_CHARS_SOURCE, "g");
 const COMIC_IMAGE_URL_PREFIX = "app-image://comic/";
+const DEFAULT_PRUNE_MIN_AGE_MS = 10 * 60 * 1e3;
 function isProjectImageKind(value) {
   return PROJECT_IMAGE_KINDS.includes(value);
 }
@@ -881,6 +996,12 @@ function parseComicImageUrl(url2) {
   }
   if (!isSafeProjectDirName(dirName)) return null;
   return { dirName, kind, filename, hash };
+}
+function normalizeComicImageUrl(value) {
+  if (typeof value !== "string") return null;
+  const parsed = parseComicImageUrl(value);
+  if (!parsed) return null;
+  return `${COMIC_IMAGE_URL_PREFIX}${encodeURIComponent(parsed.dirName)}/${parsed.kind}/${parsed.filename}`;
 }
 function parseImageDataUrl(value) {
   if (!value.startsWith("data:image/")) return null;
@@ -995,6 +1116,154 @@ class ProjectImageStore {
         removed = true;
       } catch (error2) {
         console.warn("[project-images] 项目图片目录清理失败（残留文件不影响数据）", error2);
+      }
+    }
+    return removed;
+  }
+  /**
+   * 精确删除若干项目目录（按目录名，不做后缀匹配）。
+   *
+   * ⚠️ 与 `removeProjectDirByProjectId` 的区别在这：后缀只有 6 位，
+   * 两个项目 id 撞上前 6 位（不同项目名）时，按后缀删会把**别人项目的目录一起 rm -rf**。
+   * 删除项目应该走这里 —— 目录名从「库内引用」里拿，一定是这个项目自己的。
+   */
+  removeProjectDirs(dirNames) {
+    const removed = [];
+    for (const dirName of new Set(dirNames)) {
+      if (!isSafeProjectDirName(dirName)) continue;
+      const target = this.projectDirPath(dirName);
+      if (!existsSync(target)) continue;
+      try {
+        rmSync(target, { recursive: true, force: true });
+        this.createdDirs.delete(dirName);
+        removed.push(dirName);
+      } catch (error2) {
+        console.warn("[project-images] 项目图片目录清理失败（残留文件不影响数据）", error2);
+      }
+    }
+    return removed;
+  }
+  /**
+   * 列出磁盘上所有外置图片（含大小与落盘时间）。
+   * 只认「内容寻址」的文件名（40 位 sha1 + 白名单扩展名），别的杂项一律忽略 ——
+   * 后续 GC 是**按这份清单删文件**的，多认一个杂项就可能误删用户放进来的东西。
+   */
+  listProjectImages() {
+    const root2 = this.root;
+    if (!existsSync(root2)) return [];
+    const files = [];
+    for (const dirEntry of readdirSync(root2, { withFileTypes: true })) {
+      if (!dirEntry.isDirectory() || !isSafeProjectDirName(dirEntry.name)) continue;
+      const projectDir = path$7.join(root2, dirEntry.name);
+      let kindEntries;
+      try {
+        kindEntries = readdirSync(projectDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const kindEntry of kindEntries) {
+        if (!kindEntry.isDirectory() || !isProjectImageKind(kindEntry.name)) continue;
+        const kindDir = path$7.join(projectDir, kindEntry.name);
+        let fileEntries;
+        try {
+          fileEntries = readdirSync(kindDir, { withFileTypes: true });
+        } catch {
+          continue;
+        }
+        for (const fileEntry of fileEntries) {
+          if (!fileEntry.isFile()) continue;
+          const filename = fileEntry.name;
+          const dot = filename.lastIndexOf(".");
+          if (dot <= 0) continue;
+          if (!HASH_RE.test(filename.slice(0, dot))) continue;
+          if (!ALLOWED_EXTENSION_RE.test(filename.slice(dot + 1).toLowerCase())) continue;
+          const fullPath = path$7.join(kindDir, filename);
+          let stat2;
+          try {
+            stat2 = statSync(fullPath);
+          } catch {
+            continue;
+          }
+          files.push({
+            dirName: dirEntry.name,
+            kind: kindEntry.name,
+            filename,
+            url: `${COMIC_IMAGE_URL_PREFIX}${encodeURIComponent(dirEntry.name)}/${kindEntry.name}/${filename}`,
+            path: fullPath,
+            bytes: stat2.size,
+            mtimeMs: stat2.mtimeMs
+          });
+        }
+      }
+    }
+    return files;
+  }
+  /**
+   * 按引用回收孤儿图片：磁盘上有、库里没有任何一处引用的文件删掉，顺手清空目录。
+   *
+   * 为什么必须按引用而不是「删图时顺手删文件」：
+   * 文件名是内容 sha1、**项目内去重**，同一张图可能同时被「生成图」和「参考图」字段引用；
+   * 删掉一处就删文件，另一处立刻断图。只有拿到全库引用全集才能判断。
+   *
+   * @param referencedUrls 全库引用（任意形态，内部会规范化；非本项目引用自动忽略）
+   * @param options.minAgeMs 保护期：落盘不到这个时间的文件不删 —— 外置发生在写库之前，
+   *   万一某次写盘失败，刚写完的图还没出现在库引用里，直接删就是数据丢失
+   * @param options.dryRun 只统计不真删（排查用）
+   */
+  pruneOrphanImages(referencedUrls, options = {}) {
+    const referenced = /* @__PURE__ */ new Set();
+    for (const url2 of referencedUrls) {
+      const normalized = normalizeComicImageUrl(url2);
+      if (normalized) referenced.add(normalized);
+    }
+    const minAgeMs = options.minAgeMs ?? DEFAULT_PRUNE_MIN_AGE_MS;
+    const now = Date.now();
+    const result = { removed: [], removedBytes: 0, skippedRecent: 0, removedDirs: [] };
+    for (const file2 of this.listProjectImages()) {
+      if (referenced.has(file2.url)) continue;
+      if (minAgeMs > 0 && now - file2.mtimeMs < minAgeMs) {
+        result.skippedRecent += 1;
+        continue;
+      }
+      if (!options.dryRun) {
+        try {
+          unlinkSync(file2.path);
+        } catch (error2) {
+          console.warn("[project-images] 孤儿文件删除失败（跳过，下次再试）", file2.path, error2);
+          continue;
+        }
+      }
+      result.removed.push(file2.url);
+      result.removedBytes += file2.bytes;
+    }
+    if (!options.dryRun) result.removedDirs = this.removeEmptyDirs();
+    return result;
+  }
+  /** 清掉空的分类目录 / 项目目录（只删空目录，非空一律不动）。 */
+  removeEmptyDirs() {
+    const removed = [];
+    const root2 = this.root;
+    if (!existsSync(root2)) return removed;
+    for (const dirEntry of readdirSync(root2, { withFileTypes: true })) {
+      if (!dirEntry.isDirectory() || !isSafeProjectDirName(dirEntry.name)) continue;
+      const projectDir = path$7.join(root2, dirEntry.name);
+      for (const kind of PROJECT_IMAGE_KINDS) {
+        const kindDir = path$7.join(projectDir, kind);
+        if (!existsSync(kindDir)) continue;
+        try {
+          if (readdirSync(kindDir).length) continue;
+          rmdirSync(kindDir);
+          removed.push(`${dirEntry.name}/${kind}`);
+        } catch {
+        }
+      }
+      try {
+        if (!readdirSync(projectDir).length) {
+          rmdirSync(projectDir);
+          this.createdDirs.delete(dirEntry.name);
+          removed.push(dirEntry.name);
+        }
+      } catch {
       }
     }
     return removed;
@@ -2461,6 +2730,7 @@ class ComicDatabaseService {
     }
     this.initialized = true;
     await this.migrateInlineImages();
+    this.pruneOrphanImages();
   }
   /**
    * 一次性迁移：把历史遗留的内联图片搬出库外，库文件从此只留引用。
@@ -2501,6 +2771,11 @@ class ComicDatabaseService {
     }
     for (const material of this.data.materials) {
       await externalizeMaterialImage(material, dirNameOf(material.projectId), this.imageStore);
+    }
+    for (const task of this.data.generationTasks) {
+      const refs = [];
+      collectProjectImageRefs(task, refs);
+      await externalizeRefs(refs, dirNameOf(task.projectId), this.imageStore);
     }
   }
   /** 写盘前统一外置，再落库。**项目库的每个写入口都要走这里**。 */
@@ -2556,10 +2831,10 @@ class ComicDatabaseService {
     await this.persistProjectData();
     return project;
   }
-  deleteProject(id) {
-    this.data.projects = this.data.projects.filter((p) => p.id !== id);
-    this.saveProjectDataToFile();
-  }
+  // ⚠️ 删项目只有 `deleteProjectCascade` 一个入口。
+  // 早先还留着一个「只删 projects 数组、不动资产/素材/任务/图片目录」的 deleteProject，
+  // 渲染层从未调用它（preload 的 `comic:db:deleteProject` 走的是 cascade），
+  // 但它一旦被误用就会留下一整份孤儿资产 + 一个永远没人回收的图片目录 —— 已删除。
   // ========== ModelConfigs ==========
   getAllModelConfigs() {
     return [...this.settings.modelConfigs].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
@@ -2669,14 +2944,71 @@ class ComicDatabaseService {
   /**
    * 删除项目及其所有关联数据
    * 对应原 Dexie 的级联删除逻辑
+   *
+   * 图片目录的回收顺序与判据都是刻意的：
+   * ① **删数据之前**先记下这个项目引用到的目录名 —— 删完就再也算不出来了；
+   * ② 删完数据后，把「剩余库仍然引用的目录」减掉 —— 只删真正没人用的目录。
+   *    这样即使有人把 A 项目的图手工拷进 B 项目字段（跨项目引用），也不会因为删 B 把 A 的图删掉；
+   * ③ 最后跑一遍文件级 GC，清掉同目录下已无引用的旧文件（改过名 / 被覆盖的图）。
+   *
+   * 🔴 不要退回「按 id 前 6 位后缀匹配目录名」的老写法：后缀只有 6 位，
+   * 两个项目撞上前 6 位（名字不同）时会把**另一个项目的整目录 rm -rf**。
    */
   async deleteProjectCascade(projectId) {
+    const candidateDirs = this.projectImageDirNames(projectId);
     this.data.generationTasks = this.data.generationTasks.filter((task) => task.projectId !== projectId);
     this.data.projectAssets = this.data.projectAssets.filter((asset) => asset.projectId !== projectId);
     this.data.materials = this.data.materials.filter((material) => material.projectId !== projectId);
     this.data.projects = this.data.projects.filter((project) => project.id !== projectId);
     this.saveProjectDataToFile();
-    this.imageStore.removeProjectDirByProjectId(projectId);
+    const survivors = /* @__PURE__ */ new Set();
+    for (const url2 of collectReferencedImageUrls(this.data)) {
+      const parsed = parseComicImageUrl(url2);
+      if (parsed) survivors.add(parsed.dirName);
+    }
+    const doomed = [...candidateDirs].filter((dirName) => !survivors.has(dirName));
+    if (doomed.length) {
+      const removedDirs = this.imageStore.removeProjectDirs(doomed);
+      if (removedDirs.length) console.log(`[project-images] 回收项目图片目录 ${removedDirs.length} 个`);
+    }
+    this.pruneOrphanImages();
+  }
+  /** 某个项目（含它的资产 / 素材 / 任务）引用到的所有图片目录名。 */
+  projectImageDirNames(projectId) {
+    const dirs = /* @__PURE__ */ new Set();
+    const collect = (node2) => {
+      for (const url2 of collectReferencedImageUrls(node2)) {
+        const parsed = parseComicImageUrl(url2);
+        if (parsed) dirs.add(parsed.dirName);
+      }
+    };
+    collect(this.data.projects.find((project) => project.id === projectId));
+    collect(this.data.projectAssets.filter((asset) => asset.projectId === projectId));
+    collect(this.data.materials.filter((material) => material.projectId === projectId));
+    collect(this.data.generationTasks.filter((task) => task.projectId === projectId));
+    return dirs;
+  }
+  /**
+   * 孤儿图片 GC：磁盘上有、库里没有任何引用的文件删掉。
+   *
+   * 触发时机：
+   * - **启动时**（`init` 尾部）—— 收拾上一次运行留下的残留；
+   * - **删项目后**（`deleteProjectCascade` 尾部）—— 同目录下已无引用的旧文件。
+   *
+   * 引用全集按**值形态**扫（凡 `app-image://comic/` 开头的字符串都算），
+   * 不依赖 `IMAGE_FIELD_KINDS` —— 白名单漏登记一个字段，内部外置只是「少搬一张图」，
+   * 而这里漏一个就是「把在用的图删了」。宁可多留，不能误删。
+   */
+  pruneOrphanImages(options = {}) {
+    const referenced = collectReferencedImageUrls(this.data);
+    const result = this.imageStore.pruneOrphanImages(referenced, options);
+    if (result.removed.length) {
+      const mb = (result.removedBytes / 1024 / 1024).toFixed(2);
+      console.log(
+        `[project-images] 回收孤儿图片 ${result.removed.length} 个（${mb}MB）` + (result.skippedRecent ? `，跳过 ${result.skippedRecent} 个保护期内的新文件` : "")
+      );
+    }
+    return result;
   }
   // ========== 密钥保护（只作用于设置分区） ==========
   protectCredentials(data) {
@@ -2757,8 +3089,22 @@ const IMAGE_FIELD_KINDS = {
   // 公众号 / 短篇项目（`ComicProject.generatedImages` 是 Record<页索引, dataURL>）
   generatedImages: "generated",
   generatedCoverImage: "generated",
+  /** 项目封面（单张字符串）。可能是磁盘路径 —— 非 dataURL / 非外置引用时原样保留。 */
+  coverImage: "generated",
   // 资产（`ProjectAsset.outfits[].referenceImage` 是单张字符串，不是数组）
-  referenceImage: "reference"
+  referenceImage: "reference",
+  /**
+   * 分镜绘图配置里的「风格参考图」（@deprecated，老数据可能残留 base64）。
+   * 不登记的话这批图永远留在库里，而且迁移统计里的「已无内联图片」是假象。
+   */
+  styleReferenceImages: "reference",
+  /**
+   * 生图任务记录（`GenerationTask`）：`refImages` 是当次请求发出去的参考图，
+   * `resultImageUrl` 是结果图。任务记录也落库（`data.generationTasks`），
+   * 历史任务里的 base64 同样要吃这套外置，否则库会随任务条数一路膨胀。
+   */
+  refImages: "reference",
+  resultImageUrl: "generated"
 };
 const PAGE_REF_IMAGE_BUCKETS = ["character", "scene", "prop"];
 function collectProjectImageRefs(node2, refs, seen = /* @__PURE__ */ new Set()) {
@@ -2822,12 +3168,31 @@ function hasInlineImagesIn(node2) {
     (ref2) => typeof ref2.parent[ref2.key] === "string" && ref2.parent[ref2.key].startsWith("data:image/")
   );
 }
+function collectReferencedImageUrls(node2, into = /* @__PURE__ */ new Set(), seen = /* @__PURE__ */ new Set()) {
+  const visit = (value) => {
+    if (typeof value === "string") {
+      if (value.startsWith(COMIC_IMAGE_URL_PREFIX)) into.add(value);
+      return;
+    }
+    if (!value || typeof value !== "object") return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item);
+      return;
+    }
+    for (const child of Object.values(value)) visit(child);
+  };
+  visit(node2);
+  return into;
+}
 function hasInlineProjectImages(project) {
   return hasInlineImagesIn(project);
 }
 function hasInlineImagesInData(data) {
   if (data.projects.some(hasInlineProjectImages)) return true;
   if (data.projectAssets.some((asset) => hasInlineImagesIn(asset))) return true;
+  if (data.generationTasks.some((task) => hasInlineImagesIn(task))) return true;
   return data.materials.some(
     (material) => typeof material.url === "string" && material.url.startsWith("data:image/")
   );
@@ -15191,7 +15556,14 @@ var _eval = EvalError;
 var range$2 = RangeError;
 var ref = ReferenceError;
 var syntax = SyntaxError;
-var type = TypeError;
+var type;
+var hasRequiredType;
+function requireType() {
+  if (hasRequiredType) return type;
+  hasRequiredType = 1;
+  type = TypeError;
+  return type;
+}
 var uri = URIError;
 var abs$1 = Math.abs;
 var floor$1 = Math.floor;
@@ -15437,7 +15809,7 @@ function requireCallBindApplyHelpers() {
   if (hasRequiredCallBindApplyHelpers) return callBindApplyHelpers;
   hasRequiredCallBindApplyHelpers = 1;
   var bind3 = functionBind;
-  var $TypeError2 = type;
+  var $TypeError2 = requireType();
   var $call2 = requireFunctionCall();
   var $actualApply = requireActualApply();
   callBindApplyHelpers = function callBindBasic(args) {
@@ -15510,7 +15882,7 @@ var $EvalError = _eval;
 var $RangeError = range$2;
 var $ReferenceError = ref;
 var $SyntaxError = syntax;
-var $TypeError$1 = type;
+var $TypeError$1 = requireType();
 var $URIError = uri;
 var abs = abs$1;
 var floor = floor$1;
@@ -15841,7 +16213,7 @@ var GetIntrinsic2 = getIntrinsic;
 var $defineProperty = GetIntrinsic2("%Object.defineProperty%", true);
 var hasToStringTag = requireShams()();
 var hasOwn$1 = hasown;
-var $TypeError = type;
+var $TypeError = requireType();
 var toStringTag = hasToStringTag ? Symbol.toStringTag : null;
 var esSetTostringtag = function setToStringTag(object, value) {
   var overrideIfSet = arguments.length > 2 && !!arguments[2] && arguments[2].force;
@@ -15885,9 +16257,9 @@ var populate = populate$1;
 function escapeHeaderParam(str) {
   return String(str).replace(/\r/g, "%0D").replace(/\n/g, "%0A").replace(/"/g, "%22");
 }
-function FormData$2(options) {
-  if (!(this instanceof FormData$2)) {
-    return new FormData$2(options);
+function FormData$1(options) {
+  if (!(this instanceof FormData$1)) {
+    return new FormData$1(options);
   }
   this._overheadLength = 0;
   this._valueLength = 0;
@@ -15898,10 +16270,10 @@ function FormData$2(options) {
     this[option] = options[option];
   }
 }
-util$e.inherits(FormData$2, CombinedStream);
-FormData$2.LINE_BREAK = "\r\n";
-FormData$2.DEFAULT_CONTENT_TYPE = "application/octet-stream";
-FormData$2.prototype.append = function(field, value, options) {
+util$e.inherits(FormData$1, CombinedStream);
+FormData$1.LINE_BREAK = "\r\n";
+FormData$1.DEFAULT_CONTENT_TYPE = "application/octet-stream";
+FormData$1.prototype.append = function(field, value, options) {
   options = options || {};
   if (typeof options === "string") {
     options = { filename: options };
@@ -15921,7 +16293,7 @@ FormData$2.prototype.append = function(field, value, options) {
   append2(footer);
   this._trackLength(header, value, options);
 };
-FormData$2.prototype._trackLength = function(header, value, options) {
+FormData$1.prototype._trackLength = function(header, value, options) {
   var valueLength = 0;
   if (options.knownLength != null) {
     valueLength += Number(options.knownLength);
@@ -15931,7 +16303,7 @@ FormData$2.prototype._trackLength = function(header, value, options) {
     valueLength = Buffer.byteLength(value);
   }
   this._valueLength += valueLength;
-  this._overheadLength += Buffer.byteLength(header) + FormData$2.LINE_BREAK.length;
+  this._overheadLength += Buffer.byteLength(header) + FormData$1.LINE_BREAK.length;
   if (!value || !value.path && !(value.readable && hasOwn(value, "httpVersion")) && !(value instanceof Stream$2)) {
     return;
   }
@@ -15939,7 +16311,7 @@ FormData$2.prototype._trackLength = function(header, value, options) {
     this._valuesToMeasure.push(value);
   }
 };
-FormData$2.prototype._lengthRetriever = function(value, callback) {
+FormData$1.prototype._lengthRetriever = function(value, callback) {
   if (hasOwn(value, "fd")) {
     if (value.end != void 0 && value.end != Infinity && value.start != void 0) {
       callback(null, value.end + 1 - (value.start ? value.start : 0));
@@ -15965,7 +16337,7 @@ FormData$2.prototype._lengthRetriever = function(value, callback) {
     callback("Unknown stream");
   }
 };
-FormData$2.prototype._multiPartHeader = function(field, value, options) {
+FormData$1.prototype._multiPartHeader = function(field, value, options) {
   if (typeof options.header === "string") {
     return options.header;
   }
@@ -15992,13 +16364,13 @@ FormData$2.prototype._multiPartHeader = function(field, value, options) {
         header = [header];
       }
       if (header.length) {
-        contents += prop + ": " + header.join("; ") + FormData$2.LINE_BREAK;
+        contents += prop + ": " + header.join("; ") + FormData$1.LINE_BREAK;
       }
     }
   }
-  return "--" + this.getBoundary() + FormData$2.LINE_BREAK + contents + FormData$2.LINE_BREAK;
+  return "--" + this.getBoundary() + FormData$1.LINE_BREAK + contents + FormData$1.LINE_BREAK;
 };
-FormData$2.prototype._getContentDisposition = function(value, options) {
+FormData$1.prototype._getContentDisposition = function(value, options) {
   var filename;
   if (typeof options.filepath === "string") {
     filename = path$5.normalize(options.filepath).replace(/\\/g, "/");
@@ -16011,7 +16383,7 @@ FormData$2.prototype._getContentDisposition = function(value, options) {
     return 'filename="' + escapeHeaderParam(filename) + '"';
   }
 };
-FormData$2.prototype._getContentType = function(value, options) {
+FormData$1.prototype._getContentType = function(value, options) {
   var contentType = options.contentType;
   if (!contentType && value && value.name) {
     contentType = mime.lookup(value.name);
@@ -16026,13 +16398,13 @@ FormData$2.prototype._getContentType = function(value, options) {
     contentType = mime.lookup(options.filepath || options.filename);
   }
   if (!contentType && value && typeof value === "object") {
-    contentType = FormData$2.DEFAULT_CONTENT_TYPE;
+    contentType = FormData$1.DEFAULT_CONTENT_TYPE;
   }
   return contentType;
 };
-FormData$2.prototype._multiPartFooter = function() {
+FormData$1.prototype._multiPartFooter = function() {
   return (function(next) {
-    var footer = FormData$2.LINE_BREAK;
+    var footer = FormData$1.LINE_BREAK;
     var lastPart = this._streams.length === 0;
     if (lastPart) {
       footer += this._lastBoundary();
@@ -16040,10 +16412,10 @@ FormData$2.prototype._multiPartFooter = function() {
     next(footer);
   }).bind(this);
 };
-FormData$2.prototype._lastBoundary = function() {
-  return "--" + this.getBoundary() + "--" + FormData$2.LINE_BREAK;
+FormData$1.prototype._lastBoundary = function() {
+  return "--" + this.getBoundary() + "--" + FormData$1.LINE_BREAK;
 };
-FormData$2.prototype.getHeaders = function(userHeaders) {
+FormData$1.prototype.getHeaders = function(userHeaders) {
   var header;
   var formHeaders = {
     "content-type": "multipart/form-data; boundary=" + this.getBoundary()
@@ -16055,19 +16427,19 @@ FormData$2.prototype.getHeaders = function(userHeaders) {
   }
   return formHeaders;
 };
-FormData$2.prototype.setBoundary = function(boundary) {
+FormData$1.prototype.setBoundary = function(boundary) {
   if (typeof boundary !== "string") {
     throw new TypeError("FormData boundary must be a string");
   }
   this._boundary = boundary;
 };
-FormData$2.prototype.getBoundary = function() {
+FormData$1.prototype.getBoundary = function() {
   if (!this._boundary) {
     this._generateBoundary();
   }
   return this._boundary;
 };
-FormData$2.prototype.getBuffer = function() {
+FormData$1.prototype.getBuffer = function() {
   var dataBuffer = new Buffer.alloc(0);
   var boundary = this.getBoundary();
   for (var i = 0, len = this._streams.length; i < len; i++) {
@@ -16078,16 +16450,16 @@ FormData$2.prototype.getBuffer = function() {
         dataBuffer = Buffer.concat([dataBuffer, Buffer.from(this._streams[i])]);
       }
       if (typeof this._streams[i] !== "string" || this._streams[i].substring(2, boundary.length + 2) !== boundary) {
-        dataBuffer = Buffer.concat([dataBuffer, Buffer.from(FormData$2.LINE_BREAK)]);
+        dataBuffer = Buffer.concat([dataBuffer, Buffer.from(FormData$1.LINE_BREAK)]);
       }
     }
   }
   return Buffer.concat([dataBuffer, Buffer.from(this._lastBoundary())]);
 };
-FormData$2.prototype._generateBoundary = function() {
+FormData$1.prototype._generateBoundary = function() {
   this._boundary = "--------------------------" + crypto.randomBytes(12).toString("hex");
 };
-FormData$2.prototype.getLengthSync = function() {
+FormData$1.prototype.getLengthSync = function() {
   var knownLength = this._overheadLength + this._valueLength;
   if (this._streams.length) {
     knownLength += this._lastBoundary().length;
@@ -16097,14 +16469,14 @@ FormData$2.prototype.getLengthSync = function() {
   }
   return knownLength;
 };
-FormData$2.prototype.hasKnownLength = function() {
+FormData$1.prototype.hasKnownLength = function() {
   var hasKnownLength = true;
   if (this._valuesToMeasure.length) {
     hasKnownLength = false;
   }
   return hasKnownLength;
 };
-FormData$2.prototype.getLength = function(cb) {
+FormData$1.prototype.getLength = function(cb) {
   var knownLength = this._overheadLength + this._valueLength;
   if (this._streams.length) {
     knownLength += this._lastBoundary().length;
@@ -16124,7 +16496,7 @@ FormData$2.prototype.getLength = function(cb) {
     cb(null, knownLength);
   });
 };
-FormData$2.prototype.submit = function(params, cb) {
+FormData$1.prototype.submit = function(params, cb) {
   var request;
   var options;
   var defaults2 = { method: "post" };
@@ -16171,19 +16543,19 @@ FormData$2.prototype.submit = function(params, cb) {
   }).bind(this));
   return request;
 };
-FormData$2.prototype._error = function(err) {
+FormData$1.prototype._error = function(err) {
   if (!this.error) {
     this.error = err;
     this.pause();
     this.emit("error", err);
   }
 };
-FormData$2.prototype.toString = function() {
+FormData$1.prototype.toString = function() {
   return "[object FormData]";
 };
-setToStringTag2(FormData$2.prototype, "FormData");
-var form_data = FormData$2;
-const FormData$1 = /* @__PURE__ */ getDefaultExportFromCjs$1(form_data);
+setToStringTag2(FormData$1.prototype, "FormData");
+var form_data = FormData$1;
+const FormData$2 = /* @__PURE__ */ getDefaultExportFromCjs$1(form_data);
 const PlatformBuffer = {
   isBufferAvailable() {
     return typeof Buffer !== "undefined";
@@ -16216,7 +16588,7 @@ function toFormData$1(obj, formData, options) {
   if (!utils$3.isObject(obj)) {
     throw new TypeError("target must be an object");
   }
-  formData = formData || new (FormData$1 || FormData)();
+  formData = formData || new (FormData$2 || FormData)();
   options = utils$3.toFlatObject(
     options,
     {
@@ -16488,7 +16860,7 @@ const platform$2 = {
   isNode: true,
   classes: {
     URLSearchParams,
-    FormData: FormData$1,
+    FormData: FormData$2,
     Blob: typeof Blob !== "undefined" && Blob || null
   },
   ALPHABET,
@@ -21889,10 +22261,10 @@ class ComicUploadService {
    * @returns 上传结果
    */
   async uploadImage(request) {
-    var _a3;
+    var _a3, _b2;
     const { base64, filename, mimetype, options = {} } = request;
     try {
-      const formData = new FormData$1();
+      const formData = new FormData$2();
       const buffer = Buffer.from(base64, "base64");
       formData.append("source", buffer, {
         filename,
@@ -21930,7 +22302,9 @@ class ComicUploadService {
       } else {
         return {
           success: false,
-          error: result.status_txt || "上传失败"
+          // PicGo 失败时真正有用的原因在 error.message 里（如「API key can't be null」），
+          // status_txt 只有一句 "Bad Request"，照抄等于没报
+          error: ((_b2 = result.error) == null ? void 0 : _b2.message) || result.status_txt || "上传失败"
         };
       }
     } catch (error2) {
@@ -21953,9 +22327,9 @@ class ComicUploadService {
    * @param options - 上传选项
    */
   async uploadImageFromUrl(imageUrl, options = {}) {
-    var _a3;
+    var _a3, _b2;
     try {
-      const formData = new FormData$1();
+      const formData = new FormData$2();
       formData.append("source", imageUrl);
       if (options.title) formData.append("title", options.title);
       if (options.description) formData.append("description", options.description);
@@ -21989,7 +22363,7 @@ class ComicUploadService {
       } else {
         return {
           success: false,
-          error: result.status_txt || "上传失败"
+          error: ((_b2 = result.error) == null ? void 0 : _b2.message) || result.status_txt || "上传失败"
         };
       }
     } catch (error2) {
@@ -46548,8 +46922,8 @@ vending.isRegisteredFormat = function(format) {
 vending.registerFormat("zip", zip);
 vending.registerFormat("tar", tar);
 vending.registerFormat("json", json);
-var archiver$1 = vending;
-const archiver = /* @__PURE__ */ getDefaultExportFromCjs$1(archiver$1);
+var archiver = vending;
+const archiver$1 = /* @__PURE__ */ getDefaultExportFromCjs$1(archiver);
 const VIBE_PRESETS = {
   none: {
     enabled: false,
@@ -47248,7 +47622,7 @@ class ComicDownloadService {
       const safeFolderName = folderName ? folderName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5]/g, "_") : `images_${timestamp}`;
       const zipPath = path$6.join(this.downloadsDir, `${safeFolderName}.zip`);
       const output = fs$8.createWriteStream(zipPath);
-      const archive = archiver("zip", { zlib: { level: 9 } });
+      const archive = archiver$1("zip", { zlib: { level: 9 } });
       output.on("close", () => {
         console.log(`ZIP 文件创建完成：${zipPath}`);
       });
@@ -47341,7 +47715,7 @@ class ComicOpenaiProxyService {
     try {
       let response;
       if (formData) {
-        const form = new FormData$1();
+        const form = new FormData$2();
         for (const [key, value] of Object.entries(formData.fields)) {
           form.append(key, value);
         }
@@ -47394,6 +47768,47 @@ class ComicOpenaiProxyService {
   }
 }
 const comicOpenaiProxyService = new ComicOpenaiProxyService();
+const MAX_REMOTE_IMAGE_BYTES = 32 * 1024 * 1024;
+class ImageFetchService {
+  async fetchAsBase64(url2) {
+    if (!/^https?:\/\//i.test(url2)) {
+      return { success: false, error: "只支持 http(s) 图片地址" };
+    }
+    try {
+      const response = await axios.get(url2, {
+        responseType: "arraybuffer",
+        timeout: 3e4,
+        maxContentLength: MAX_REMOTE_IMAGE_BYTES,
+        maxBodyLength: Infinity,
+        validateStatus: () => true,
+        headers: {
+          // 部分图床/CDN 拒绝无 UA 的请求
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ComicStudio/1.0",
+          Accept: "image/*,*/*;q=0.8"
+        }
+      });
+      if (response.status < 200 || response.status >= 300) {
+        return { success: false, error: `HTTP ${response.status}` };
+      }
+      const buffer = Buffer.from(response.data);
+      if (!buffer.length) {
+        return { success: false, error: "响应内容为空" };
+      }
+      if (buffer.length > MAX_REMOTE_IMAGE_BYTES) {
+        return {
+          success: false,
+          error: `图片过大（${(buffer.length / 1024 / 1024).toFixed(1)}MB）`
+        };
+      }
+      const contentType = String(response.headers["content-type"] || "");
+      const mimetype = contentType.split(";")[0].trim() || "image/png";
+      return { success: true, base64: buffer.toString("base64"), mimetype };
+    } catch (error2) {
+      return { success: false, error: (error2 == null ? void 0 : error2.message) || "下载图片失败" };
+    }
+  }
+}
+const imageFetchService = new ImageFetchService();
 let directSessionPromise = null;
 function getDirectSession() {
   if (!directSessionPromise) {
@@ -47583,6 +47998,9 @@ function registerComicIpc() {
   ipcMain.handle("comic:downloadBatch", (_e, request) => {
     return comicDownloadService.downloadBatch(request);
   });
+  ipcMain.handle("comic:fetchImageBase64", (_e, url2) => {
+    return imageFetchService.fetchAsBase64(url2);
+  });
   ipcMain.handle("comic:openaiProxy", (_e, request) => {
     return comicOpenaiProxyService.proxy(request);
   });
@@ -47601,6 +48019,62 @@ function registerComicIpc() {
     shell.showItemInFolder(filePath);
     return { success: true };
   });
+}
+function summarize(buckets) {
+  return {
+    totalFiles: buckets.reduce((sum, bucket) => sum + bucket.files, 0),
+    totalBytes: buckets.reduce((sum, bucket) => sum + bucket.bytes, 0),
+    totalOrphanFiles: buckets.reduce((sum, bucket) => sum + bucket.orphanFiles, 0),
+    totalOrphanBytes: buckets.reduce((sum, bucket) => sum + bucket.orphanBytes, 0)
+  };
+}
+function scanImageStorage() {
+  const comicFiles = projectImageStore.listProjectImages();
+  const comicPrune = comicDbService.pruneOrphanImages({ dryRun: true });
+  const comic = {
+    files: comicFiles.length,
+    bytes: comicFiles.reduce((sum, file2) => sum + file2.bytes, 0),
+    orphanFiles: comicPrune.removed.length,
+    orphanBytes: comicPrune.removedBytes,
+    skippedRecent: comicPrune.skippedRecent,
+    safeToClean: true
+  };
+  const historyFiles = imageHistoryService.listHistoryImages();
+  const historyPrune = imageHistoryService.pruneOrphanImages({ dryRun: true });
+  const history = {
+    files: historyFiles.length,
+    bytes: historyFiles.reduce((sum, file2) => sum + file2.bytes, 0),
+    orphanFiles: historyPrune.removedFilenames.length,
+    orphanBytes: historyPrune.removedBytes,
+    skippedRecent: historyPrune.skippedRecent,
+    safeToClean: historyPrune.metadataReadable
+  };
+  return { comic, history, ...summarize([comic, history]) };
+}
+function cleanImageStorage() {
+  const comicPrune = comicDbService.pruneOrphanImages();
+  const historyPrune = imageHistoryService.pruneOrphanImages();
+  const usage = scanImageStorage();
+  return {
+    ...usage,
+    removedFiles: comicPrune.removed.length + historyPrune.removedFilenames.length,
+    removedBytes: comicPrune.removedBytes + historyPrune.removedBytes
+  };
+}
+function pruneHistoryImagesOnStartup() {
+  try {
+    const result = imageHistoryService.pruneOrphanImages();
+    if (result.removedFilenames.length) {
+      const mb = (result.removedBytes / 1024 / 1024).toFixed(2);
+      console.log(`[image-history] 回收孤儿图片 ${result.removedFilenames.length} 个（${mb}MB）`);
+    }
+  } catch (error2) {
+    console.warn("[image-history] 启动时孤儿回收失败", error2);
+  }
+}
+function registerStorageIpc() {
+  ipcMain.handle("image-storage:usage", () => scanImageStorage());
+  ipcMain.handle("image-storage:clean", () => cleanImageStorage());
 }
 const __dirname$1 = path$7.dirname(fileURLToPath(import.meta.url));
 process.env.APP_ROOT = path$7.join(__dirname$1, "..");
@@ -47673,6 +48147,7 @@ app.on("activate", () => {
 app.whenReady().then(async () => {
   registerImageProtocol();
   await Promise.all([dbService.init(), comicDbService.init()]);
+  pruneHistoryImagesOnStartup();
   createWindow();
   registerFileIpc();
   registerImageIpc();
@@ -47680,6 +48155,7 @@ app.whenReady().then(async () => {
   registerWechatIpc();
   registerExtractIpc();
   registerComicIpc();
+  registerStorageIpc();
 });
 export {
   MAIN_DIST,

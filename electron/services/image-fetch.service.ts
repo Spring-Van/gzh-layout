@@ -1,0 +1,73 @@
+/**
+ * 主进程取图服务：按 URL 下载图片并返回 base64。
+ *
+ * 为什么需要它：渲染进程 `fetch()` 远端图片受同源策略约束，图床 / CDN 没回
+ * `Access-Control-Allow-Origin` 时只会抛一句 **"Failed to fetch"**；而 `<img>` 显示
+ * 完全不受影响 —— 于是表现为「图在界面上看得见，一生成就报参考图转换失败」。
+ * openai 的 `/v1/images/edits` 必须把参考图读成文件再 multipart 上传，正好踩这个坑
+ * （2026-10-30 用户实报：picgo.net 的云端参考图 = 没有 ACAO 头）。
+ *
+ * 主进程没有同源策略，也不受渲染层的 CSP 约束，所以这条链路能取到图；
+ * 顺带还能吃系统代理设置（企业网络里渲染进程可能压根连不上图床）。
+ */
+
+import axios from 'axios';
+
+/** 单张远端参考图的体积上限：超过基本可以确定不是要发的参考图（也防呆循环） */
+export const MAX_REMOTE_IMAGE_BYTES = 32 * 1024 * 1024;
+
+export interface RemoteImageResult {
+  success: boolean;
+  /** base64（不含 data URL 前缀） */
+  base64?: string;
+  /** 响应头里的 MIME，取不到时回落 image/png */
+  mimetype?: string;
+  error?: string;
+}
+
+export class ImageFetchService {
+  async fetchAsBase64(url: string): Promise<RemoteImageResult> {
+    if (!/^https?:\/\//i.test(url)) {
+      return { success: false, error: '只支持 http(s) 图片地址' };
+    }
+
+    try {
+      const response = await axios.get<ArrayBuffer>(url, {
+        responseType: 'arraybuffer',
+        timeout: 30_000,
+        maxContentLength: MAX_REMOTE_IMAGE_BYTES,
+        maxBodyLength: Infinity,
+        validateStatus: () => true,
+        headers: {
+          // 部分图床/CDN 拒绝无 UA 的请求
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ComicStudio/1.0',
+          Accept: 'image/*,*/*;q=0.8',
+        },
+      });
+
+      if (response.status < 200 || response.status >= 300) {
+        return { success: false, error: `HTTP ${response.status}` };
+      }
+
+      const buffer = Buffer.from(response.data);
+      if (!buffer.length) {
+        return { success: false, error: '响应内容为空' };
+      }
+      if (buffer.length > MAX_REMOTE_IMAGE_BYTES) {
+        return {
+          success: false,
+          error: `图片过大（${(buffer.length / 1024 / 1024).toFixed(1)}MB）`,
+        };
+      }
+
+      const contentType = String(response.headers['content-type'] || '');
+      const mimetype = contentType.split(';')[0].trim() || 'image/png';
+
+      return { success: true, base64: buffer.toString('base64'), mimetype };
+    } catch (error: any) {
+      return { success: false, error: error?.message || '下载图片失败' };
+    }
+  }
+}
+
+export const imageFetchService = new ImageFetchService();
