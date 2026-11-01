@@ -12,6 +12,7 @@
 
 import { transportFetch } from './httpTransport'
 import { buildApiUrl } from './apiUrl'
+import { abortableDelay } from './abortableDelay'
 
 /** 生图任务结果 */
 export interface DuomiTaskResult {
@@ -22,6 +23,8 @@ export interface DuomiTaskResult {
   progress?: number
   /** 任务失败时网关给的可读原因 */
   error?: string
+  /** 网关原始响应（未脱敏，由上层统一脱敏后再写入历史） */
+  raw?: unknown
 }
 
 /** 生图请求参数 */
@@ -38,6 +41,8 @@ export interface DuomiGenerateOptions {
   quality?: string
   /** 自定义 base URL */
   baseUrl?: string
+  /** 取消信号：请求本身与轮询间隔都会检查 */
+  signal?: AbortSignal
 }
 
 /** 多米网关默认地址：系统设置未填 baseUrl 时兜底 */
@@ -176,7 +181,7 @@ export const duomiService = {
     apiKey: string,
     options: DuomiGenerateOptions
   ): Promise<DuomiTaskResult> {
-    const { model, prompt, size, image, quality, baseUrl } = options
+    const { model, prompt, size, image, quality, baseUrl, signal } = options
 
     const body: Record<string, unknown> = {
       model,
@@ -200,7 +205,8 @@ export const duomiService = {
         // 文档示例就是裸 key，不加 Bearer
         'Authorization': apiKey
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal
     })
 
     const payload = unwrapPayload<{ id?: string; task_id?: string }>(envelope)
@@ -221,7 +227,8 @@ export const duomiService = {
   async queryTask(
     apiKey: string,
     taskId: string,
-    baseUrl?: string
+    baseUrl?: string,
+    signal?: AbortSignal
   ): Promise<DuomiTaskResult> {
     const url = buildUrl(baseUrl, `/v1/tasks/${encodeURIComponent(taskId)}`)
 
@@ -229,7 +236,8 @@ export const duomiService = {
       method: 'GET',
       headers: {
         'Authorization': apiKey
-      }
+      },
+      signal
     })
 
     const payload = unwrapPayload<DuomiTaskPayload>(envelope)
@@ -254,7 +262,8 @@ export const duomiService = {
           || payload.msg
           || payload.message
           || '生成失败')
-        : undefined
+        : undefined,
+      raw: envelope
     }
   },
 
@@ -269,13 +278,15 @@ export const duomiService = {
     baseUrl?: string,
     onProgress?: (progress: number, status: string) => void,
     maxAttempts = 120,
-    interval = 5000
+    interval = 5000,
+    signal?: AbortSignal
   ): Promise<DuomiTaskResult> {
     let attempts = 0
 
     while (attempts < maxAttempts) {
+      signal?.throwIfAborted()
       // 轮询同样要走系统设置里的地址，否则查询任务会落在错误的域名上
-      const result = await this.queryTask(apiKey, taskId, baseUrl)
+      const result = await this.queryTask(apiKey, taskId, baseUrl, signal)
 
       if (onProgress && result.progress !== undefined) {
         onProgress(result.progress, result.state || 'unknown')
@@ -289,7 +300,7 @@ export const duomiService = {
         throw new Error(`任务失败: ${result.error || '未知错误'}`)
       }
 
-      await new Promise(resolve => setTimeout(resolve, interval))
+      await abortableDelay(interval, signal)
       attempts++
     }
 

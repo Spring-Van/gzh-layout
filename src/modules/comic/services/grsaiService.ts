@@ -5,6 +5,7 @@
  */
 
 import { buildApiUrl } from './apiUrl'
+import { abortableDelay } from './abortableDelay'
 
 /** 生图任务结果 */
 export interface GrsaiTaskResult {
@@ -13,6 +14,8 @@ export interface GrsaiTaskResult {
   results?: Array<{ url: string }>
   progress?: number
   error?: string
+  /** 接口原始响应（未脱敏，由上层统一脱敏后再写入历史） */
+  raw?: unknown
 }
 
 /** 统一生图请求参数 */
@@ -33,6 +36,8 @@ export interface GrsaiGenerateOptions {
   replyType?: 'json' | 'stream' | 'async'
   /** 自定义 base URL */
   baseUrl?: string
+  /** 取消信号：轮询边界与请求本身都会检查 */
+  signal?: AbortSignal
 }
 
 export const grsaiService = {
@@ -54,7 +59,8 @@ export const grsaiService = {
       imageSize,
       quality,
       replyType = 'async',
-      baseUrl
+      baseUrl,
+      signal
     } = options
 
     const body: Record<string, unknown> = {
@@ -76,7 +82,8 @@ export const grsaiService = {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey}`
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal
     })
 
     if (!response.ok) {
@@ -91,7 +98,8 @@ export const grsaiService = {
       status: result.status,
       results: result.results,
       progress: result.progress,
-      error: result.error
+      error: result.error,
+      raw: result
     }
   },
 
@@ -102,7 +110,8 @@ export const grsaiService = {
   async queryResult(
     apiKey: string,
     taskId: string,
-    baseUrl: string
+    baseUrl: string,
+    signal?: AbortSignal
   ): Promise<GrsaiTaskResult> {
     const url = buildApiUrl(baseUrl, `/v1/api/result?id=${encodeURIComponent(taskId)}`, this.defaultBaseUrl)
 
@@ -111,7 +120,8 @@ export const grsaiService = {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey}`
-      }
+      },
+      signal
     })
 
     if (!response.ok) {
@@ -125,7 +135,8 @@ export const grsaiService = {
       status: result.status,
       results: result.results,
       progress: result.progress,
-      error: result.error
+      error: result.error,
+      raw: result
     }
   },
 
@@ -140,12 +151,14 @@ export const grsaiService = {
     baseUrl: string,
     onProgress?: (progress: number, status: string) => void,
     maxAttempts = 120,
-    interval = 5000
+    interval = 5000,
+    signal?: AbortSignal
   ): Promise<GrsaiTaskResult> {
     let attempts = 0
 
     while (attempts < maxAttempts) {
-      const result = await this.queryResult(apiKey, taskId, baseUrl)
+      signal?.throwIfAborted()
+      const result = await this.queryResult(apiKey, taskId, baseUrl, signal)
 
       if (onProgress && result.progress !== undefined) {
         onProgress(result.progress, result.status || 'unknown')
@@ -159,7 +172,7 @@ export const grsaiService = {
         throw new Error(`任务失败: ${result.error || (result.status === 'violation' ? '内容违规' : '未知错误')}`)
       }
 
-      await new Promise(resolve => setTimeout(resolve, interval))
+      await abortableDelay(interval, signal)
       attempts++
     }
 

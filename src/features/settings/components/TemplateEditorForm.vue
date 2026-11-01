@@ -69,10 +69,23 @@
         />
       </label>
 
-      <!-- 结果会被程序解析的环节：底部一行提示，避免用户改掉内容里的格式约定后无从察觉 -->
-      <p v-if="parseHint" class="shrink-0 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-        {{ parseHint }}
-      </p>
+      <!-- 结果会被程序解析的环节：底部一行提示，避免用户改掉内容里的格式约定后无从察觉；右侧可查看程序解析结构 -->
+      <div
+        v-if="parseHint"
+        class="flex shrink-0 items-center justify-between gap-3 text-[11px] leading-4 text-amber-700 dark:text-amber-300"
+      >
+        <span class="min-w-0">{{ parseHint }}</span>
+        <button
+          v-if="parseGuide"
+          type="button"
+          class="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 px-2 py-0.5 transition-colors hover:bg-amber-500/10 hover:text-amber-800 dark:hover:text-amber-200"
+          title="查看程序如何解析模型返回，并可复制解析结构给 AI 参考"
+          @click="guideVisible = true"
+        >
+          <BookOpen class="h-3 w-3" />
+          查看解析结构
+        </button>
+      </div>
     </div>
 
     <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-border-subtle bg-surface px-6 py-3">
@@ -95,20 +108,29 @@
         </button>
       </div>
     </footer>
+
+    <TemplateParseGuideDialog
+      :visible="guideVisible"
+      :guide="parseGuide ?? null"
+      @close="guideVisible = false"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { BookOpen } from 'lucide-vue-next';
 import {
   RECOMMENDED_TEMPLATES,
   findUnknownVariables,
   getTemplateVariables,
   normalizeTemplateVariables,
 } from '@comic/services/promptTemplateRegistry';
+import { templateParseGuide } from '@comic/services/templateParseGuide';
 import { templateTypeGroups, templateTypeLabel, templateTypeMeta } from '@comic/services/templateTypeMeta';
 import type { PromptTemplate, TemplateType } from '@comic/types';
 import SettingsFieldInput from './SettingsFieldInput.vue';
+import TemplateParseGuideDialog from './TemplateParseGuideDialog.vue';
 
 export interface TemplateEditorValue {
   name: string;
@@ -205,6 +227,11 @@ const PARSE_HINTS: Partial<Record<TemplateType, string>> = {
 
 const parseHint = computed(() => PARSE_HINTS[form.value.type] ?? '');
 
+/** 当前类型对应的解析结构与样例（仅「按 Markdown 解析」的环节存在，决定是否显示右侧入口）。 */
+const parseGuide = computed(() => templateParseGuide(form.value.type));
+
+const guideVisible = ref(false);
+
 /** 当前类型的推荐模板（含默认名称/描述，一键填入）。 */
 const recommendedTemplate = computed(() => RECOMMENDED_TEMPLATES[form.value.type]);
 
@@ -224,6 +251,7 @@ function fillForm() {
     content: props.template?.content ?? '',
   };
   form.value = next;
+  guideVisible.value = false;
   snapshot = JSON.stringify(form.value);
   emit('dirty-change', false);
 }

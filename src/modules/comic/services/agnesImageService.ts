@@ -5,6 +5,7 @@
  * 必须放在 extra_body 中。
  */
 import { comicProxy } from '@/api/comic'
+import { sanitizeRawResponse } from './rawResponse'
 
 export interface AgnesGenerateOptions {
   model: string
@@ -14,6 +15,20 @@ export interface AgnesGenerateOptions {
   images?: string[]
   baseUrl?: string
   responseFormat?: 'url' | 'b64_json'
+  /** 取消信号：IPC 代理无法中断已发出的请求，但能在请求前后立即停止 */
+  signal?: AbortSignal
+}
+
+/** Agnes 生图结果（含实际参数与原始响应） */
+export interface AgnesTaskResult {
+  success: boolean
+  images: string[]
+  actualParams?: {
+    revisedPrompt?: string
+    imageCount?: number
+  }
+  raw?: unknown
+  error?: string
 }
 
 interface AgnesImageItem {
@@ -47,7 +62,8 @@ function errorMessage(payload: AgnesResponse, status: number): string {
 }
 
 export const agnesImageService = {
-  async generate(apiKey: string, options: AgnesGenerateOptions): Promise<{ success: boolean; images: string[]; error?: string }> {
+  async generate(apiKey: string, options: AgnesGenerateOptions): Promise<AgnesTaskResult> {
+    options.signal?.throwIfAborted()
     const body: Record<string, unknown> = {
       model: options.model || 'agnes-image-2.5-flash',
       prompt: options.prompt,
@@ -66,18 +82,29 @@ export const agnesImageService = {
       headers: { Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify(body),
     })
+    options.signal?.throwIfAborted()
     const payload = (response.data || {}) as AgnesResponse
     if (response.status < 200 || response.status >= 300) {
       return { success: false, images: [], error: errorMessage(payload, response.status) }
     }
 
-    const images = (Array.isArray(payload.data) ? payload.data : []).flatMap(item => {
+    const data = Array.isArray(payload.data) ? payload.data : []
+    const images = data.flatMap(item => {
       if (item.b64_json) return [b64ToDataUrl(item.b64_json)]
       if (item.url) return [item.url]
       return []
     })
     return images.length
-      ? { success: true, images }
+      ? {
+        success: true,
+        images,
+        actualParams: {
+          revisedPrompt: data[0]?.revised_prompt || undefined,
+          imageCount: images.length,
+        },
+        // b64_json 会被脱敏，避免把数 MB 的 base64 写进历史
+        raw: sanitizeRawResponse(payload),
+      }
       : { success: false, images: [], error: 'Agnes 接口未返回可识别的图片数据' }
   },
 }

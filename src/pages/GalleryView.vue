@@ -353,237 +353,13 @@
       </div>
     </div>
 
-    <!-- 图片详情弹窗 -->
-    <div
+    <!-- 图片详情弹窗：与生图工作台共用同一个组件，保证两处样式一致 -->
+    <ImageDetailDialog
       v-if="detailImage"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      @click.self="detailImage = null"
-    >
-      <div
-        class="bg-surface border border-border-subtle rounded-xl w-[760px] max-w-full max-h-[90vh] overflow-hidden flex flex-col"
-      >
-        <!-- 弹窗头部 -->
-        <div
-          class="flex items-center justify-between px-5 py-3 border-b border-border-subtle shrink-0"
-        >
-          <h3 class="text-base font-semibold text-text-primary">图片详情</h3>
-          <button
-            class="p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-elevated transition-colors"
-            @click="detailImage = null"
-          >
-            <svg
-              class="w-5 h-5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="2"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            </svg>
-          </button>
-        </div>
-
-        <!-- 弹窗内容 -->
-        <div class="flex-1 overflow-y-auto p-5 flex flex-col md:flex-row gap-5">
-          <!-- 左：图片 -->
-          <div class="md:w-[360px] shrink-0">
-            <div
-              class="rounded-lg overflow-hidden bg-elevated border border-border-subtle flex items-center justify-center"
-            >
-              <img
-                :src="detailImage.url"
-                class="w-full max-h-[420px] object-contain"
-                alt="图片详情"
-              />
-            </div>
-            <div class="flex items-center gap-2 mt-3">
-              <button
-                class="flex-1 py-2 rounded-lg text-xs font-medium border border-border-subtle text-text-secondary hover:text-text-primary hover:border-border-default transition-colors flex items-center justify-center gap-1.5"
-                @click="downloadImage(detailImage)"
-              >
-                <svg
-                  class="w-3.5 h-3.5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-                  />
-                </svg>
-                下载
-              </button>
-              <button
-                class="flex-1 py-2 rounded-lg text-xs font-medium bg-accent-gradient text-white hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
-                @click="reuseImage(detailImage)"
-              >
-                <svg
-                  class="w-3.5 h-3.5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                  />
-                </svg>
-                复用
-              </button>
-              <button
-                class="flex-1 py-2 rounded-lg text-xs font-medium bg-accent-gradient text-white hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
-                @click="useAsReference(detailImage)"
-              >
-                <svg
-                  class="w-3.5 h-3.5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    stroke-width="2"
-                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-                  />
-                </svg>
-                作为参考图
-              </button>
-            </div>
-          </div>
-
-          <!-- 右：信息 -->
-          <div class="flex-1 min-w-0 space-y-4">
-            <!-- 提示词 -->
-            <div>
-              <h4 class="text-xs font-semibold text-text-secondary mb-1.5">
-                提示词
-              </h4>
-              <div
-                class="bg-input-bg border border-border-subtle rounded-lg p-3 text-sm text-text-primary leading-relaxed max-h-40 overflow-y-auto whitespace-pre-wrap break-words"
-              >
-                {{ detailImage.prompt || "（无提示词）" }}
-              </div>
-            </div>
-
-            <!-- 参考图 -->
-            <div
-              v-if="
-                detailImage.referenceImages &&
-                detailImage.referenceImages.length > 0
-              "
-            >
-              <h4 class="text-xs font-semibold text-text-secondary mb-1.5">
-                参考图 ({{ detailImage.referenceImages.length }})
-              </h4>
-              <div class="flex flex-wrap gap-2">
-                <div
-                  v-for="(refImg, idx) in detailImage.referenceImages"
-                  :key="idx"
-                  class="w-20 h-20 rounded-lg overflow-hidden border border-border-subtle"
-                >
-                  <img
-                    :src="refImg"
-                    class="w-full h-full object-cover"
-                    alt="参考图"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <!-- 分类设置 -->
-            <div>
-              <div class="flex items-center justify-between mb-1.5">
-                <h4 class="text-xs font-semibold text-text-secondary">分类</h4>
-                <button
-                  class="text-xs text-accent hover:underline transition-colors"
-                  @click="showDetailAddCategory = !showDetailAddCategory"
-                >
-                  {{ showDetailAddCategory ? "取消" : "+ 新建" }}
-                </button>
-              </div>
-              <!-- 新建分类输入 -->
-              <div v-if="showDetailAddCategory" class="flex gap-2 mb-2">
-                <input
-                  v-model="detailNewCategoryName"
-                  type="text"
-                  class="flex-1 bg-input-bg border border-border-subtle rounded-lg px-2.5 py-1.5 text-sm text-text-primary placeholder-text-muted focus:outline-none focus:border-cyan-500/50 transition-colors"
-                  placeholder="分类名称"
-                  @keyup.enter="confirmDetailAddCategory"
-                />
-                <button
-                  class="px-3 py-1.5 rounded-lg bg-accent-gradient text-white text-xs font-medium hover:opacity-90 transition-opacity"
-                  @click="confirmDetailAddCategory"
-                >
-                  添加
-                </button>
-              </div>
-              <!-- 分类标签 -->
-              <div class="flex flex-wrap gap-2">
-                <button
-                  v-for="cat in store.categories"
-                  :key="cat.id"
-                  class="px-2.5 py-1 rounded-md text-xs font-medium border transition-all duration-200"
-                  :class="
-                    detailImage.categoryIds.includes(cat.id)
-                      ? 'border-cyan-500/50 bg-cyan-500/10 text-accent'
-                      : 'border-border-subtle bg-input-bg text-text-secondary hover:border-border-default hover:text-text-primary'
-                  "
-                  @click="toggleDetailCategory(cat.id)"
-                >
-                  {{ cat.name }}
-                </button>
-              </div>
-            </div>
-
-            <!-- 参数信息 -->
-            <div class="grid grid-cols-2 gap-3">
-              <div
-                class="bg-input-bg border border-border-subtle rounded-lg p-3"
-              >
-                <p class="text-xs text-text-muted mb-1">模型</p>
-                <p class="text-sm text-text-primary truncate">
-                  {{ detailImage.modelName }}
-                </p>
-              </div>
-              <div
-                class="bg-input-bg border border-border-subtle rounded-lg p-3"
-              >
-                <p class="text-xs text-text-muted mb-1">比例</p>
-                <p class="text-sm text-text-primary">
-                  {{ detailImage.aspectRatio || "-" }}
-                </p>
-              </div>
-              <div
-                class="bg-input-bg border border-border-subtle rounded-lg p-3"
-              >
-                <p class="text-xs text-text-muted mb-1">质量</p>
-                <p class="text-sm text-text-primary">
-                  {{ detailImage.quality || "-" }}
-                </p>
-              </div>
-              <div
-                class="bg-input-bg border border-border-subtle rounded-lg p-3"
-              >
-                <p class="text-xs text-text-muted mb-1">生成时间</p>
-                <p class="text-sm text-text-primary">
-                  {{ store.formatRelativeTime(detailImage.createdAt) }}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      :image="detailImage"
+      :images="filteredImages"
+      @update:image="detailImage = $event"
+    />
 
     <!-- 操作提示 toast -->
     <div
@@ -615,6 +391,7 @@ import { useRouter } from "vue-router";
 import { useImageStudioStore } from "@/stores/imageStudio";
 import type { GalleryCategory, GeneratedImage } from "@/stores/imageStudio";
 import { downloadDirect } from "@/modules/comic/services/downloadService";
+import ImageDetailDialog from "@/components/image-studio/ImageDetailDialog.vue";
 
 const router = useRouter();
 const store = useImageStudioStore();
@@ -627,8 +404,6 @@ const newCategoryName = ref("");
 const renameCategoryName = ref("");
 const editingCategory = ref<GalleryCategory | null>(null);
 const detailImage = ref<GeneratedImage | null>(null);
-const showDetailAddCategory = ref(false);
-const detailNewCategoryName = ref("");
 const toastMessage = ref("");
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -677,11 +452,6 @@ const openDetail = (img: GeneratedImage) => {
   detailImage.value = img;
 };
 
-/** 下载单张图片：走 blob 下载，避免把 app-image:// 私有协议地址直接交给 <a> 触发整页导航 */
-const downloadImage = (img: GeneratedImage) => {
-  void downloadDirect(img.url, `generated_${img.id}.png`);
-};
-
 /** 复用提示词与参考图，跳转到生图工作台 */
 const reuseImage = (img: GeneratedImage) => {
   store.reuseImage(img);
@@ -696,27 +466,6 @@ const useAsReference = (img: GeneratedImage) => {
   detailImage.value = null;
   showToast("已加入参考图");
   setTimeout(() => router.push("/image-studio"), 400);
-};
-
-/** 切换详情图片的分类归属 */
-const toggleDetailCategory = (categoryId: string) => {
-  if (!detailImage.value) return;
-  store.toggleImageCategory(detailImage.value.id, categoryId);
-  // 同步当前详情视图对象（history 内对象已被直接修改）
-  const updated = store.history.find((i) => i.id === detailImage.value!.id);
-  if (updated) detailImage.value = { ...updated };
-};
-
-/** 在详情弹窗中新建分类并归入当前图片 */
-const confirmDetailAddCategory = () => {
-  const name = detailNewCategoryName.value.trim();
-  if (!name || !detailImage.value) return;
-  const cat = store.addCategory(name);
-  store.toggleImageCategory(detailImage.value.id, cat.id);
-  const updated = store.history.find((i) => i.id === detailImage.value!.id);
-  if (updated) detailImage.value = { ...updated };
-  detailNewCategoryName.value = "";
-  showDetailAddCategory.value = false;
 };
 
 const confirmAddCategory = () => {

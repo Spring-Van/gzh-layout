@@ -668,6 +668,32 @@ export interface OpenAIImageParams {
 }
 
 /**
+ * 生图接口响应里「实际生效」的参数。
+ * 与请求参数分开保存，便于在工作台/画夹详情里做对比：
+ * 例如请求写了 `auto`，网关可能实际按 `1024x1024` 出图。
+ */
+export interface ImageActualParams {
+  /** 实际尺寸，如 1024x1024 */
+  size?: string
+  /** 实际质量，如 low / medium / high */
+  quality?: string
+  /** 实际输出格式，如 png / webp */
+  outputFormat?: string
+  /** 模型改写后的提示词（OpenAI 系接口会返回） */
+  revisedPrompt?: string
+  /** 本次响应实际返回的图片张数 */
+  imageCount?: number
+  /** 异步任务的最终状态 */
+  status?: string
+  /** 异步任务进度（0-100） */
+  progress?: number
+  /** duomi 等网关返回的文件名 */
+  fileName?: string
+  /** 服务端任务 id */
+  taskId?: string
+}
+
+/**
  * 提示词模板类型。顺序按业务流水线排列（漫画工作台 → 公用 → 单篇项目）。
  * 显示名 / 分组 / 说明见 `services/templateTypeMeta.ts`（那边才是 UI 的事实来源）。
  */

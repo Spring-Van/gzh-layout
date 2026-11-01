@@ -11,6 +11,7 @@
 import type { OpenAIImageParams } from '@comic/types';
 import { comicImage, comicProxy } from '@/api/comic';
 import { buildApiUrl } from './apiUrl';
+import { sanitizeRawResponse } from './rawResponse';
 
 /** 生图任务结果 */
 export interface OpenAITaskResult {
@@ -24,7 +25,10 @@ export interface OpenAITaskResult {
     size?: string
     quality?: string
     output_format?: string
+    revisedPrompt?: string
   }
+  /** 接口原始响应（已脱敏，可直接写入历史） */
+  raw?: unknown
   error?: string
   /**
    * 成功但结论可能不可靠时的软提示（不阻断出图）。
@@ -53,6 +57,8 @@ export interface OpenAIGenerateOptions {
   extraParams?: OpenAIImageParams
   /** 自定义 base URL */
   baseUrl?: string
+  /** 取消信号：IPC 代理无法中断已发出的请求，但能在请求前后立即停止 */
+  signal?: AbortSignal
 }
 
 /** OpenAI Images API 响应中的单个图片项 */
@@ -356,7 +362,10 @@ async function parseApiResponse(payload: ImageApiResponse): Promise<OpenAITaskRe
       size: data[0]?.size,
       quality: data[0]?.quality,
       output_format: data[0]?.output_format,
+      revisedPrompt: data[0]?.revised_prompt || undefined,
     },
+    // 原始响应里的 b64_json 会被脱敏成占位文字，避免把几 MB 的 base64 写进历史
+    raw: sanitizeRawResponse(payload),
   }
 }
 
@@ -382,6 +391,7 @@ export const openaiImageService = {
       quality,
       extraParams,
       baseUrl,
+      signal,
     } = options
 
     const outputFormat = extraParams?.outputFormat || 'png'
@@ -404,6 +414,7 @@ export const openaiImageService = {
           moderation,
           outputCompression,
           baseUrl,
+          signal,
         })
       }
 
@@ -421,6 +432,7 @@ export const openaiImageService = {
           moderation,
           outputCompression,
           baseUrl,
+          signal,
         })
       }
 
@@ -437,6 +449,7 @@ export const openaiImageService = {
         moderation,
         outputCompression,
         baseUrl,
+        signal,
       })
     } catch (error) {
       return {
@@ -464,12 +477,14 @@ export const openaiImageService = {
     moderation: string
     outputCompression?: number
     baseUrl?: string
+    signal?: AbortSignal
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl,
+      outputFormat, n, moderation, outputCompression, baseUrl, signal,
     } = params
 
+    signal?.throwIfAborted()
     const targetUrl = buildTargetUrl(baseUrl, '/v1/images/generations')
 
     const body: Record<string, unknown> = {
@@ -501,6 +516,7 @@ export const openaiImageService = {
       )
     }
 
+    signal?.throwIfAborted()
     const payload: ImageApiResponse = response.data as ImageApiResponse
     return parseApiResponse(payload)
   },
@@ -522,12 +538,14 @@ export const openaiImageService = {
     moderation: string
     outputCompression?: number
     baseUrl?: string
+    signal?: AbortSignal
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, images, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl,
+      outputFormat, n, moderation, outputCompression, baseUrl, signal,
     } = params
 
+    signal?.throwIfAborted()
     const targetUrl = buildTargetUrl(baseUrl, '/v1/images/edits')
 
     // 构建文本字段
@@ -581,6 +599,7 @@ export const openaiImageService = {
       )
     }
 
+    signal?.throwIfAborted()
     const payload: ImageApiResponse = response.data as ImageApiResponse
     return parseApiResponse(payload)
   },
@@ -602,12 +621,14 @@ export const openaiImageService = {
     moderation: string
     outputCompression?: number
     baseUrl?: string
+    signal?: AbortSignal
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, images, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl,
+      outputFormat, n, moderation, outputCompression, baseUrl, signal,
     } = params
 
+    signal?.throwIfAborted()
     const targetUrl = buildTargetUrl(baseUrl, '/v1/images/generations')
 
     const body: Record<string, unknown> = {
@@ -645,6 +666,7 @@ export const openaiImageService = {
       )
     }
 
+    signal?.throwIfAborted()
     const payload: ImageApiResponse = response.data as ImageApiResponse
     const result = await parseApiResponse(payload)
     // 成功也要提醒：兼容模式没有任何回执能证明网关认了 image 字段

@@ -98,9 +98,42 @@ interface ImageHistoryRecord {
   modelId: string;
   modelName: string;
   aspectRatio: string;
+  /** 请求时填写的分辨率（旧记录没有） */
+  resolution?: string;
+  /** 请求时确定的尺寸快照（比例/预设/自定义宽高） */
+  requestedSize?: {
+    mode: 'auto' | 'ratio' | 'custom';
+    preset?: string;
+    ratio: string;
+    width?: number;
+    height?: number;
+    label: string;
+    normalized: boolean;
+    note?: string;
+  };
   quality: string;
   categoryIds: string[];
+  /** 是否已收藏（卡片星标） */
+  favorited?: boolean;
   createdAt: number;
+  /** 异步生图任务 id */
+  taskId?: string;
+  /** 请求总耗时（毫秒） */
+  durationMs?: number;
+  /** 接口实际生效的参数 */
+  actualParams?: {
+    size?: string;
+    quality?: string;
+    outputFormat?: string;
+    revisedPrompt?: string;
+    imageCount?: number;
+    status?: string;
+    progress?: number;
+    fileName?: string;
+    taskId?: string;
+  };
+  /** 接口原始响应（渲染层已脱敏） */
+  rawResponse?: unknown;
 }
 
 declare global {

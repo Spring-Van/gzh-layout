@@ -23,7 +23,12 @@ describe('agnesImageService', () => {
       baseUrl: 'https://apihub.agnes-ai.com',
     })
 
-    expect(result).toEqual({ success: true, images: ['https://cdn.example.com/generated.png'] })
+    // 现在会额外回传 actualParams / raw（供画夹详情展示 API 实际响应），这里只校准关键字段
+    expect(result).toMatchObject({
+      success: true,
+      images: ['https://cdn.example.com/generated.png'],
+      actualParams: { imageCount: 1 },
+    })
     const request = proxy.mock.calls[0][0]
     expect(request.targetUrl).toBe('https://apihub.agnes-ai.com/v1/images/generations')
     expect(JSON.parse(request.body)).toEqual({
