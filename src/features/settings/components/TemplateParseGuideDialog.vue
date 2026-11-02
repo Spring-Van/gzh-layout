@@ -9,9 +9,7 @@
         <header class="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
           <div class="min-w-0">
             <h2 class="text-base font-semibold text-text-primary">{{ guide.title }}模板 · 解析结构</h2>
-            <p class="mt-1 text-xs leading-5 text-text-secondary">
-              程序主要按 # / ## / ### 标题分段：标题行是解析锚点，标题下面的正文由模板规则生成，内容不固定。
-            </p>
+            <p class="mt-1 text-xs leading-5 text-text-secondary">{{ guide.summary }}</p>
           </div>
           <button
             type="button"

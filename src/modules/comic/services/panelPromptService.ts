@@ -287,6 +287,9 @@ export function buildSharedBlockSection(
 /**
  * 最终生图拼接：前置共用属性 + 动态参考图定义 + 画面描述（LLM / 人工）+ 后置共用属性。
  *
+ * 每一段都套【】标签（`content` 段固定为【画面描述】）：裸正文夹在带标签的段落之间时，
+ * 模型分不清「这段是画面内容还是画风约束 / 参考图用途」，容易漏读或多读。
+ *
  * **这是共用属性进入提示词的唯一入口**（推导提示词里不再有它们）：
  * 1. 描述保持纯净 → 可单独复制到外部 AI、可人工编辑，不被固定文案污染；
  * 2. 改画风 / 换共用属性图 → 不必重跑 LLM，下次生图自动生效；
@@ -335,7 +338,14 @@ export function buildFinalPromptSections(
   const referenceSection = [...assetLines, ...extraLines].length
     ? `【动态参考图】\n${[...assetLines, ...extraLines].join('\n')}`
     : ''
-  return { front, references: referenceSection, content: imagePrompt.trim(), back }
+  // 画面描述是唯一由 LLM / 用户产出的正文段，同样要带标题；空描述不留孤零零的标题。
+  const contentText = imagePrompt.trim()
+  return {
+    front,
+    references: referenceSection,
+    content: contentText ? `【画面描述】\n${contentText}` : '',
+    back,
+  }
 }
 
 /** 单镜信息文本（逐镜与全章两种模式共用同一拼法）。 */

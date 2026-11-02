@@ -227,7 +227,7 @@ const PARSE_HINTS: Partial<Record<TemplateType, string>> = {
 
 const parseHint = computed(() => PARSE_HINTS[form.value.type] ?? '');
 
-/** 当前类型对应的解析结构与样例（仅「按 Markdown 解析」的环节存在，决定是否显示右侧入口）。 */
+/** 当前类型对应的解析结构与样例（仅结果会被程序解析的环节存在，决定是否显示右侧入口）。 */
 const parseGuide = computed(() => templateParseGuide(form.value.type));
 
 const guideVisible = ref(false);

@@ -120,6 +120,7 @@
               class="max-h-[90vh] max-w-full object-contain select-none transition-transform duration-150 ease-out"
               :style="{ transform, transition: dragging ? 'none' : undefined }"
               draggable="false"
+              @contextmenu.prevent.stop="openImageMenu"
             />
           </div>
 
@@ -129,6 +130,15 @@
             </p>
           </div>
         </div>
+
+        <!-- 图片右键：复制到剪贴板 / 下载（预览内同样可用） -->
+        <ImageContextMenu
+          v-model:visible="menuVisible"
+          :x="menuX"
+          :y="menuY"
+          @copy="copyImage(currentImage)"
+          @download="downloadImage(currentImage, downloadFilename)"
+        />
       </div>
     </Transition>
   </Teleport>
@@ -138,6 +148,8 @@
 import { ref, computed, watch } from "vue";
 import { ZoomIn, ZoomOut } from "lucide-vue-next";
 import { IMAGE_ZOOM_MAX, useImageZoom } from "@comic/composables/useImageZoom";
+import ImageContextMenu from "@comic/components/common/ImageContextMenu.vue";
+import { useImageContextMenu } from "@comic/composables/useImageContextMenu";
 
 interface Props {
   modelValue: boolean;
@@ -180,6 +192,12 @@ watch(
 const currentImage = computed(() => {
   return props.images[currentIndex.value] || "";
 });
+
+/** 右键菜单：复制到剪贴板 / 下载。 */
+const { menuVisible, menuX, menuY, openImageMenu, copyImage, downloadImage } = useImageContextMenu();
+
+/** 下载文件名：标题 + 图序号（扩展名由下载链路按真实格式补）。 */
+const downloadFilename = computed(() => `${props.alt || "图片"}_${currentIndex.value + 1}`);
 
 /**
  * 缩放交互（滚轮 / 拖动 / 双击 / 工具栏按钮 / `+ - 0` 快捷键）。

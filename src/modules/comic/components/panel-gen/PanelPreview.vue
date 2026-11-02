@@ -24,6 +24,7 @@
           decoding="async"
           :alt="`分镜${panel.order}成图`"
           @click="$emit('preview', { images: images, index: currentIndex })"
+          @contextmenu.prevent.stop="openImageMenu"
         />
 
         <!-- 左右切换（仅多张时显示）：切到哪张就用哪张 -->
@@ -57,6 +58,15 @@
       </div>
     </div>
 
+    <!-- 图片右键：复制到剪贴板 / 下载（与点击预览的大图行为一致） -->
+    <ImageContextMenu
+      v-model:visible="menuVisible"
+      :x="menuX"
+      :y="menuY"
+      @copy="copyImage(currentImage)"
+      @download="downloadImage(currentImage, downloadFilename)"
+    />
+
     <!-- 删除成图确认 -->
     <ConfirmDialog
       v-model="deleteConfirmVisible"
@@ -79,6 +89,8 @@
 import { computed, ref } from 'vue'
 import { ChevronLeft, ChevronRight, ImageIcon, LoaderCircle, Trash2 } from 'lucide-vue-next'
 import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
+import ImageContextMenu from '@comic/components/common/ImageContextMenu.vue'
+import { useImageContextMenu } from '@comic/composables/useImageContextMenu'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import type { LongProjectPanelArtwork, LongProjectStoryboardPanel } from '@comic/types'
 
@@ -122,6 +134,12 @@ const currentImage = computed(() => images.value[currentIndex.value])
  * 分镜成图单张 3~11MB，直接用 dataURL 的话每切一次都要重新解析+主线程解码，切图会明显发涩。
  */
 const displayImage = computed(() => toFastDisplayImageUrl(currentImage.value))
+
+/** 右键菜单：复制到剪贴板 / 下载（与预览弹窗同一套行为）。 */
+const { menuVisible, menuX, menuY, openImageMenu, copyImage, downloadImage } = useImageContextMenu()
+
+/** 下载文件名：分镜序号 + 图序号（扩展名由主进程按真实格式补）。 */
+const downloadFilename = computed(() => `分镜${props.panel.order}_${currentIndex.value + 1}`)
 
 /** 删除确认弹窗（本组件内确认后上抛 delete-image）。 */
 const deleteConfirmVisible = ref(false)

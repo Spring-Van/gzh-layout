@@ -654,10 +654,20 @@ const refUsageFields = computed(() => [
   { type: "prop" as const, label: "道具", placeholder: DEFAULT_REF_USAGE.prop },
 ]);
 
-/** 恢复默认：清掉配置值，草稿同步清空（否则输入框里还留着刚被重置掉的旧文案）。 */
+/**
+ * 恢复默认：把三个输入框换回内置默认文案（`DEFAULT_REF_USAGE`），并给一条 toast 反馈。
+ *
+ * ⚠️ 这里曾经只是「清空草稿 + 清掉 config.refUsage」：输入框里显示的本来就是
+ * placeholder（默认文案），草稿再清空一次，界面完全没变化 → 用户点完以为按钮没反应。
+ * 现在像资产生图配置的「填入推荐版式」一样，直接把默认文案铺进输入框：
+ * 有自定义值时点一下能立刻看到被换回默认，本来就没填时也能看到灰字变正文。
+ * 只改草稿，点「保存配置」才落库（不保存关掉 = 没动过）。
+ */
 function resetRefUsage() {
-  config.value = { ...config.value, refUsage: undefined };
-  resetRefUsageDraft();
+  refUsageDraft.character = DEFAULT_REF_USAGE.character;
+  refUsageDraft.scene = DEFAULT_REF_USAGE.scene;
+  refUsageDraft.prop = DEFAULT_REF_USAGE.prop;
+  toast.success("已恢复默认参考图用途描述，保存后生效");
 }
 
 /**

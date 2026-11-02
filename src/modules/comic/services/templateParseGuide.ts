@@ -1,18 +1,23 @@
 import type { TemplateType } from '@comic/types'
 
 /**
- * 结果按 Markdown 解析的模板类型 → 解析结构 + 样例（设置页弹窗展示）。
+ * 结果会被程序解析的模板类型 → 解析结构 + 样例（设置页弹窗展示）。
  *
- * `structure` 用占位符画成用户一眼能看懂的 Markdown 骨架，描述程序实际识别的分层方式，
- * 不搬运推荐模板里的大段返回格式。结构与解析器保持同源：
+ * `structure` 用占位符画成用户一眼能看懂的结构骨架，只保留程序真正用来分段/分字段的锚点，
+ * 锚点下面的正文由模板规则生成、内容不固定，不搬运推荐模板里的大段返回格式。
+ * 结构与解析器保持同源：
  * - `storyboard` → `storyboardService.parseStoryboardResponse`
  * - `extract` → `assetExtractionService.parseAssetExtractionResponse`
  * - `asset-prompt` → `assetPromptParser.parseAssetPromptResponse`
+ * - `panel-prompt-chapter` → `panelPromptService.parseChapterPanelPrompts`
+ * - `story` → `ProjectEditor.vue` 的 `extractJsonFromLlmResponse`（JSON 解析）
  */
 export interface TemplateParseGuide {
   /** 环节名（弹窗标题使用） */
   title: string
-  /** 程序读取的 Markdown 结构（占位符形式） */
+  /** 一句话说明程序怎么读这段返回（弹窗副标题） */
+  summary: string
+  /** 程序读取的结构骨架（占位符形式） */
   structure: string
   /** 合规返回样例：模型按结构输出后的实际样子 */
   sample: string
@@ -20,10 +25,11 @@ export interface TemplateParseGuide {
   note?: string
 }
 
-/** Markdown 解析环节的解析结构与样例（只有这三个环节需要展示）。 */
+/** 会被程序解析的环节的解析结构与样例（设置页只给这些环节显示右侧入口）。 */
 export const TEMPLATE_PARSE_GUIDES: Partial<Record<TemplateType, TemplateParseGuide>> = {
   storyboard: {
     title: '分镜',
+    summary: '程序按「## 分镜 N」标题分页、按「第X格」切格，再逐行读「字段名：内容」；标题下的正文由模板规则生成，内容不固定。',
     structure: `## 分镜 N · 结构名
 
 第1格
@@ -62,6 +68,7 @@ export const TEMPLATE_PARSE_GUIDES: Partial<Record<TemplateType, TemplateParseGu
   },
   extract: {
     title: '资产提取',
+    summary: '程序按「# 人物 / # 场景 / # 道具」分类、按「## 资产名」分资产、按「### 视觉状态：」分状态块；块内正文由模板规则生成，内容不固定。',
     structure: `# 人物
 ## 资产名
 正文（资产字段按规则生成，不固定）
@@ -122,6 +129,7 @@ export const TEMPLATE_PARSE_GUIDES: Partial<Record<TemplateType, TemplateParseGu
   },
   'asset-prompt': {
     title: '资产绘画提示词',
+    summary: '程序逐行找「## 资产名｜状态名」作为每条的开头，标题到下一个标题之间的正文整段作为该状态的提示词；正文内容不固定。',
     structure: `## 资产名｜状态名
 提示词正文
 
@@ -134,9 +142,85 @@ export const TEMPLATE_PARSE_GUIDES: Partial<Record<TemplateType, TemplateParseGu
 露天车站站台，近现代南方小城，长约30米、宽约8米，以站台中央候车亭为结构原点，水泥地面、铁皮顶棚，南侧长椅、东侧时刻表、西侧自动售货机，站台灯暖黄、雨夜冷蓝环境光，地面积水、柱脚锈迹。`,
     note: '名称对不上时只能模糊匹配或按顺序兜底，回填后需要人工核对。',
   },
+  'panel-prompt-chapter': {
+    title: '分镜画面描述（整章一次生成）',
+    summary: '程序按「## 分镜 N」标题把整段返回切成每镜一段，N 必须与给定分镜序号一致；标题下面的正文由模板规则生成，内容不固定。',
+    structure: `## 分镜 1
+正文（版面、逐格画面、表现元素与文字元素，按规则生成，不固定）
+
+## 分镜 2
+正文（按分镜顺序逐段输出，序号必须与给定分镜一致）
+
+## 分镜 N
+正文（不遗漏、不新增、不打乱顺序）`,
+    sample: `## 分镜 1
+版面：单格满版，主格居中偏右，左侧留白，阅读顺序：自上而下、自左而右。
+1. 第1格：近景，平视。林小雨站在站台尽头，雨水顺着伞骨滴落，站台灯在背景里虚化。
+表现元素：雨丝速度线，背景冷蓝网点。
+文字元素：
+- 旁白（无）：雨还在下。（左下角，无气尾）
+
+## 分镜 2
+版面：左右双格，右格为主格，左格较窄，阅读顺序：自上而下、自左而右。
+1. 第1格：中景，平视。林小雨侧身望向列车进站方向，雨幕被车灯切开。
+表现元素：无。
+文字元素：无
+
+2. 第2格：近景，过肩。车门开启，一个模糊身影站在门口，逆光看不清脸。
+表现元素：车门处留白。
+文字元素：
+- 心声（林小雨）：是他吗？（右上角，气尾指向头部）`,
+    note: '分段标记必须是 `## 分镜 N`（兼容 `分镜N`、`【第N镜】`）；`第N格` 不能用来分段。完全没有标记时只能按空行顺序对位，容易错位。',
+  },
+  story: {
+    title: '故事',
+    summary: '程序把整段返回当 JSON 解析：先取代码块或最外层花括号，再按下列字段读取；页面对象的具体字段由模板规则生成，内容不固定。',
+    structure: `{
+  "标题": "作品标题",
+  "标签": "标签1,标签2",
+  "人物资源库": {
+    "人物名": {
+      "人物描述": "外貌与身份描述",
+      "服装": {
+        "服装名": "服装描述"
+      }
+    }
+  },
+  "页面": [
+    {
+      "...": "页面字段按模板规则生成，不固定"
+    }
+  ],
+  "创作备注": {
+    "备注名": "备注内容"
+  }
+}`,
+    sample: `{
+  "标题": "雨夜列车",
+  "标签": "悬疑,都市",
+  "人物资源库": {
+    "林小雨": {
+      "人物描述": "二十多岁女性，冷白皮，黑发低马尾，左眉尾有一小段断痕，常穿米色风衣",
+      "服装": {
+        "便装": "米色过膝风衣、白衬衫、深灰直筒裤、黑短靴"
+      }
+    }
+  },
+  "页面": [
+    {
+      "标题": "雨夜的车站",
+      "内容": "林小雨站在站台尽头，远处列车缓缓进站"
+    }
+  ],
+  "创作备注": {
+    "整体基调": "冷色雨夜，悬念收尾"
+  }
+}`,
+    note: 'JSON 外出现解释文字会解析失败；解析时会优先取代码块或最外层花括号，字段缺失的部分不会自动补齐。',
+  },
 }
 
-/** 取指定类型的解析结构与样例；非 Markdown 解析环节返回 undefined（设置页不展示入口）。 */
+/** 取指定类型的解析结构与样例；不需要解析的环节返回 undefined（设置页不展示入口）。 */
 export function templateParseGuide(type: TemplateType): TemplateParseGuide | undefined {
   return TEMPLATE_PARSE_GUIDES[type]
 }

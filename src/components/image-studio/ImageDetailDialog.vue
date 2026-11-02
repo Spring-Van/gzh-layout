@@ -58,8 +58,14 @@
                   @click="openPreview(image.url)"
                 />
 
-                <!-- 左上角：比例 + 像素 -->
+                <!-- 左上角：条目序号 + 比例 + 像素 -->
                 <div class="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5">
+                  <span
+                    v-if="images.length > 1"
+                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none tabular-nums text-white/90 backdrop-blur-sm"
+                  >
+                    {{ imageLabel }}
+                  </span>
                   <span
                     v-if="ratioLine"
                     class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none text-white/90 backdrop-blur-sm"
@@ -206,45 +212,76 @@
       class="fixed inset-0 z-[70] flex flex-col bg-black/90"
       @click.self="closePreview"
     >
-      <div class="flex shrink-0 items-center justify-end gap-1 px-4 py-2.5 text-white/85">
-        <button
-          class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15 disabled:opacity-40"
-          title="缩小"
-          :disabled="previewZoom <= MIN_ZOOM"
-          @click="zoomBy(-ZOOM_STEP)"
-        >
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-width="2" d="M5 12h14" />
-          </svg>
-        </button>
-        <span class="w-12 text-center text-xs tabular-nums">{{ Math.round(previewZoom * 100) }}%</span>
-        <button
-          class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15 disabled:opacity-40"
-          title="放大"
-          :disabled="previewZoom >= MAX_ZOOM"
-          @click="zoomBy(ZOOM_STEP)"
-        >
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14" />
-          </svg>
-        </button>
-        <button
-          class="flex h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors hover:bg-white/15"
-          title="还原到 100%"
-          @click="resetPreview"
-        >
-          还原
-        </button>
-        <button
-          class="ml-1 flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15"
-          title="关闭预览（Esc）"
-          @click="closePreview"
-        >
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+      <div class="flex shrink-0 items-center justify-between gap-1 px-4 py-2.5 text-white/85">
+        <!-- 画夹条目序号：预览的左右方向键直接翻看列表里的图片 -->
+        <span class="min-w-[92px] text-xs tabular-nums text-white/85">
+          {{ imageLabel }} / {{ images.length }}
+        </span>
+
+        <div class="flex items-center gap-1">
+          <button
+            class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15 disabled:opacity-40"
+            title="缩小"
+            :disabled="previewZoom <= MIN_ZOOM"
+            @click="zoomBy(-ZOOM_STEP)"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-width="2" d="M5 12h14" />
+            </svg>
+          </button>
+          <span class="w-12 text-center text-xs tabular-nums">{{ Math.round(previewZoom * 100) }}%</span>
+          <button
+            class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15 disabled:opacity-40"
+            title="放大"
+            :disabled="previewZoom >= MAX_ZOOM"
+            @click="zoomBy(ZOOM_STEP)"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-width="2" d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button
+            class="flex h-8 items-center justify-center rounded-lg px-2 text-xs transition-colors hover:bg-white/15"
+            title="还原到 100%"
+            @click="resetPreview"
+          >
+            还原
+          </button>
+          <button
+            class="ml-1 flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-white/15"
+            title="关闭预览（Esc）"
+            @click="closePreview"
+          >
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
       </div>
+
+      <!-- 左右切换画夹里的图片（键盘 ←/→ 同效） -->
+      <template v-if="images.length > 1">
+        <button
+          class="absolute left-4 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white/85 transition-colors hover:bg-black/60 hover:text-white disabled:opacity-25 disabled:hover:bg-black/40"
+          title="上一张（←）"
+          :disabled="!canPrevImage"
+          @click.stop="switchImage(-1)"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <button
+          class="absolute right-4 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white/85 transition-colors hover:bg-black/60 hover:text-white disabled:opacity-25 disabled:hover:bg-black/40"
+          title="下一张（→）"
+          :disabled="!canNextImage"
+          @click.stop="switchImage(1)"
+        >
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      </template>
 
       <div
         class="flex min-h-0 flex-1 items-center justify-center overflow-hidden"
@@ -267,7 +304,8 @@
       </div>
 
       <p class="shrink-0 pb-3 text-center text-[11px] text-white/50">
-        滚轮或双击缩放，放大后可拖动查看；点击空白或按 Esc 关闭
+        <span v-if="images.length > 1">←/→ 切换图片 · </span>
+        <span>滚轮或双击缩放，放大后可拖动 · 点击空白或按 Esc 关闭</span>
       </p>
     </div>
   </Teleport>
@@ -382,9 +420,25 @@ const onPreviewDragEnd = (event: PointerEvent) => {
   dragState = null
 }
 
-/** Esc 关闭预览（不连带关闭详情弹窗） */
+/**
+ * 预览层的键盘操作：只在预览打开时生效，不干扰详情视图。
+ * ←/→ 翻看列表里的上一张 / 下一张，Esc 只关预览（不连带关详情）。
+ */
 const onKeydown = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && previewOpen.value) closePreview()
+  if (!previewOpen.value) return
+  if (event.key === 'Escape') {
+    closePreview()
+    return
+  }
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    switchImage(-1)
+    return
+  }
+  if (event.key === 'ArrowRight') {
+    event.preventDefault()
+    switchImage(1)
+  }
 }
 onMounted(() => window.addEventListener('keydown', onKeydown))
 
@@ -416,6 +470,40 @@ const siblings = computed<GeneratedImage[]>(() => {
   }
   return [props.image]
 })
+
+// ===== 画夹条目切换（上一张 / 下一张，序列号 P01、P02…）=====
+/** 当前图片在画夹列表中的位置（-1 表示不在列表里，例如从别处只传了单张） */
+const imageIndex = computed(() =>
+  props.image ? props.images.findIndex(item => item.id === props.image!.id) : -1,
+)
+const canPrevImage = computed(() => imageIndex.value > 0)
+const canNextImage = computed(
+  () => imageIndex.value >= 0 && imageIndex.value < props.images.length - 1,
+)
+/** 序号不是零基下标：列表里第 1 张显示 P01 */
+const imageLabel = computed(() => {
+  if (imageIndex.value < 0) return '—'
+  return `P${String(imageIndex.value + 1).padStart(2, '0')}`
+})
+
+/** 预览层换图：重置缩放与位移，避免上一张的放大状态带到下一张 */
+const previewToImage = (target: GeneratedImage) => {
+  previewSrc.value = target.url
+  previewZoom.value = 1
+  previewOffset.value = { x: 0, y: 0 }
+}
+
+/**
+ * 左右切换画夹里的图片：列表顺序就是画夹当前展示顺序（GalleryView 传入的 filteredImages）。
+ * 详情与预览同步换图，预览打开时留在预览层，不会退回详情。
+ */
+const switchImage = (step: -1 | 1) => {
+  if (imageIndex.value < 0) return
+  const target = props.images[imageIndex.value + step]
+  if (!target) return
+  emit('update:image', { ...target })
+  if (previewOpen.value) previewToImage(target)
+}
 
 /** 批量图每格高度：张数越多压得越矮，保证整批能在一屏内看到 */
 const tileHeightClass = computed(() => {

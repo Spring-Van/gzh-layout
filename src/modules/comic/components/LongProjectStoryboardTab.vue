@@ -294,6 +294,9 @@
       :image-index="previewIndex"
       :alt="previewAlt"
       :removable="previewRemovable"
+      :entry-index="previewEntryIndex"
+      :entry-total="previewEntryTotal"
+      @switch-entry="switchPreviewPanel"
       @remove="requestRemovePreviewImage"
     />
 
@@ -531,6 +534,11 @@ const previewVisible = ref(false)
 const previewImages = ref<string[]>([])
 const previewIndex = ref(0)
 const previewAlt = ref('')
+/**
+ * 预览的是否为「分镜成图」。
+ * 同一个弹窗也用于查看资产参考图（removable=false），那时不该出现 ↑/↓ 分镜切换。
+ */
+const previewAsPanel = ref(true)
 /** 大图预览内删除的二次确认。 */
 const previewDeleteVisible = ref(false)
 const previewDeleteIndex = ref(0)
@@ -2083,12 +2091,46 @@ function removeGenImage(index: number) {
 /** 预览里是否提供「删除」：分镜自己的成图可删；中栏底部只是**查看资产图**（图由资产页维护），不给删。 */
 const previewRemovable = ref(true)
 
+/** 可切换的分镜：只算已有成图的 —— 翻到空分镜只会得到一张黑屏。 */
+const previewablePanels = computed(() =>
+  panels.value.filter((panel) => (artworkMap.value.get(panel.id)?.generatedImageIds?.length ?? 0) > 0),
+)
+
+/** 预览里 ↑/↓ 的序号：只在查看分镜成图时给值（存量一致的资产图预览视为没有上级条目）。 */
+const previewEntryTotal = computed(() => (previewAsPanel.value ? previewablePanels.value.length : 0))
+const previewEntryIndex = computed(() => {
+  if (!previewAsPanel.value) return -1
+  const panel = currentPanel.value
+  return panel ? previewablePanels.value.findIndex((item) => item.id === panel.id) : -1
+})
+
 function openPreview(payload: { images: string[]; index: number; removable?: boolean }) {
   previewImages.value = [...payload.images]
   previewIndex.value = payload.index
   previewAlt.value = `分镜 ${currentPanel.value?.order ?? ''} · 图片`
   previewRemovable.value = payload.removable !== false
+  previewAsPanel.value = payload.removable !== false
   previewVisible.value = true
+}
+
+/**
+ * ↑/↓ 切换相邻分镜：跳过没有成图的分镜，直接预览目标分镜当前选中的那张。
+ * 中栏的选中分镜跟着变，关掉预览后看到的就是这张，不会出现「预览翻页了、工作台没动」。
+ */
+function switchPreviewPanel(direction: -1 | 1) {
+  const target = previewablePanels.value[previewEntryIndex.value + direction]
+  if (!target) return
+  const artwork = artworkMap.value.get(target.id)
+  const images = artwork?.generatedImageIds ?? []
+  if (!images.length) return
+  const selectedId = artwork?.selectedImageId
+  const index = selectedId ? images.indexOf(selectedId) : 0
+  const panelIndex = panels.value.indexOf(target)
+  if (panelIndex < 0) return
+  currentIndex.value = panelIndex
+  previewImages.value = [...images]
+  previewIndex.value = index >= 0 ? index : 0
+  previewAlt.value = `分镜 ${target.order} · 图片`
 }
 
 /** 大图预览内删除：先弹窗确认，确认后才真正删除（仅支持删除当前分镜的生成图）。 */
