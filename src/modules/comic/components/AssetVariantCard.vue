@@ -397,7 +397,7 @@
             <!-- 输入框独占主体并可滚动，弹窗本身不出现滚动条 -->
             <div class="min-h-0 flex-1 p-5">
               <textarea
-                class="h-full w-full resize-none rounded-md border border-border-subtle bg-input-bg p-3 font-mono text-sm leading-6 text-text-primary placeholder-text-muted outline-none focus:border-cyan-500/50"
+                class="h-full w-full resize-none rounded-md border border-border-subtle bg-input-bg p-2.5 text-sm leading-relaxed text-text-primary placeholder-text-muted outline-none focus:border-cyan-500/50"
                 :value="model.prompt"
                 placeholder="填写绘画提示词，或用「生成提示词」让 AI 生成"
                 aria-label="绘画提示词"
