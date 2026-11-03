@@ -6,6 +6,7 @@ import type {
   ExtractTask,
   ImageFilterOptions,
 } from '../features/extract/types';
+import type { PromptStudioPayload } from '../features/prompt-studio/types';
 
 export { };
 
@@ -158,6 +159,10 @@ declare global {
       imageStorage: {
         usage: () => Promise<ImageStorageUsage>;
         clean: () => Promise<ImageStorageCleanResult>;
+      };
+      promptStudio: {
+        load: () => Promise<PromptStudioPayload | null>;
+        save: (data: PromptStudioPayload) => Promise<{ success: boolean }>;
       };
       db: {
         init: () => Promise<{ success: boolean }>;

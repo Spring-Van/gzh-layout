@@ -13,6 +13,7 @@ export default {
         primaryHover: '#06AD56',
         // 语义色（响应主题 CSS 变量）
         surface: 'var(--bg-surface)',
+        dialog: 'var(--bg-dialog)',
         elevated: 'var(--bg-elevated)',
         'input-bg': 'var(--bg-input)',
         background: 'var(--bg-app)',

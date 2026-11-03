@@ -1,0 +1,234 @@
+/**
+ * 提示词工作台（Prompt Studio）领域类型。
+ * 与本项目其它业务解耦：这里只描述「任意类型提示词」的创作、版本与试跑记录。
+ */
+
+/** 提示词最终产物的类型，决定生成时采用哪套骨架 */
+export type PromptDomain = 'text' | 'image' | 'video' | 'code' | 'agent' | 'persona' | 'data' | 'other'
+
+/** 生成骨架：不同产物类型使用不同的段落顺序 */
+export type FrameworkKey = 'structured' | 'visual' | 'code' | 'agent' | 'persona' | 'generic'
+
+/** 版本来源，用于版本时间线展示与筛选 */
+export type PromptVersionSource =
+  | 'generated'
+  | 'optimized'
+  | 'manual'
+  | 'imported'
+  | 'extracted'
+  | 'rollback'
+
+/** 需求卡里待确认的字段 */
+export interface RequirementUnknown {
+  field: string
+  why: string
+  impact: string
+}
+
+/** 需求卡：R0/R1 的产物，也是生成提示词的唯一输入 */
+export interface RequirementCard {
+  goal: string
+  deliverable: string
+  audience: string | null
+  inputs: string[]
+  constraints: string[]
+  outputContract: string[]
+  qualityBar: string[]
+  unknowns: RequirementUnknown[]
+  assumptions: string[]
+}
+
+/** 需求分析结果：类型判定 + 需求卡合并为一次调用 */
+export interface RequirementAnalysis {
+  domain: PromptDomain
+  secondary: PromptDomain | null
+  confidence: number
+  evidence: string
+  frameworkKey: FrameworkKey
+  card: RequirementCard
+}
+
+/** 生成流程中可单独查看、编辑、重新生成的四步 */
+export type GenerateStageKey = 'report' | 'directives' | 'draft' | 'advice'
+
+/** 右侧结果页签（四步 + 最终稿） */
+export type ResultStageKey = GenerateStageKey | 'final'
+
+/** 各阶段运行状态 */
+export type GenerateStageStatus = 'idle' | 'running' | 'done' | 'error'
+
+/** 生成流程的中间产物；左侧对话只负责聊天，产物统一在右侧展示 */
+export interface GenerateStages {
+  /** 需求报告（Markdown 文本，可编辑） */
+  report: string
+  /** 关键指令（可增删改） */
+  directives: string[]
+  /** 提示词初稿 */
+  draft: string
+  /** 优化建议（可增删改） */
+  advice: string[]
+  /** 需求报告的结构化版本，用于确定生成骨架 */
+  analysis: RequirementAnalysis | null
+  status: Record<ResultStageKey, GenerateStageStatus>
+}
+
+/** 初始化空的生成阶段，避免多处重复字面量 */
+export function createGenerateStages(): GenerateStages {
+  return {
+    report: '',
+    directives: [],
+    draft: '',
+    advice: [],
+    analysis: null,
+    status: { report: 'idle', directives: 'idle', draft: 'idle', advice: 'idle', final: 'idle' },
+  }
+}
+
+/** 优化结果：诊断 + 精确变更 */
+export interface PromptOptimizeResult {
+  diagnosis: Array<{ segment: string; type: string; issue: string; evidence: string }>
+  changes: Array<{ segment: string; before: string; after: string; reason: string }>
+  untouched: string
+  outOfScope: string[]
+}
+
+/** 优化结果 + 原文，供右侧展示与「应用」使用 */
+export interface OptimizePayload {
+  source: string
+  result: PromptOptimizeResult
+  note: string
+}
+
+/** 优化流程右侧页签：质量分析 → 优化建议 → 优化结果 */
+export type OptimizeStageKey = 'analysis' | 'advice' | 'final'
+
+/** 本地静态检查的问题项（不调用模型） */
+export interface PromptLintIssue {
+  id: string
+  level: 'warn' | 'info'
+  message: string
+  hint: string
+}
+
+/** 段落级 diff 的一行 */
+export interface PromptDiffLine {
+  type: 'same' | 'add' | 'remove'
+  text: string
+}
+
+/** 提示词项目：一条版本线的容器 */
+export interface PromptProject {
+  id: string
+  title: string
+  domain: PromptDomain
+  /** 基线版本 id，列表页显示「当前基线」 */
+  baselineVersionId?: string
+  tags: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+/** 版本快照：永不覆盖，回滚也是新建版本 */
+export interface PromptVersion {
+  id: string
+  projectId: string
+  parentId?: string
+  content: string
+  note?: string
+  source: PromptVersionSource
+  /** 回滚来源：本次内容取自哪个历史版本 */
+  rollbackFrom?: string
+  modelId?: string
+  createdAt: number
+}
+
+/** 一次试跑记录 */
+export interface PromptRun {
+  id: string
+  projectId: string
+  versionId: string
+  modelId: string
+  params: Record<string, unknown>
+  input: string
+  output: string
+  durationMs: number
+  createdAt: number
+}
+
+/** 落盘到 prompt-studio.json 的完整数据 */
+export interface PromptStudioPayload {
+  projects: PromptProject[]
+  versions: PromptVersion[]
+  runs: PromptRun[]
+  /** 用户自定义的规则文本；缺失时回落到默认规则 */
+  rules?: Partial<PromptRuleSettings>
+  /**
+   * 规则版本号：只有用户主动保存过规则才会写入。
+   * 旧数据没有这个字段，按「未自定义」处理，避免升级后继续沿用过期默认规则。
+   */
+  rulesVersion?: number
+}
+
+/** 八条可自定义的系统提示词；generate 用 {{SEGMENTS}} 占位骨架 */
+export interface PromptRuleSettings {
+  /** 系统规则：全局身份与工作原则，拼在每个阶段前面 */
+  system: string
+  /** 用户引导规则：对话提问方式 */
+  guidance: string
+  /** 需求报告规则：对话结束后整理结构化需求 */
+  requirement: string
+  /** 关键指令规则：从需求报告提炼硬性要求 */
+  thinking: string
+  /** 提示词初稿规则 */
+  generate: string
+  /** 优化建议规则：诊断初稿 */
+  advice: string
+  /** 应用建议规则：输出最终提示词 */
+  apply: string
+  /** 优化模块的增量优化规则 */
+  optimize: string
+}
+
+/** 领域显示信息（列表标签、颜色） */
+export interface PromptDomainMeta {
+  label: string
+  /** Tailwind 文本色 + 边框色，避免在模板里写分支 */
+  className: string
+}
+
+/** 各类型的中文名与标签样式 */
+export const DOMAIN_META: Record<PromptDomain, PromptDomainMeta> = {
+  text: { label: '文字内容', className: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' },
+  image: { label: '图片生成', className: 'text-sky-400 border-sky-500/30 bg-sky-500/10' },
+  video: { label: '视频生成', className: 'text-violet-400 border-violet-500/30 bg-violet-500/10' },
+  code: { label: '代码脚本', className: 'text-amber-400 border-amber-500/30 bg-amber-500/10' },
+  agent: { label: '工具/代理', className: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10' },
+  persona: { label: '角色对话', className: 'text-pink-400 border-pink-500/30 bg-pink-500/10' },
+  data: { label: '结构化数据', className: 'text-lime-400 border-lime-500/30 bg-lime-500/10' },
+  other: { label: '其他', className: 'text-text-muted border-border-subtle bg-elevated' },
+}
+
+/** 版本来源显示名 */
+export const VERSION_SOURCE_LABEL: Record<PromptVersionSource, string> = {
+  generated: '生成',
+  optimized: '优化',
+  manual: '手改',
+  imported: '导入',
+  extracted: '反推',
+  rollback: '回滚',
+}
+
+/** 空需求卡，用于解析失败时兜底，避免 UI 拿到 undefined */
+export function emptyRequirementCard(): RequirementCard {
+  return {
+    goal: '',
+    deliverable: '',
+    audience: null,
+    inputs: [],
+    constraints: [],
+    outputContract: [],
+    qualityBar: [],
+    unknowns: [],
+    assumptions: [],
+  }
+}

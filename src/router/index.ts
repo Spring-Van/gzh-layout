@@ -85,6 +85,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../pages/PromptTemplatesView.vue'),
     meta: { tab: { key: 'prompt-templates', title: '常用提示词', icon: 'prompt-templates', component: 'PromptTemplatesView' } },
   },
+  {
+    path: '/prompt-studio',
+    name: 'PromptStudio',
+    component: () => import('../features/prompt-studio/views/PromptStudioView.vue'),
+    meta: { tab: { key: 'prompt-studio', title: '提示词工作台', icon: 'prompt-studio', component: 'PromptStudioView' } },
+  },
   // ========== Comic 模块（漫画工作台） ==========
   // 嵌套路由:App 层 keep-alive 缓存的是每个 Tab 的 ComicLayout 包装实例;
   // 带 :projectId 的子路由 dk='comic-project' → 按项目多开 Tab,项目列表保持 'comic' 单例

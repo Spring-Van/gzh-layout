@@ -56,6 +56,13 @@ export const LAUNCHERS: LauncherItem[] = [
     icon: 'prompt-templates',
   },
   {
+    key: 'prompt-studio',
+    path: '/prompt-studio',
+    title: '提示词工作台',
+    desc: '任意提示词的生成、优化与版本管理',
+    icon: 'prompt-studio',
+  },
+  {
     key: 'style-templates',
     path: '/style-templates',
     title: '样式模板',

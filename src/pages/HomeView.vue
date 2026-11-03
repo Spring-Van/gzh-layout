@@ -82,6 +82,7 @@ import {
   Images,
   Palette,
   Settings as SettingsIcon,
+  Sparkles,
   Zap,
   type LucideIcon,
 } from "lucide-vue-next";
@@ -106,6 +107,7 @@ const iconMap: Record<string, LucideIcon> = {
   extract: Download,
   gallery: Images,
   "prompt-templates": Bookmark,
+  "prompt-studio": Sparkles,
   "style-templates": Palette,
   settings: SettingsIcon,
 };

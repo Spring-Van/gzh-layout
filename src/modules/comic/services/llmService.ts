@@ -4,6 +4,12 @@ import { transportFetch, getTransportChannel, type TransportChannel } from './ht
 /** 测试连接使用的默认输入（设置为可观测的一句话，便于确认模型真的在产出内容） */
 export const DEFAULT_TEST_PROMPT = '你好，请用一句话介绍你自己。'
 
+/** 对话消息，用于需要多轮上下文的调用 */
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
 export interface LlmCallOptions {
   /** 模型配置 */
   modelConfig: ModelConfig
@@ -11,8 +17,16 @@ export interface LlmCallOptions {
   systemPrompt?: string
   /** 用户消息 */
   userMessage: string
+  /** 完整消息列表；提供时优先于 systemPrompt + userMessage，支持多轮上下文 */
+  messages?: LlmMessage[]
+  /** 采样温度；不传则使用服务端默认值 */
+  temperature?: number
+  /** 单次最大 token 数；不传则使用服务端默认值 */
+  maxTokens?: number
   /** 流式回调（只回传正文增量；思维链不进入正文） */
   onChunk?: (text: string) => void
+  /** 思维链流式回调（推理模型返回 reasoning_content 时逐段回传） */
+  onReasoning?: (text: string) => void
 }
 
 export interface LlmCallResult {
@@ -448,20 +462,30 @@ export const llmService = {
   },
 
   async call(options: LlmCallOptions): Promise<LlmCallResult> {
-    const { modelConfig, systemPrompt, userMessage, onChunk } = options
+    const { modelConfig, systemPrompt, userMessage, messages: presetMessages, temperature, maxTokens, onChunk, onReasoning } =
+      options
     const startTime = Date.now()
 
     const messages: { role: string; content: string }[] = []
-    if (systemPrompt) {
-      messages.push({ role: 'system', content: systemPrompt })
+    if (presetMessages?.length) {
+      messages.push(...presetMessages.map(message => ({ role: message.role, content: message.content })))
+    } else {
+      if (systemPrompt) {
+        messages.push({ role: 'system', content: systemPrompt })
+      }
+      messages.push({ role: 'user', content: userMessage })
     }
-    messages.push({ role: 'user', content: userMessage })
+
+    const sampling =
+      temperature === undefined && maxTokens === undefined
+        ? {}
+        : { ...(temperature === undefined ? {} : { temperature }), ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }) }
 
     try {
       const outcome = await requestChatCompletions(
         modelConfig.baseUrl,
         modelConfig.apiKey,
-        { model: modelConfig.model, messages, stream: !!onChunk },
+        { model: modelConfig.model, messages, stream: !!onChunk, ...sampling },
         { bypassProxy: Boolean(modelConfig.bypassProxy) },
       )
 
@@ -508,7 +532,11 @@ export const llmService = {
                 onChunk(delta)
               }
               // 思维链单独收集，不进入正文回调（避免思考过程被当成结果）
-              fullReasoning += readMessageText(choice?.delta?.reasoning_content)
+              const thinking = readMessageText(choice?.delta?.reasoning_content)
+              if (thinking) {
+                fullReasoning += thinking
+                onReasoning?.(thinking)
+              }
             } catch {
               // 忽略解析失败的行
             }

@@ -127,6 +127,7 @@ import {
   Palette,
   Plus,
   Settings as SettingsIcon,
+  Sparkles,
   Sun,
   X,
   Zap,
@@ -150,6 +151,7 @@ const iconMap: Record<string, LucideIcon> = {
   extract: Download,
   gallery: Images,
   'prompt-templates': Bookmark,
+  'prompt-studio': Sparkles,
   'style-templates': Palette,
   settings: SettingsIcon,
 };

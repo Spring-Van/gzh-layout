@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     usage: () => ipcRenderer.invoke('image-storage:usage'),
     clean: () => ipcRenderer.invoke('image-storage:clean'),
   },
+  promptStudio: {
+    load: () => ipcRenderer.invoke('prompt-studio:load'),
+    save: (data: unknown) => ipcRenderer.invoke('prompt-studio:save', data),
+  },
   db: {
     init: () => ipcRenderer.invoke('db:init'),
     getAllProjects: () => ipcRenderer.invoke('db:getAllProjects'),
