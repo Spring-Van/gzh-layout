@@ -1,4 +1,5 @@
 import type { TemplateType } from '@comic/types'
+import { getTemplateVariables } from './promptTemplateRegistry'
 
 /**
  * 结果会被程序解析的模板类型 → 解析结构 + 样例（设置页弹窗展示）。
@@ -223,4 +224,35 @@ export const TEMPLATE_PARSE_GUIDES: Partial<Record<TemplateType, TemplateParseGu
 /** 取指定类型的解析结构与样例；不需要解析的环节返回 undefined（设置页不展示入口）。 */
 export function templateParseGuide(type: TemplateType): TemplateParseGuide | undefined {
   return TEMPLATE_PARSE_GUIDES[type]
+}
+
+/**
+ * 是否展示「变量与解析结构」入口。
+ * 同时满足两个条件才显示：
+ * 1. 该类型有可用变量；
+ * 2. 该环节结果会被程序解析。
+ */
+export function supportsTemplateGuide(type: TemplateType): boolean {
+  return Boolean(TEMPLATE_PARSE_GUIDES[type]) && getTemplateVariables(type).length > 0
+}
+
+/**
+ * 生成复制给外部 AI 的参考文本：只包含可用变量与解析规则，保持简短。
+ *
+ * @param type 模板类型；无变量或不解析的类型返回空字符串。
+ */
+export function buildTemplateGuidePrompt(type: TemplateType): string {
+  const guide = TEMPLATE_PARSE_GUIDES[type]
+  const variables = getTemplateVariables(type)
+  if (!guide || !variables.length) return ''
+
+  const variableLines = variables.map(spec => `- {{${spec.name}}}：${spec.desc}`).join('\n')
+
+  return `当前提示词模板可以用的变量是：
+${variableLines}
+
+程序会按下面的结构解析你的返回：
+${guide.structure}
+
+返回格式按 Markdown 解析，请保留上面的输出结构。`
 }

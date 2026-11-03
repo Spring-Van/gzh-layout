@@ -59,7 +59,19 @@
       <label class="flex min-h-[176px] flex-1 flex-col text-xs text-text-secondary">
         <span class="mb-1.5 flex shrink-0 items-center justify-between gap-3">
           <span>提示词内容</span>
-          <button v-if="recommendedTemplate" type="button" class="text-cyan-400 hover:text-cyan-300" @click="applyRecommendedTemplate">填入推荐模板</button>
+          <span class="flex shrink-0 items-center gap-3">
+            <button v-if="recommendedTemplate" type="button" class="text-cyan-400 hover:text-cyan-300" @click="applyRecommendedTemplate">填入推荐模板</button>
+            <!-- 输入框本身可编辑，弹窗只用于「占满屏幕写长文」→ 收成图标按钮（与「编辑绘画提示词」弹窗一致） -->
+            <button
+              type="button"
+              class="secondary-button h-7 w-7 px-0"
+              title="放大到弹窗编辑（适合长提示词）"
+              aria-label="放大到弹窗编辑"
+              @click="openExpanded"
+            >
+              <Maximize class="h-3.5 w-3.5 shrink-0" />
+            </button>
+          </span>
         </span>
         <textarea
           ref="contentTextarea"
@@ -76,14 +88,14 @@
       >
         <span class="min-w-0">{{ parseHint }}</span>
         <button
-          v-if="parseGuide"
+          v-if="canShowGuide"
           type="button"
           class="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 px-2 py-0.5 transition-colors hover:bg-amber-500/10 hover:text-amber-800 dark:hover:text-amber-200"
-          title="查看程序如何解析模型返回，并可复制解析结构给 AI 参考"
+          title="查看可用变量与解析结构，一键复制给 AI 参考"
           @click="guideVisible = true"
         >
           <BookOpen class="h-3 w-3" />
-          查看解析结构
+          变量与解析结构
         </button>
       </div>
     </div>
@@ -109,24 +121,64 @@
       </div>
     </footer>
 
-    <TemplateParseGuideDialog
-      :visible="guideVisible"
-      :guide="parseGuide ?? null"
-      @close="guideVisible = false"
-    />
+    <TemplateParseGuideDialog :visible="guideVisible" :type="form.type" @close="guideVisible = false" />
+
+    <!-- 提示词编辑弹窗：完整查看与修改，不受表单高度限制（布局参考「编辑绘画提示词」弹窗） -->
+    <Teleport to="body">
+      <div
+        v-if="expanded"
+        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        @click.self="cancelExpanded"
+      >
+        <section class="flex h-[92vh] w-[min(1080px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
+          <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-4">
+            <div class="min-w-0">
+              <h2 class="text-base font-semibold text-text-primary">编辑提示词模板</h2>
+              <p class="mt-1 truncate text-xs text-text-muted">
+                {{ form.name.trim() || '未命名模板' }} · {{ currentTypeLabel }}
+              </p>
+            </div>
+            <button
+              type="button"
+              class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-elevated hover:text-text-primary"
+              title="关闭"
+              @click="cancelExpanded"
+            >
+              <X :size="18" />
+            </button>
+          </header>
+          <!-- 输入框独占主体并可滚动，弹窗本身不出现滚动条 -->
+          <div class="min-h-0 flex-1 p-5">
+            <textarea
+              ref="expandedTextarea"
+              v-model="draft"
+              class="h-full w-full resize-none rounded-md border border-border-subtle bg-input-bg p-3 text-sm leading-relaxed text-text-primary placeholder-text-muted outline-none focus:border-cyan-500/50"
+              :placeholder="contentPlaceholder"
+            />
+          </div>
+          <footer class="flex shrink-0 items-center justify-between border-t border-border-subtle px-5 py-3">
+            <p class="text-xs text-text-muted">{{ draft.length.toLocaleString() }} 个字符</p>
+            <div class="flex items-center gap-3">
+              <button type="button" class="secondary-button h-9 px-4 text-xs" @click="cancelExpanded">取消</button>
+              <button type="button" class="primary-button h-9 px-4 text-xs" @click="applyExpanded">应用</button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
-import { BookOpen } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { BookOpen, Maximize, X } from 'lucide-vue-next';
 import {
   RECOMMENDED_TEMPLATES,
   findUnknownVariables,
   getTemplateVariables,
   normalizeTemplateVariables,
 } from '@comic/services/promptTemplateRegistry';
-import { templateParseGuide } from '@comic/services/templateParseGuide';
+import { supportsTemplateGuide } from '@comic/services/templateParseGuide';
 import { templateTypeGroups, templateTypeLabel, templateTypeMeta } from '@comic/services/templateTypeMeta';
 import type { PromptTemplate, TemplateType } from '@comic/types';
 import SettingsFieldInput from './SettingsFieldInput.vue';
@@ -189,6 +241,44 @@ const unknownVariables = computed(() => findUnknownVariables(normalizedContent.v
 
 const contentTextarea = ref<HTMLTextAreaElement>();
 
+// ========== 弹窗编辑 ==========
+
+/** 编辑弹窗是否可见；弹窗内改的是草稿，点「应用」才写回表单，取消/Esc 直接丢弃。 */
+const expanded = ref(false);
+
+/** 弹窗内草稿内容（与「编辑绘画提示词」弹窗一致：编辑期间不直接改表单）。 */
+const draft = ref('');
+
+const expandedTextarea = ref<HTMLTextAreaElement>();
+
+/** 打开编辑弹窗：用当前内容初始化草稿，并把焦点交给大输入框。 */
+async function openExpanded() {
+  draft.value = form.value.content;
+  expanded.value = true;
+  await nextTick();
+  expandedTextarea.value?.focus();
+}
+
+/** 取消编辑：丢弃草稿并关闭。 */
+function cancelExpanded() {
+  expanded.value = false;
+}
+
+/** 应用草稿：写回提示词内容并关闭。 */
+function applyExpanded() {
+  form.value.content = draft.value;
+  expanded.value = false;
+}
+
+/** Esc 关闭编辑弹窗，避免与其它弹窗/面板的输入冲突。 */
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && expanded.value) cancelExpanded();
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+
+
 /** 变量 tag 显示文本（模板插值里不能写字面 {{ }}，统一由此函数生成）。 */
 function variableTag(name: string) {
   return `{{${name}}}`;
@@ -228,7 +318,7 @@ const PARSE_HINTS: Partial<Record<TemplateType, string>> = {
 const parseHint = computed(() => PARSE_HINTS[form.value.type] ?? '');
 
 /** 当前类型对应的解析结构与样例（仅结果会被程序解析的环节存在，决定是否显示右侧入口）。 */
-const parseGuide = computed(() => templateParseGuide(form.value.type));
+const canShowGuide = computed(() => supportsTemplateGuide(form.value.type));
 
 const guideVisible = ref(false);
 
@@ -252,6 +342,7 @@ function fillForm() {
   };
   form.value = next;
   guideVisible.value = false;
+  expanded.value = false;
   snapshot = JSON.stringify(form.value);
   emit('dirty-change', false);
 }
