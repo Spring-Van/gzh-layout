@@ -12,6 +12,10 @@ export async function loadPromptStudio(): Promise<PromptStudioPayload> {
     versions: Array.isArray(raw?.versions) ? (raw.versions as PromptVersion[]) : [],
     runs: Array.isArray(raw?.runs) ? (raw.runs as PromptRun[]) : [],
     rules: raw?.rules ?? {},
+    rulesVersion: raw?.rulesVersion,
+    sessions: raw?.sessions,
+    activeSessionId: raw?.activeSessionId,
+    session: raw?.session,
   }
 }
 

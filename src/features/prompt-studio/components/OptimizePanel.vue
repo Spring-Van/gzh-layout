@@ -213,4 +213,15 @@ async function handleOptimize(): Promise<void> {
     emit('busy', false)
   }
 }
+
+/** 从会话恢复：回填输入框与上次诊断结果，不触发重新分析 */
+function restore(feedbackText: string, result: PromptOptimizeResult | null): void {
+  feedback.value = feedbackText
+  lastResult.value = result
+  attachments.value = []
+  error.value = ''
+  busy.value = false
+}
+
+defineExpose({ feedback, busy, restore })
 </script>

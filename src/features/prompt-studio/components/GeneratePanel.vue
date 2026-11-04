@@ -12,16 +12,33 @@
         </div>
 
         <template v-for="message in messages" :key="message.id">
-          <div v-if="message.role === 'user'" class="flex justify-end">
+          <div v-if="message.role === 'user'" class="group flex justify-end">
             <div class="max-w-[88%]">
               <div class="whitespace-pre-wrap rounded-lg bg-cyan-500/10 px-3 py-2 text-xs leading-5 text-text-primary">
                 {{ message.text }}
               </div>
               <p v-if="message.files" class="mt-1 text-right text-[10px] text-text-muted">附 {{ message.files }} 个文件</p>
+              <div
+                class="mt-1 flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                <button class="message-action" title="重新发送" :disabled="busy" @click="resendMessage(message)">
+                  <Send class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action" title="编辑（填入输入框）" :disabled="busy" @click="editMessage(message)">
+                  <Pencil class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy" @click="deleteMessage(message)">
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action" title="复制" @click="copyMessage(message)">
+                  <Check v-if="copiedId === message.id" class="h-3.5 w-3.5 text-accent" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
 
-          <div v-else class="flex justify-start">
+          <div v-else class="group flex justify-start">
             <div class="max-w-[92%] space-y-1">
               <details
                 v-if="message.reasoning"
@@ -43,6 +60,25 @@
                   正在思考…
                 </span>
                 <template v-else>{{ visibleText(message.text) }}</template>
+              </div>
+
+              <div
+                v-if="!message.streaming"
+                class="flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+              >
+                <button class="message-action" title="重新生成" :disabled="busy" @click="regenerateMessage(message)">
+                  <RefreshCw class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action" title="编辑（填入输入框）" :disabled="busy" @click="editMessage(message)">
+                  <Pencil class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy" @click="deleteMessage(message)">
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+                <button class="message-action" title="复制" @click="copyMessage(message)">
+                  <Check v-if="copiedId === message.id" class="h-3.5 w-3.5 text-accent" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           </div>
@@ -75,6 +111,7 @@
         </div>
 
         <textarea
+          ref="inputRef"
           v-model="draft"
           rows="3"
           class="w-full resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2 text-sm leading-relaxed text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none disabled:opacity-60"
@@ -136,7 +173,7 @@
  * 3. 右侧每个阶段都可以单独编辑、重新生成，再由用户决定是否继续下一步。
  */
 import { computed, nextTick, ref } from 'vue'
-import { Paperclip, Send, Sparkles } from 'lucide-vue-next'
+import { Check, Copy, Paperclip, Pencil, RefreshCw, Send, Sparkles, Trash2 } from 'lucide-vue-next'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import {
   applyAdvice,
@@ -153,6 +190,7 @@ import type {
   GenerateStages,
   RequirementAnalysis,
   ResultStageKey,
+  StudioChatMessage,
 } from '../types'
 
 interface Attachment {
@@ -160,17 +198,8 @@ interface Attachment {
   content: string
 }
 
-interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-  /** 仅用户消息：本轮携带的附件数量 */
-  files?: number
-  /** 仅助手消息：思维链 */
-  reasoning?: string
-  /** 助手消息正在流式输出 */
-  streaming?: boolean
-}
+/** 运行时消息在持久化结构上多一个流式标记 */
+type ChatMessage = StudioChatMessage & { streaming?: boolean }
 
 type Phase = 'idle' | 'guiding' | 'reporting' | 'thinking' | 'drafting' | 'advising' | 'generating'
 
@@ -195,8 +224,17 @@ const emit = defineEmits<{
 const store = usePromptStudioStore()
 const model = computed(() => store.selectedModel)
 
+/** 本次修改意见，未填则不带 */
+function stageOptions(feedback = '') {
+  return { feedback: feedback.trim() || undefined }
+}
+
 const listRef = ref<HTMLDivElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+const inputRef = ref<HTMLTextAreaElement | null>(null)
+/** 刚复制成功的消息，短暂显示对勾 */
+const copiedId = ref<string | null>(null)
+let copiedTimer: number | undefined
 const messages = ref<ChatMessage[]>([])
 const attachments = ref<Attachment[]>([])
 const draft = ref('')
@@ -334,6 +372,26 @@ function rollbackLastUser(): string | null {
   return last.text
 }
 
+/** 导出可持久化的会话消息（去掉流式状态，保留已有正文） */
+function snapshotMessages(): StudioChatMessage[] {
+  return messages.value
+    .filter(item => item.text.trim())
+    .map(({ id, role, text, files, reasoning }) => ({ id, role, text, files, reasoning }))
+}
+
+/** 从磁盘恢复对话：不做任何生成，只还原聊天记录与输入状态 */
+function restoreMessages(items: StudioChatMessage[], wasCompleted: boolean): void {
+  messages.value = items.map(item => ({ ...item }))
+  seq = items.length
+  completed.value = wasCompleted
+  round.value = items.filter(item => item.role === 'user').length
+  phase.value = 'idle'
+  attachments.value = []
+  draft.value = ''
+  error.value = ''
+  scheduleScroll()
+}
+
 /** 新对话：清空消息与右侧阶段数据，回到首条需求状态 */
 function resetConversation(): void {
   messages.value = []
@@ -341,6 +399,79 @@ function resetConversation(): void {
   round.value = 0
   error.value = ''
   emit('reset-stages')
+}
+
+/** 复制文本；Electron 下 clipboard API 不可用时退回 execCommand */
+async function writeClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.append(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    if (!ok) throw new Error('copy failed')
+  }
+}
+
+/** 复制消息正文 */
+async function copyMessage(message: ChatMessage): Promise<void> {
+  const text = message.text.trim()
+  if (!text) return
+  try {
+    await writeClipboard(text)
+    copiedId.value = message.id
+    window.clearTimeout(copiedTimer)
+    copiedTimer = window.setTimeout(() => {
+      copiedId.value = null
+    }, 1200)
+  } catch {
+    error.value = '复制失败，请手动选择文本'
+  }
+}
+
+/** 编辑：把消息正文填回底部输入框，原消息保留 */
+function editMessage(message: ChatMessage): void {
+  draft.value = message.text
+  void nextTick(() => inputRef.value?.focus())
+}
+
+/** 删除单条消息，不影响其他对话与右侧阶段 */
+function deleteMessage(message: ChatMessage): void {
+  if (busy.value) return
+  messages.value = messages.value.filter(item => item.id !== message.id)
+  round.value = messages.value.filter(item => item.role === 'user').length
+  scheduleScroll()
+}
+
+/** 重发用户消息：截断其后的回复，重新走一遍引导 */
+async function resendMessage(message: ChatMessage): Promise<void> {
+  if (busy.value || !model.value || message.role !== 'user') return
+  const index = messages.value.findIndex(item => item.id === message.id)
+  if (index < 0) return
+  messages.value = messages.value.slice(0, index + 1)
+  completed.value = false
+  error.value = ''
+  round.value = messages.value.filter(item => item.role === 'user').length
+  draft.value = ''
+  await requestGuide(round.value)
+}
+
+/** 重新生成 AI 回复：保留上文，重新发起这一轮引导 */
+async function regenerateMessage(message: ChatMessage): Promise<void> {
+  if (busy.value || !model.value || message.role !== 'assistant') return
+  const index = messages.value.findIndex(item => item.id === message.id)
+  if (index < 0) return
+  messages.value = messages.value.slice(0, index)
+  completed.value = false
+  error.value = ''
+  round.value = messages.value.filter(item => item.role === 'user').length
+  await requestGuide(round.value)
 }
 
 function pickFiles(): void {
@@ -420,15 +551,21 @@ async function requestGuide(currentRound: number): Promise<void> {
   }
 }
 
-/** 需求报告：重新整理对话为 Markdown 报告 */
-async function runReport(): Promise<boolean> {
+/** 需求报告：重新整理对话为 Markdown 报告；feedback 仅用于本次重生成 */
+async function runReport(feedback = ''): Promise<boolean> {
   const current = model.value
   if (!current) return false
   phase.value = 'reporting'
   props.stages.status.report = 'running'
   error.value = ''
   try {
-    const result = await buildRequirementReport(current, transcript.value, store.rules, attachmentContext.value)
+    const result = await buildRequirementReport(
+      current,
+      transcript.value,
+      store.rules,
+      attachmentContext.value,
+      stageOptions(feedback),
+    )
     if (!result.success) {
       error.value = result.error
       props.stages.status.report = 'error'
@@ -445,18 +582,24 @@ async function runReport(): Promise<boolean> {
 }
 
 /** 关键指令：基于右侧当前报告（含用户手动修改）提炼 */
-async function runDirectives(): Promise<boolean> {
+async function runDirectives(feedback = ''): Promise<boolean> {
   const current = model.value
   if (!current) return false
   if (!props.stages.report.trim()) {
-    error.value = '请先生成需求报告'
+    error.value = '需要先完成需求报告'
     return false
   }
   phase.value = 'thinking'
   props.stages.status.directives = 'running'
   error.value = ''
   try {
-    const result = await extractDirectives(current, props.stages.report, store.rules, attachmentContext.value)
+    const result = await extractDirectives(
+      current,
+      props.stages.report,
+      store.rules,
+      attachmentContext.value,
+      stageOptions(feedback),
+    )
     if (!result.success) {
       error.value = result.error
       props.stages.status.directives = 'error'
@@ -471,7 +614,7 @@ async function runDirectives(): Promise<boolean> {
 }
 
 /** 初稿：按需求类型套用专业模板，流式写入右侧 */
-async function runDraft(): Promise<boolean> {
+async function runDraft(feedback = ''): Promise<boolean> {
   const current = model.value
   if (!current) return false
   if (!props.stages.directives.length) {
@@ -493,6 +636,7 @@ async function runDraft(): Promise<boolean> {
         props.stages.draft += chunk
       },
       attachmentContext.value,
+      stageOptions(feedback),
     )
     if (!result.success) {
       error.value = result.error
@@ -508,18 +652,23 @@ async function runDraft(): Promise<boolean> {
 }
 
 /** 优化建议：诊断右侧当前初稿（含用户手动修改） */
-async function runAdvice(): Promise<boolean> {
+async function runAdvice(feedback = ''): Promise<boolean> {
   const current = model.value
   if (!current) return false
   if (!props.stages.draft.trim()) {
-    error.value = '请先生成提示词初稿'
+    error.value = '需要先生成提示词初稿'
     return false
   }
   phase.value = 'advising'
   props.stages.status.advice = 'running'
   error.value = ''
   try {
-    const result = await generateAdvice(current, props.stages.draft, store.rules)
+    const result = await generateAdvice(
+      current,
+      props.stages.draft,
+      store.rules,
+      stageOptions(feedback),
+    )
     if (!result.success) {
       error.value = result.error
       props.stages.status.advice = 'error'
@@ -534,11 +683,11 @@ async function runAdvice(): Promise<boolean> {
 }
 
 /** 最终稿：把建议应用到初稿，流式写入右侧正文 */
-async function runFinal(): Promise<boolean> {
+async function runFinal(feedback = ''): Promise<boolean> {
   const current = model.value
   if (!current) return false
   if (!props.stages.draft.trim() || !props.stages.advice.length) {
-    error.value = '请先生成初稿和优化建议'
+    error.value = '需要先生成初稿和优化建议'
     return false
   }
   phase.value = 'generating'
@@ -546,14 +695,21 @@ async function runFinal(): Promise<boolean> {
   error.value = ''
   let streamingStarted = false
   try {
-    const result = await applyAdvice(current, props.stages.draft, props.stages.advice, store.rules, chunk => {
-      if (!streamingStarted) {
-        // 有实际输出后才清空右侧，避免中途失败把已有内容清掉
-        emit('reset')
-        streamingStarted = true
-      }
-      emit('append', chunk)
-    })
+    const result = await applyAdvice(
+      current,
+      props.stages.draft,
+      props.stages.advice,
+      store.rules,
+      chunk => {
+        if (!streamingStarted) {
+          // 有实际输出后才清空右侧，避免中途失败把已有内容清掉
+          emit('reset')
+          streamingStarted = true
+        }
+        emit('append', chunk)
+      },
+      stageOptions(feedback),
+    )
     if (!result.success) {
       error.value = result.error
       props.stages.status.final = 'error'
@@ -605,11 +761,52 @@ async function continueStage(key: GenerateStageKey): Promise<void> {
   else if (key === 'advice') await runFinal()
 }
 
+/**
+ * 带反馈重生成：当前阶段按意见重跑，再依次重跑下游阶段。
+ * 下游已有内容会被覆盖，提交前由右侧弹窗向用户说明。
+ */
+async function regenerateWithFeedback(key: ResultStageKey, feedback: string): Promise<void> {
+  if (busy.value) return
+  const note = feedback.trim()
+  if (!note) {
+    await regenerateStage(key)
+    return
+  }
+  if (key === 'final') {
+    await runFinal(note)
+    return
+  }
+  const chain: Record<GenerateStageKey, Array<() => Promise<boolean>>> = {
+    report: [() => runReport(note), () => runDirectives(), () => runDraft(), () => runAdvice(), () => runFinal()],
+    directives: [() => runDirectives(note), () => runDraft(), () => runAdvice(), () => runFinal()],
+    draft: [() => runDraft(note), () => runAdvice(), () => runFinal()],
+    advice: [() => runAdvice(note), () => runFinal()],
+  }
+  for (const step of chain[key]) {
+    if (!(await step())) return
+  }
+}
+
 /** 失败回滚：把用户刚发的内容放回输入框，方便直接重试 */
 function restore(text: string | null): void {
   if (!text) return
   draft.value = text
 }
 
-defineExpose({ regenerateStage, continueStage })
+defineExpose({
+  regenerateStage,
+  continueStage,
+  regenerateWithFeedback,
+  snapshotMessages,
+  restoreMessages,
+  messages,
+  completed,
+  busy,
+})
 </script>
+
+<style scoped>
+.message-action {
+  @apply rounded-md p-1 text-text-muted transition-colors hover:bg-elevated hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40;
+}
+</style>

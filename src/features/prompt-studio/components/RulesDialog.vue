@@ -1,6 +1,6 @@
 <template>
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm">
-    <section class="flex h-[min(720px,calc(100vh-3rem))] w-[min(840px,100%)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-dialog shadow-2xl">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
+    <section class="flex h-[min(720px,calc(100vh-3rem))] w-[min(840px,100%)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-white dark:bg-[#111827] shadow-2xl">
       <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-3">
         <div>
           <h2 class="text-sm font-semibold text-text-primary">规则设置</h2>
@@ -42,8 +42,24 @@
 
       <footer class="flex shrink-0 items-center gap-2 border-t border-border-subtle px-5 py-3">
         <p v-if="error" class="text-[11px] text-rose-400">{{ error }}</p>
+        <p v-else-if="note" class="min-w-0 truncate text-[11px] text-accent">{{ note }}</p>
         <button
-          class="ml-auto rounded-md border border-border-subtle px-3 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary"
+          class="ml-auto rounded-md border border-border-subtle px-2.5 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary"
+          title="把当前草稿导出为 JSON 预设"
+          @click="exportRules"
+        >
+          导出预设
+        </button>
+        <button
+          class="rounded-md border border-border-subtle px-2.5 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary"
+          title="从 JSON 预设填充草稿，确认后再保存"
+          @click="fileInput?.click()"
+        >
+          导入预设
+        </button>
+        <input ref="fileInput" type="file" accept="application/json,.json" class="hidden" @change="handleImportRules" />
+        <button
+          class="rounded-md border border-border-subtle px-3 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary"
           @click="handleReset"
         >
           恢复默认
@@ -80,6 +96,59 @@ const store = usePromptStudioStore()
 const activeRule = ref<keyof PromptRuleSettings>(props.mode === 'optimize' ? 'optimize' : 'guidance')
 const draft = reactive<PromptRuleSettings>({ ...store.rules })
 const error = ref('')
+const note = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+
+/** 导出当前草稿为可分享的规则预设 */
+function exportRules(): void {
+  const payload = { version: 1, exportedAt: Date.now(), rules: { ...draft } }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `prompt-rules-${new Date().toISOString().slice(0, 10)}.json`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+  note.value = '预设已导出'
+}
+
+/** 只读取已知规则的文本字段，未知字段忽略，避免导入脏数据 */
+async function handleImportRules(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    const parsed: unknown = JSON.parse(await file.text())
+    const raw = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+    const rules = raw?.rules && typeof raw.rules === 'object' ? (raw.rules as Record<string, unknown>) : null
+    if (!rules) {
+      error.value = '导入失败：文件里没有 rules'
+      note.value = ''
+      return
+    }
+    let applied = 0
+    for (const rule of PROMPT_RULES) {
+      const value = rules[rule.id]
+      if (typeof value === 'string' && value.trim()) {
+        draft[rule.id] = value
+        applied += 1
+      }
+    }
+    if (!applied) {
+      error.value = '导入失败：没有可识别的规则'
+      note.value = ''
+      return
+    }
+    error.value = ''
+    note.value = `已载入 ${applied} 条规则，确认后点「保存规则」`
+  } catch {
+    error.value = '导入失败：JSON 解析错误'
+    note.value = ''
+  }
+}
 
 const activeDescription = computed(
   () => visibleRules.value.find(rule => rule.id === activeRule.value)?.description ?? '',
@@ -101,5 +170,6 @@ function handleSave(): void {
 function handleReset(): void {
   Object.assign(draft, DEFAULT_RULES)
   error.value = ''
+  note.value = '已恢复默认规则，保存后生效'
 }
 </script>

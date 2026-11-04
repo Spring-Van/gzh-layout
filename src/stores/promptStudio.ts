@@ -12,11 +12,14 @@ import type {
   PromptDomain,
   PromptProject,
   PromptRuleSettings,
+  PromptAssetBundle,
   PromptRun,
   PromptStudioPayload,
   PromptVersion,
   PromptVersionSource,
+  StudioSession,
 } from '@/features/prompt-studio/types'
+import { createGenerateStages } from '@/features/prompt-studio/types'
 import { DEFAULT_RULES, RULES_VERSION } from '@/features/prompt-studio/rules'
 import { loadPromptStudio, savePromptStudio } from '@/features/prompt-studio/services/promptStudioApi'
 
@@ -40,6 +43,10 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
   const rules = ref<PromptRuleSettings>({ ...DEFAULT_RULES })
   /** 是否在规则弹窗里主动保存过；未保存时不落盘，跟随默认规则升级 */
   const rulesCustomized = ref(false)
+  /** 会话列表：生成与优化各自独立，左侧会话栏按模式筛选 */
+  const sessions = ref<StudioSession[]>([])
+  /** 当前选中的会话 */
+  const activeSessionId = ref<string | null>(null)
   const loaded = ref(false)
   const error = ref<string | null>(null)
 
@@ -49,6 +56,8 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
   const activeProject = computed(() => projects.value.find(project => project.id === activeProjectId.value) ?? null)
 
   const activeVersion = computed(() => versions.value.find(version => version.id === activeVersionId.value) ?? null)
+
+  const activeSession = computed(() => sessions.value.find(item => item.id === activeSessionId.value) ?? null)
 
   /** 当前项目的版本，按创建时间升序（版本号 V1、V2…） */
   const projectVersions = computed(() =>
@@ -94,6 +103,8 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
         runs: toRaw(runs.value),
         // 只有用户主动保存过规则才落盘，默认规则更新后能自动生效
         ...(rulesCustomized.value ? { rules: toRaw(rules.value), rulesVersion: RULES_VERSION } : {}),
+        sessions: toRaw(sessions.value),
+        activeSessionId: activeSessionId.value,
       }),
     ) as PromptStudioPayload
     saveSeq = saveSeq
@@ -103,6 +114,30 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       })
   }
 
+  /** 归一化一条会话：旧数据或字段缺失时补齐，避免 UI 拿到 undefined */
+  function normalizeSession(raw: Partial<StudioSession> | null | undefined): StudioSession | null {
+    if (!raw || typeof raw !== 'object') return null
+    const now = Date.now()
+    return {
+      id: typeof raw.id === 'string' && raw.id ? raw.id : uuidv4(),
+      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : '新会话',
+      mode: raw.mode === 'optimize' ? 'optimize' : 'generate',
+      titleEdited: Boolean(raw.titleEdited),
+      messages: Array.isArray(raw.messages) ? raw.messages : [],
+      stages: raw.stages ?? createGenerateStages(),
+      draftContent: typeof raw.draftContent === 'string' ? raw.draftContent : '',
+      draftTitle: typeof raw.draftTitle === 'string' ? raw.draftTitle : '',
+      draftOrigin: raw.draftOrigin ?? 'manual',
+      resultStage: raw.resultStage ?? 'report',
+      completed: Boolean(raw.completed),
+      projectId: raw.projectId ?? null,
+      versionId: raw.versionId ?? null,
+      ...(raw.optimize ? { optimize: raw.optimize } : {}),
+      createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
+      updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : now,
+    }
+  }
+
   /** 首次进入时加载数据与可用文本模型 */
   async function load(): Promise<void> {
     if (loaded.value) return
@@ -110,6 +145,21 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     projects.value = payload.projects
     versions.value = payload.versions
     runs.value = payload.runs
+    // 旧版只有单条 session，迁移成一条生成会话
+    const storedSessions = Array.isArray(payload.sessions)
+      ? payload.sessions.map(item => normalizeSession(item))
+      : []
+    sessions.value = storedSessions.filter((item): item is StudioSession => Boolean(item))
+    if (!sessions.value.length) {
+      const legacy = normalizeSession(payload.session)
+      if (legacy) sessions.value = [legacy]
+    }
+    activeSessionId.value =
+      (payload.activeSessionId && sessions.value.some(item => item.id === payload.activeSessionId)
+        ? payload.activeSessionId
+        : null) ??
+      sessions.value.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id ??
+      null
     // 只有带当前规则版本的才是有效自定义规则；
     // 旧数据里的 rules 是历史快照，直接丢弃，避免一直沿用过期默认规则
     const stored = payload.rules
@@ -241,6 +291,126 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     persist()
   }
 
+  /** 标记 / 取消标记模板；模板可在广场里单独筛选 */
+  function setTemplate(projectId: string, isTemplate: boolean): void {
+    const project = projects.value.find(item => item.id === projectId)
+    if (!project) return
+    project.isTemplate = isTemplate
+    project.updatedAt = Date.now()
+    persist()
+  }
+
+  /** 整体替换项目标签（去空、去重） */
+  function updateTags(projectId: string, tags: string[]): void {
+    const project = projects.value.find(item => item.id === projectId)
+    if (!project) return
+    project.tags = [...new Set(tags.map(tag => tag.trim()).filter(Boolean))]
+    project.updatedAt = Date.now()
+    persist()
+  }
+
+  /** 收藏 / 取消收藏项目 */
+  function toggleFavorite(projectId: string): void {
+    const project = projects.value.find(item => item.id === projectId)
+    if (!project) return
+    project.favorite = !project.favorite
+    project.updatedAt = Date.now()
+    persist()
+  }
+
+  /** 复制项目及其全部版本，父版本关系同步重映射 */
+  function cloneProject(projectId: string): PromptProject | null {
+    const source = projects.value.find(item => item.id === projectId)
+    if (!source) return null
+    const now = Date.now()
+    const project: PromptProject = {
+      ...source,
+      id: uuidv4(),
+      title: `${source.title} 副本`,
+      favorite: false,
+      baselineVersionId: undefined,
+      createdAt: now,
+      updatedAt: now,
+      tags: [...source.tags],
+    }
+    projects.value.unshift(project)
+
+    const sourceVersions = versions.value
+      .filter(version => version.projectId === projectId)
+      .sort((a, b) => a.createdAt - b.createdAt)
+    const idMap = new Map<string, string>()
+    for (const version of sourceVersions) idMap.set(version.id, uuidv4())
+    const cloned = sourceVersions.map((version, index) => ({
+      ...version,
+      id: idMap.get(version.id) ?? uuidv4(),
+      projectId: project.id,
+      parentId: version.parentId ? idMap.get(version.parentId) : undefined,
+      createdAt: now + index,
+    }))
+    versions.value.push(...cloned)
+    if (source.baselineVersionId && idMap.has(source.baselineVersionId)) {
+      project.baselineVersionId = idMap.get(source.baselineVersionId)
+    }
+
+    activeProjectId.value = project.id
+    activeVersionId.value = cloned.at(-1)?.id ?? null
+    persist()
+    return project
+  }
+
+  /** 打包项目为可导出的资产；不传 id 时导出全部 */
+  function buildAssetBundle(projectId?: string): PromptAssetBundle {
+    const targets = projectId
+      ? projects.value.filter(project => project.id === projectId)
+      : projects.value
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      projects: targets.map(project => ({
+        project,
+        versions: versions.value
+          .filter(version => version.projectId === project.id)
+          .sort((a, b) => a.createdAt - b.createdAt),
+      })),
+    }
+  }
+
+  /** 导入资产包：全部换新 id 以避免覆盖本地数据，返回导入项目数 */
+  function importAssetBundle(bundle: PromptAssetBundle): number {
+    let count = 0
+    for (const entry of bundle.projects) {
+      const project = entry.project
+      if (!project || typeof project.title !== 'string' || !Array.isArray(entry.versions)) continue
+      const now = Date.now()
+      const newProjectId = uuidv4()
+      const idMap = new Map<string, string>()
+      for (const version of entry.versions) idMap.set(version.id, uuidv4())
+      projects.value.unshift({
+        ...project,
+        id: newProjectId,
+        baselineVersionId: project.baselineVersionId
+          ? idMap.get(project.baselineVersionId)
+          : undefined,
+        favorite: false,
+        tags: Array.isArray(project.tags) ? [...project.tags] : [],
+        createdAt: now,
+        updatedAt: now,
+      })
+      versions.value.push(
+        ...entry.versions.map((version, index) => ({
+          ...version,
+          id: idMap.get(version.id) ?? uuidv4(),
+          projectId: newProjectId,
+          parentId: version.parentId ? idMap.get(version.parentId) : undefined,
+          createdAt: now + index,
+        })),
+      )
+      count += 1
+    }
+    if (count) persist()
+    return count
+  }
+
   /**
    * 回滚：不删除历史，用旧内容新建一个版本。
    * @returns 新建的版本；源版本不存在时返回 null
@@ -290,6 +460,79 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     persist()
   }
 
+  /** 按模块取会话，最近更新的排前面 */
+  function sessionsFor(mode: 'generate' | 'optimize'): StudioSession[] {
+    return sessions.value
+      .filter(item => item.mode === mode)
+      .slice()
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /** 新建空白会话；生成与优化各自独立 */
+  function createSession(mode: 'generate' | 'optimize'): StudioSession {
+    const now = Date.now()
+    const session: StudioSession = {
+      id: uuidv4(),
+      title: '新会话',
+      mode,
+      messages: [],
+      stages: createGenerateStages(),
+      draftContent: '',
+      draftTitle: '',
+      draftOrigin: 'manual',
+      resultStage: 'report',
+      completed: false,
+      projectId: null,
+      versionId: null,
+      createdAt: now,
+      updatedAt: now,
+      ...(mode === 'optimize' ? { optimize: { payload: null, feedback: '' } } : {}),
+    }
+    sessions.value.push(session)
+    activeSessionId.value = session.id
+    persist()
+    return session
+  }
+
+  /** 保存会话快照；存在则原地更新，不存在则新增并选中 */
+  function saveSession(next: StudioSession): void {
+    const index = sessions.value.findIndex(item => item.id === next.id)
+    const record: StudioSession = { ...next, updatedAt: Date.now() }
+    if (index >= 0) sessions.value[index] = record
+    else sessions.value.push(record)
+    activeSessionId.value = record.id
+    persist()
+  }
+
+  /** 重命名会话；之后不再自动用首条消息作标题 */
+  function renameSession(sessionId: string, title: string): void {
+    const session = sessions.value.find(item => item.id === sessionId)
+    const name = title.trim()
+    if (!session || !name) return
+    session.title = name
+    session.titleEdited = true
+    session.updatedAt = Date.now()
+    persist()
+  }
+
+  /** AI 自动命名：用户手动改过名则忽略，避免覆盖用户意图 */
+  function applyAutoTitle(sessionId: string, title: string): void {
+    const session = sessions.value.find(item => item.id === sessionId)
+    const name = title.replace(/\s+/g, ' ').trim().slice(0, 20)
+    if (!session || !name || session.titleEdited) return
+    session.title = name
+    session.titleGenerated = true
+    session.updatedAt = Date.now()
+    persist()
+  }
+
+  /** 删除会话；不自动补新会话，由工作台按需创建 */
+  function deleteSession(sessionId: string): void {
+    sessions.value = sessions.value.filter(item => item.id !== sessionId)
+    if (activeSessionId.value === sessionId) activeSessionId.value = null
+    persist()
+  }
+
   return {
     projects,
     versions,
@@ -316,6 +559,12 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     addVersion,
     updateVersionNote,
     setBaseline,
+    setTemplate,
+    updateTags,
+    toggleFavorite,
+    cloneProject,
+    buildAssetBundle,
+    importAssetBundle,
     rollbackTo,
     addRun,
     deleteRun,
@@ -323,5 +572,14 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     updateRule,
     resetRules,
     saveRules,
+    sessions,
+    activeSessionId,
+    activeSession,
+    sessionsFor,
+    createSession,
+    saveSession,
+    renameSession,
+    applyAutoTitle,
+    deleteSession,
   }
 })
