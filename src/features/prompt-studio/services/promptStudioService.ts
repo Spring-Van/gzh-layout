@@ -17,6 +17,7 @@ import type {
   FrameworkKey,
   PromptDomain,
   PromptOptimizeResult,
+  PromptReview,
   PromptRuleSettings,
   RequirementAnalysis,
   RequirementCard,
@@ -26,6 +27,14 @@ import { parseJsonLoose, toStringArray, toText } from './promptJson'
 
 /** 统一返回结构：调用方不需要区分异常与业务失败 */
 export type PromptRuleResult<T> = { success: true; data: T } | { success: false; error: string }
+
+/** 单个阶段的调用参数：模型采样参数 + 用户补充的修改意见 */
+export interface StageCallOptions {
+  temperature?: number
+  maxTokens?: number
+  /** 用户在右侧填写的修改意见，只影响当前这一次调用 */
+  feedback?: string
+}
 
 /** 引导对话用这个标记表示「信息已足够」；流式展示时需要从正文中剔除 */
 export const READY_MARKER = '[[READY]]'
@@ -110,8 +119,15 @@ async function callJson(
   model: ModelConfig,
   systemPrompt: string,
   userMessage: string,
+  options: Pick<StageCallOptions, 'temperature' | 'maxTokens'> = {},
 ): Promise<PromptRuleResult<unknown>> {
-  const first = await llmService.call({ modelConfig: model, systemPrompt, userMessage })
+  const first = await llmService.call({
+    modelConfig: model,
+    systemPrompt,
+    userMessage,
+    temperature: options.temperature,
+    maxTokens: options.maxTokens,
+  })
   if (!first.success || !first.content) {
     return { success: false, error: first.error || '模型没有返回内容' }
   }
@@ -122,6 +138,8 @@ async function callJson(
     modelConfig: model,
     systemPrompt,
     userMessage: `${userMessage}\n\n上一次输出无法解析为 JSON。请只输出一个合法 JSON 对象，不要解释、不要代码块。`,
+    temperature: options.temperature,
+    maxTokens: options.maxTokens,
   })
   if (!retry.success || !retry.content) {
     return { success: false, error: retry.error || '模型没有返回内容' }
@@ -129,6 +147,40 @@ async function callJson(
   const retryParsed = parseJsonLoose(retry.content)
   if (retryParsed) return { success: true, data: retryParsed }
   return { success: false, error: '模型返回的内容不是合法 JSON，请重试或更换模型' }
+}
+
+/** 会话标题规则：只要能概括主题的短标题，不解释、不输出引号 */
+const TITLE_SYSTEM_PROMPT =
+  '你是会话命名助手。阅读用户与助手的对话，生成一个能概括主题的中文短标题，不超过 14 个字。只输出标题本身，不要引号、书名号、编号或任何解释。'
+
+/** 清理模型返回的标题：取首行、去掉包裹符号、限制长度 */
+function cleanTitle(raw: string): string {
+  const line = raw
+    .split('\n')
+    .map(item => item.trim())
+    .find(Boolean) ?? ''
+  return line
+    .replace(/^[#\-*\d.、\s]+/, '')
+    .replace(/^[「『“"']+|[」』”"']+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20)
+}
+
+/**
+ * 根据对话内容自动生成会话标题，失败时返回空字符串由调用方保留旧标题。
+ * @param transcript 对话记录（每行「用户：…」「助手：…」）
+ */
+export async function generateSessionTitle(model: ModelConfig, transcript: string): Promise<string> {
+  const response = await llmService.call({
+    modelConfig: model,
+    systemPrompt: TITLE_SYSTEM_PROMPT,
+    userMessage: `以下是对话记录：\n${transcript.slice(-3000)}`,
+    temperature: 0.3,
+    maxTokens: 60,
+  })
+  if (!response.success || !response.content) return ''
+  return cleanTitle(response.content)
 }
 
 /**
@@ -140,16 +192,18 @@ export async function buildRequirementReport(
   transcript: string,
   settings: PromptRuleSettings = DEFAULT_RULES,
   extraContext = '',
+  options: StageCallOptions = {},
 ): Promise<PromptRuleResult<RequirementAnalysis>> {
   const userMessage = [
     `对话记录：\n${transcript}`,
     extraContext.trim() ? `附件内容：\n${extraContext.trim()}` : '',
+    options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
     '请基于整段对话输出需求报告 JSON。',
   ]
     .filter(Boolean)
     .join('\n\n')
 
-  const result = await callJson(model, composeSystem(settings.system, settings.requirement), userMessage)
+  const result = await callJson(model, composeSystem(settings.system, settings.requirement), userMessage, options)
   if (!result.success) return result
   const analysis = normalizeAnalysis(result.data)
   if (!analysis) return { success: false, error: '模型没有给出可用的需求报告，请补充一句更具体的需求' }
@@ -220,16 +274,18 @@ export async function extractDirectives(
   reportText: string,
   settings: PromptRuleSettings = DEFAULT_RULES,
   extraContext = '',
+  options: StageCallOptions = {},
 ): Promise<PromptRuleResult<string[]>> {
   const userMessage = [
     `需求报告：\n${reportText}`,
     extraContext.trim() ? `附件内容：\n${extraContext.trim()}` : '',
+    options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
     '请输出关键指令 JSON。',
   ]
     .filter(Boolean)
     .join('\n\n')
 
-  const result = await callJson(model, composeSystem(settings.system, settings.thinking), userMessage)
+  const result = await callJson(model, composeSystem(settings.system, settings.thinking), userMessage, options)
   if (!result.success) return result
   const raw = result.data as Record<string, unknown>
   const directives = toStringArray(raw.directives ?? raw.points ?? raw)
@@ -246,11 +302,13 @@ export async function generateDraftPrompt(
   settings: PromptRuleSettings = DEFAULT_RULES,
   onChunk?: (text: string) => void,
   extraContext = '',
+  options: StageCallOptions = {},
 ): Promise<PromptRuleResult<string>> {
   const userMessage = [
     `需求报告：\n${reportText}`,
     `关键指令：\n${directives.map(item => `- ${item}`).join('\n')}`,
     extraContext.trim() ? `附件内容：\n${extraContext.trim()}` : '',
+    options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
     `请按 ${frameworkKey} 模板输出专业提示词初稿正文。`,
   ]
     .filter(Boolean)
@@ -260,6 +318,8 @@ export async function generateDraftPrompt(
     modelConfig: model,
     systemPrompt: composeSystem(settings.system, buildGenerateSystemPrompt(settings.generate, frameworkKey)),
     userMessage,
+    temperature: options.temperature,
+    maxTokens: options.maxTokens,
     onChunk,
   })
   if (!response.success || !response.content?.trim()) {
@@ -273,11 +333,21 @@ export async function generateAdvice(
   model: ModelConfig,
   draftPrompt: string,
   settings: PromptRuleSettings = DEFAULT_RULES,
+  options: StageCallOptions = {},
 ): Promise<PromptRuleResult<string[]>> {
+  const userMessage = [
+    `提示词初稿：\n${draftPrompt}`,
+    options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
+    '请输出优化建议 JSON。',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
   const result = await callJson(
     model,
     composeSystem(settings.system, settings.advice),
-    `提示词初稿：\n${draftPrompt}\n\n请输出优化建议 JSON。`,
+    userMessage,
+    options,
   )
   if (!result.success) return result
   const raw = result.data as Record<string, unknown>
@@ -293,10 +363,12 @@ export async function applyAdvice(
   advice: string[],
   settings: PromptRuleSettings = DEFAULT_RULES,
   onChunk?: (text: string) => void,
+  options: StageCallOptions = {},
 ): Promise<PromptRuleResult<string>> {
   const userMessage = [
     `提示词初稿：\n${draftPrompt}`,
     `优化建议：\n${advice.map(item => `- ${item}`).join('\n')}`,
+    options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
     '请输出最终提示词正文。',
   ].join('\n\n')
 
@@ -304,12 +376,104 @@ export async function applyAdvice(
     modelConfig: model,
     systemPrompt: composeSystem(settings.system, settings.apply),
     userMessage,
+    temperature: options.temperature,
+    maxTokens: options.maxTokens,
     onChunk,
   })
   if (!response.success || !response.content?.trim()) {
     return { success: false, error: response.error || '模型没有返回内容' }
   }
   return { success: true, data: response.content.trim() }
+}
+
+/** 评分维度默认权重；模型漏项时用它们补齐，保证总分口径一致 */
+const REVIEW_DIMENSIONS = [
+  { label: '结构', max: 25 },
+  { label: '约束', max: 20 },
+  { label: '输出格式', max: 20 },
+  { label: '变量', max: 15 },
+  { label: '可执行性', max: 20 },
+] as const
+
+/** 把任意值收敛成 0..max 的整数分数 */
+function normalizeScore(value: unknown, max: number): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) return 0
+  return Math.round(Math.min(max, Math.max(0, num)))
+}
+
+/** 按总分判定等级，阈值与评分规则保持一致 */
+function reviewLevel(total: number): PromptReview['level'] {
+  if (total >= 90) return '优秀'
+  if (total >= 75) return '良好'
+  if (total >= 60) return '合格'
+  return '待完善'
+}
+
+/**
+ * AI 评分：按 review 规则给最终稿打分并列出问题。
+ * 评分项缺失时按固定维度补 0 分，总数始终等于各维度之和。
+ */
+export async function reviewPrompt(
+  model: ModelConfig,
+  content: string,
+  settings: PromptRuleSettings = DEFAULT_RULES,
+  options: StageCallOptions = {},
+): Promise<PromptRuleResult<PromptReview>> {
+  const userMessage = [
+    `待评分提示词：\n${content}`,
+    options.feedback?.trim() ? `补充评审要求：\n${options.feedback.trim()}` : '',
+    '请按评分规则输出 JSON。',
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
+  const result = await callJson(model, composeSystem(settings.system, settings.review), userMessage, options)
+  if (!result.success) return result
+
+  const raw = result.data as Record<string, unknown>
+  const rawItems = Array.isArray(raw.items)
+    ? raw.items.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    : []
+
+  const items: PromptReview['items'] = REVIEW_DIMENSIONS.map(dimension => {
+    const matched =
+      rawItems.find(item => toText(item.label).replace(/\s/g, '') === dimension.label) ??
+      rawItems[REVIEW_DIMENSIONS.findIndex(entry => entry.label === dimension.label)]
+    return {
+      label: dimension.label,
+      max: dimension.max,
+      score: normalizeScore(matched?.score, dimension.max),
+      comment: toText(matched?.comment),
+    }
+  })
+
+  const total = normalizeScore(
+    items.reduce((sum, item) => sum + item.score, 0),
+    100,
+  )
+
+  const issues: PromptReview['issues'] = (Array.isArray(raw.issues) ? raw.issues : [])
+    .map(item => {
+      if (typeof item === 'string') return { message: item.trim(), fix: '' }
+      if (!item || typeof item !== 'object') return null
+      const record = item as Record<string, unknown>
+      return { message: toText(record.message), fix: toText(record.fix) }
+    })
+    .filter((item): item is PromptReview['issues'][number] => Boolean(item?.message))
+    .slice(0, 5)
+
+  return {
+    success: true,
+    data: {
+      total,
+      level: reviewLevel(total),
+      items,
+      advice: toText(raw.advice) || '暂无明显问题，可直接试跑验证。',
+      issues,
+      modelName: model.name,
+    },
+  }
 }
 
 /** 过滤掉无法在原文中精确定位的改动，避免「应用」时静默失败 */

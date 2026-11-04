@@ -9,18 +9,19 @@ import { DEFAULT_GENERATE_RULE, buildGenerateSystemPrompt, FRAMEWORK_LABEL, FRAM
 import { GUIDANCE_SYSTEM_PROMPT } from './guidanceRules'
 import { OPTIMIZE_SYSTEM_PROMPT, type OptimizeStrength } from './optimizeRules'
 import { REQUIREMENT_SYSTEM_PROMPT } from './requirementRules'
+import { REVIEW_SYSTEM_PROMPT } from './reviewRules'
 import { SYSTEM_PROMPT } from './systemRules'
 import { THINKING_SYSTEM_PROMPT } from './thinkingRules'
 
 export { ADVICE_SYSTEM_PROMPT, APPLY_SYSTEM_PROMPT, GUIDANCE_SYSTEM_PROMPT }
 export { DEFAULT_GENERATE_RULE, OPTIMIZE_SYSTEM_PROMPT, REQUIREMENT_SYSTEM_PROMPT, SYSTEM_PROMPT }
-export { THINKING_SYSTEM_PROMPT }
+export { REVIEW_SYSTEM_PROMPT, THINKING_SYSTEM_PROMPT }
 export { buildGenerateSystemPrompt, FRAMEWORK_LABEL, FRAMEWORK_SEGMENTS, type OptimizeStrength }
 
 /** 默认规则版本号：默认文本更新后，旧的自定义规则会回落到新默认值，避免继续使用过期规则 */
 export const RULES_VERSION = 2
 
-/** 八条规则默认文本；恢复默认时整体写回 */
+/** 九条规则默认文本；恢复默认时整体写回 */
 export const DEFAULT_RULES: PromptRuleSettings = {
   system: SYSTEM_PROMPT,
   guidance: GUIDANCE_SYSTEM_PROMPT,
@@ -30,6 +31,7 @@ export const DEFAULT_RULES: PromptRuleSettings = {
   advice: ADVICE_SYSTEM_PROMPT,
   apply: APPLY_SYSTEM_PROMPT,
   optimize: OPTIMIZE_SYSTEM_PROMPT,
+  review: REVIEW_SYSTEM_PROMPT,
 }
 
 /** 规则元信息，供「规则设置」界面展示 */
@@ -39,7 +41,7 @@ export interface PromptRuleMeta {
   description: string
 }
 
-/** 工作台内置的八条规则说明，按生成流程排列 */
+/** 工作台内置的九条规则说明，按使用顺序排列 */
 export const PROMPT_RULES: PromptRuleMeta[] = [
   {
     id: 'system',
@@ -80,5 +82,10 @@ export const PROMPT_RULES: PromptRuleMeta[] = [
     id: 'optimize',
     title: '增量优化',
     description: '优化模块单独使用：只改问题段落，给出原文与改后片段，可直接应用并保存为新版本。',
+  },
+  {
+    id: 'review',
+    title: 'AI 评分',
+    description: '对最终稿按结构 / 约束 / 输出格式 / 变量 / 可执行性打分，列出问题与具体改法，并可直接据此重生成。',
   },
 ]

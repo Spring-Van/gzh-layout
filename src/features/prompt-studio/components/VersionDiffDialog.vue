@@ -1,6 +1,6 @@
 <template>
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm">
-    <section class="flex max-h-[min(760px,calc(100vh-3rem))] w-[min(860px,100%)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-dialog shadow-2xl">
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
+    <section class="flex max-h-[min(760px,calc(100vh-3rem))] w-[min(860px,100%)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-white dark:bg-[#111827] shadow-2xl">
       <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-3">
         <div>
           <h2 class="text-sm font-semibold text-text-primary">版本对比</h2>
