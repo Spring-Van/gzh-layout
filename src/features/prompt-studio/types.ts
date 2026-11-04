@@ -123,9 +123,28 @@ export interface PromptProject {
   domain: PromptDomain
   /** 基线版本 id，列表页显示「当前基线」 */
   baselineVersionId?: string
+  /** 是否作为带变量的模板，广场里可单独筛出 */
+  isTemplate?: boolean
+  /** 收藏标记，广场里可单独筛出 */
+  favorite?: boolean
   tags: string[]
   createdAt: number
   updatedAt: number
+}
+
+/** 提示词里的一个变量占位符 */
+export interface TemplateVariable {
+  name: string
+  /** 在正文里出现的次数 */
+  count: number
+}
+
+/** 模板解析出的问题，均为本地确定性判断 */
+export interface TemplateIssue {
+  id: string
+  level: 'warn' | 'info'
+  message: string
+  hint: string
 }
 
 /** 版本快照：永不覆盖，回滚也是新建版本 */
@@ -155,6 +174,52 @@ export interface PromptRun {
   createdAt: number
 }
 
+/** 生成对话里的一条消息（持久化后不含流式状态） */
+export interface StudioChatMessage {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  files?: number
+  reasoning?: string
+}
+
+/** 优化模式的会话状态：诊断结果与输入框草稿 */
+export interface StudioOptimizeState {
+  payload: OptimizePayload | null
+  feedback: string
+}
+
+/** 会话快照：左侧会话列表的一条记录，生成与优化分开管理 */
+export interface StudioSession {
+  id: string
+  title: string
+  mode: 'generate' | 'optimize'
+  /** 用户手动改名后不再自动取首条消息作标题 */
+  titleEdited?: boolean
+  /** 是否已由 AI 自动命名，避免每轮对话重复请求 */
+  titleGenerated?: boolean
+  messages: StudioChatMessage[]
+  stages: GenerateStages
+  draftContent: string
+  draftTitle: string
+  draftOrigin: PromptVersionSource
+  resultStage: ResultStageKey
+  completed: boolean
+  projectId?: string | null
+  versionId?: string | null
+  /** 仅优化模式使用 */
+  optimize?: StudioOptimizeState
+  createdAt: number
+  updatedAt: number
+}
+
+/** 导出的资产包：一个或多个项目及其全部版本 */
+export interface PromptAssetBundle {
+  version: 1
+  exportedAt: number
+  projects: Array<{ project: PromptProject; versions: PromptVersion[] }>
+}
+
 /** 落盘到 prompt-studio.json 的完整数据 */
 export interface PromptStudioPayload {
   projects: PromptProject[]
@@ -167,9 +232,15 @@ export interface PromptStudioPayload {
    * 旧数据没有这个字段，按「未自定义」处理，避免升级后继续沿用过期默认规则。
    */
   rulesVersion?: number
+  /** 会话列表；关闭后重进工作台时恢复 */
+  sessions?: StudioSession[]
+  /** 上次选中的会话 id */
+  activeSessionId?: string | null
+  /** 旧版单会话数据，仅用于迁移到 sessions */
+  session?: StudioSession
 }
 
-/** 八条可自定义的系统提示词；generate 用 {{SEGMENTS}} 占位骨架 */
+/** 九条可自定义的系统提示词；generate 用 {{SEGMENTS}} 占位骨架 */
 export interface PromptRuleSettings {
   /** 系统规则：全局身份与工作原则，拼在每个阶段前面 */
   system: string
@@ -187,6 +258,33 @@ export interface PromptRuleSettings {
   apply: string
   /** 优化模块的增量优化规则 */
   optimize: string
+  /** AI 评分规则：给最终稿打分、列问题并给出可执行建议 */
+  review: string
+}
+
+/** AI 评分卡里的单个维度 */
+export interface PromptReviewItem {
+  label: string
+  score: number
+  max: number
+  comment: string
+}
+
+/** AI 评分发现的问题与改法 */
+export interface PromptReviewIssue {
+  message: string
+  fix: string
+}
+
+/** AI 评分结果；评分由模型按 review 规则产出 */
+export interface PromptReview {
+  total: number
+  level: '优秀' | '良好' | '合格' | '待完善'
+  items: PromptReviewItem[]
+  advice: string
+  issues: PromptReviewIssue[]
+  /** 产出评分的模型名，便于区分 */
+  modelName?: string
 }
 
 /** 领域显示信息（列表标签、颜色） */
