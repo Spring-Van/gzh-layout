@@ -3,6 +3,8 @@
  * 与本项目其它业务解耦：这里只描述「任意类型提示词」的创作、版本与试跑记录。
  */
 
+import type { ModelConfig } from '@/modules/comic/types'
+
 /** 提示词最终产物的类型，决定生成时采用哪套骨架 */
 export type PromptDomain = 'text' | 'image' | 'video' | 'code' | 'agent' | 'persona' | 'data' | 'other'
 
@@ -23,17 +25,40 @@ export interface RequirementUnknown {
   field: string
   why: string
   impact: string
+  /** 建议默认取值：用户不回答时按它执行，避免把疑问带进提示词正文 */
+  suggest?: string
+  /** 用户补充的口径 */
+  answer?: string
+  /** 口径来源：用户填写，或直接采用建议默认值 */
+  answerSource?: 'user' | 'default'
+}
+
+/** 验收样例：最小输入与可观察的预期结果 */
+export interface RequirementAcceptanceCase {
+  input: string
+  expect: string
 }
 
 /** 需求卡：R0/R1 的产物，也是生成提示词的唯一输入 */
 export interface RequirementCard {
   goal: string
+  /** 完成定义：什么状态算完成，必须可观察 */
+  doneDefinition: string
   deliverable: string
   audience: string | null
+  /** 可选的分析视角或交互方式；不需要角色时为 null */
+  perspective: string | null
   inputs: string[]
+  /** 必须遵循的流程或分析框架 */
+  method: string[]
+  /** 可使用的工具、数据源或检查手段 */
+  tools: string[]
   constraints: string[]
+  /** 信息缺失、工具失败、越界请求时的处理策略 */
+  failurePolicy: string[]
   outputContract: string[]
   qualityBar: string[]
+  acceptanceCases: RequirementAcceptanceCase[]
   unknowns: RequirementUnknown[]
   assumptions: string[]
 }
@@ -69,7 +94,23 @@ export interface GenerateStages {
   advice: string[]
   /** 需求报告的结构化版本，用于确定生成骨架 */
   analysis: RequirementAnalysis | null
+  /** 报告已出但还有未确认口径：流程暂停在此，等用户回答或采用默认值 */
+  awaitingAnswers: boolean
   status: Record<ResultStageKey, GenerateStageStatus>
+}
+
+/**
+ * 把残留的 running 状态改成 error。
+ *
+ * `running` 是「正在请求」的瞬时标记，但它会随会话快照落盘：生成途中关掉应用、或切会话时
+ * 请求还没回来，这个状态就会一直留在快照里。任何拿它当「不可编辑」依据的界面都会被永久锁死
+ * （用户实报：重启后 / 删会话后正文输入框不能输入）。所以恢复快照时统一改成 error——
+ * 语义上也更诚实：这一步上次没跑完，可以重试。
+ */
+export function clearRunningStageStatus(stages: GenerateStages): void {
+  for (const key of Object.keys(stages.status) as ResultStageKey[]) {
+    if (stages.status[key] === 'running') stages.status[key] = 'error'
+  }
 }
 
 /** 初始化空的生成阶段，避免多处重复字面量 */
@@ -80,6 +121,7 @@ export function createGenerateStages(): GenerateStages {
     draft: '',
     advice: [],
     analysis: null,
+    awaitingAnswers: false,
     status: { report: 'idle', directives: 'idle', draft: 'idle', advice: 'idle', final: 'idle' },
   }
 }
@@ -102,12 +144,31 @@ export interface OptimizePayload {
 /** 优化流程右侧页签：质量分析 → 优化建议 → 优化结果 */
 export type OptimizeStageKey = 'analysis' | 'advice' | 'final'
 
-/** 本地静态检查的问题项（不调用模型） */
+/** 本地静态检查的问题项（不调用模型）；block 表示不修就不能交付 */
 export interface PromptLintIssue {
   id: string
-  level: 'warn' | 'info'
+  level: 'block' | 'warn' | 'info'
   message: string
   hint: string
+}
+
+/** 交付等级：门禁逐级升高 */
+export type DeliveryGrade = 'draft' | 'reviewable' | 'deliverable' | 'regressable'
+
+/** 交付等级评估结果 */
+export interface DeliveryAssessment {
+  grade: DeliveryGrade
+  label: string
+  /** 未达下一级的原因，按优先级排列 */
+  reasons: string[]
+}
+
+/** 交付等级的中文名与标签样式 */
+export const DELIVERY_GRADE_META: Record<DeliveryGrade, { label: string; className: string }> = {
+  draft: { label: '草稿', className: 'text-rose-400 border-rose-500/30 bg-rose-500/10' },
+  reviewable: { label: '可评审', className: 'text-amber-400 border-amber-500/30 bg-amber-500/10' },
+  deliverable: { label: '可交付', className: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' },
+  regressable: { label: '可回归', className: 'text-sky-400 border-sky-500/30 bg-sky-500/10' },
 }
 
 /** 段落级 diff 的一行 */
@@ -209,6 +270,14 @@ export interface StudioSession {
   versionId?: string | null
   /** 仅优化模式使用 */
   optimize?: StudioOptimizeState
+  optimizeStage?: OptimizeStageKey
+  /** 最近一次 AI 评分结果；正文改动后由界面标记为过期 */
+  review?: PromptReview | null
+  /** 评分对应的正文，用于判断评分是否过期 */
+  reviewedContent?: string
+  /** 冻结的模型与规则，以及本会话的优化复评记录 */
+  reviewContext?: PromptReviewContext | null
+  reviewRounds?: PromptReviewRound[]
   createdAt: number
   updatedAt: number
 }
@@ -283,8 +352,51 @@ export interface PromptReview {
   items: PromptReviewItem[]
   advice: string
   issues: PromptReviewIssue[]
+  /** 阻塞项：不修就不能交付的硬伤 */
+  blockers: string[]
   /** 产出评分的模型名，便于区分 */
   modelName?: string
+}
+
+/** 本轮冻结的模型身份与规则；不保存 API Key，重试时从全局模型配置读取凭据 */
+export interface PromptReviewContext {
+  model: Pick<ModelConfig, 'id' | 'name' | 'model' | 'baseUrl' | 'apiFormat' | 'bypassProxy' | 'openaiExtraParams'>
+  rules: Pick<PromptRuleSettings, 'system' | 'review' | 'apply'>
+  createdAt: number
+}
+
+/** 候选稿生成与复评状态；恢复时把未完成请求标为 interrupted */
+export type PromptReviewRoundStatus =
+  | 'generating' | 'reviewing' | 'ready' | 'generation-error' | 'review-error' | 'interrupted'
+
+/** 一轮独立优化：正文与评分始终成对保存，未采用前不影响编辑区 */
+export interface PromptReviewRound {
+  id: string
+  parentRoundId?: string
+  /** 发起本轮时编辑区的内容，用于防止采用时覆盖后续手改 */
+  baseContent: string
+  baseProjectId?: string
+  sourceContent: string
+  sourceReview: PromptReview
+  sourceOrigin: PromptVersionSource
+  sourceVersionId?: string
+  candidateContent: string
+  candidateReview: PromptReview | null
+  candidateVersionId?: string
+  context: PromptReviewContext
+  status: PromptReviewRoundStatus
+  decision: 'pending' | 'adopted' | 'kept'
+  error: string
+  createdAt: number
+  updatedAt: number
+}
+
+/** 两种工作台模式共用的评分状态，随会话一起持久化 */
+export interface PromptReviewState {
+  review: PromptReview | null
+  content: string
+  context: PromptReviewContext | null
+  rounds: PromptReviewRound[]
 }
 
 /** 领域显示信息（列表标签、颜色） */
@@ -320,12 +432,18 @@ export const VERSION_SOURCE_LABEL: Record<PromptVersionSource, string> = {
 export function emptyRequirementCard(): RequirementCard {
   return {
     goal: '',
+    doneDefinition: '',
     deliverable: '',
     audience: null,
+    perspective: null,
     inputs: [],
+    method: [],
+    tools: [],
     constraints: [],
+    failurePolicy: [],
     outputContract: [],
     qualityBar: [],
+    acceptanceCases: [],
     unknowns: [],
     assumptions: [],
   }
