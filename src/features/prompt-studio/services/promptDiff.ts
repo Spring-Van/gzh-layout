@@ -56,6 +56,24 @@ export function diffPromptLines(before: string, after: string): PromptDiffLine[]
   return result
 }
 
+/**
+ * 折叠未改动的长段落：保留每处改动前后各若干行作为上下文。
+ * 长提示词整体 diff 有几十行未变内容时，只看差异更省力。
+ * @param context 每处改动保留的上下文行数（0 表示只留改动行）
+ */
+export function collapseUnchanged(lines: PromptDiffLine[], context = 1): PromptDiffLine[] {
+  if (context < 0) return lines
+  const keep = new Array<boolean>(lines.length).fill(false)
+  lines.forEach((line, index) => {
+    if (line.type === 'same') return
+    for (let offset = -context; offset <= context; offset += 1) {
+      const target = index + offset
+      if (target >= 0 && target < lines.length) keep[target] = true
+    }
+  })
+  return lines.filter((_, index) => keep[index])
+}
+
 /** 差异统计：新增 / 删除行数，用于列表上的「±」标记 */
 export function summarizeDiff(lines: PromptDiffLine[]): { added: number; removed: number } {
   return lines.reduce(
