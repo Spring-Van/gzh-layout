@@ -13,6 +13,12 @@ export interface PromptStudioData {
   runs: unknown[];
   /** 用户自定义规则文本；只做透传，不校验字段 */
   rules: Record<string, unknown>;
+  /** 自定义规则对应的版本号，用于判断是否仍适用 */
+  rulesVersion?: number;
+  /** 生成/优化会话快照，结构由渲染层维护 */
+  sessions: unknown[];
+  /** 上次打开的会话 */
+  activeSessionId: string | null;
 }
 
 /** 可对外传入的数据（不含 schemaVersion，由存储层补齐） */
@@ -34,6 +40,8 @@ function getStore(): JsonFileStore<PromptStudioData> {
         versions: [],
         runs: [],
         rules: {},
+        sessions: [],
+        activeSessionId: null,
       }),
       migrate: (raw, _fromVersion) => {
         const record = (raw && typeof raw === 'object' ? raw : {}) as Partial<PromptStudioData>;
@@ -46,6 +54,9 @@ function getStore(): JsonFileStore<PromptStudioData> {
             record.rules && typeof record.rules === 'object' && !Array.isArray(record.rules)
               ? (record.rules as Record<string, unknown>)
               : {},
+          rulesVersion: typeof record.rulesVersion === 'number' ? record.rulesVersion : undefined,
+          sessions: Array.isArray(record.sessions) ? record.sessions : [],
+          activeSessionId: typeof record.activeSessionId === 'string' ? record.activeSessionId : null,
         };
       },
       logger: console,
@@ -70,5 +81,8 @@ export function savePromptStudio(data: PromptStudioFile): void {
       data.rules && typeof data.rules === 'object' && !Array.isArray(data.rules)
         ? (data.rules as Record<string, unknown>)
         : {},
+    rulesVersion: typeof data.rulesVersion === 'number' ? data.rulesVersion : undefined,
+    sessions: Array.isArray(data.sessions) ? data.sessions : [],
+    activeSessionId: typeof data.activeSessionId === 'string' ? data.activeSessionId : null,
   });
 }

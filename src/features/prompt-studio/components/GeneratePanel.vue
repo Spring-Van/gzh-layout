@@ -21,13 +21,13 @@
               <div
                 class="mt-1 flex justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
               >
-                <button class="message-action" title="重新发送" :disabled="busy" @click="resendMessage(message)">
+                <button class="message-action" title="重新发送" :disabled="busy || externalBusy" @click="resendMessage(message)">
                   <Send class="h-3.5 w-3.5" />
                 </button>
-                <button class="message-action" title="编辑（填入输入框）" :disabled="busy" @click="editMessage(message)">
+                <button class="message-action" title="编辑（填入输入框）" :disabled="busy || externalBusy" @click="editMessage(message)">
                   <Pencil class="h-3.5 w-3.5" />
                 </button>
-                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy" @click="deleteMessage(message)">
+                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy || externalBusy" @click="deleteMessage(message)">
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
                 <button class="message-action" title="复制" @click="copyMessage(message)">
@@ -66,13 +66,13 @@
                 v-if="!message.streaming"
                 class="flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
               >
-                <button class="message-action" title="重新生成" :disabled="busy" @click="regenerateMessage(message)">
+                <button class="message-action" title="重新生成" :disabled="busy || externalBusy" @click="regenerateMessage(message)">
                   <RefreshCw class="h-3.5 w-3.5" />
                 </button>
-                <button class="message-action" title="编辑（填入输入框）" :disabled="busy" @click="editMessage(message)">
+                <button class="message-action" title="编辑（填入输入框）" :disabled="busy || externalBusy" @click="editMessage(message)">
                   <Pencil class="h-3.5 w-3.5" />
                 </button>
-                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy" @click="deleteMessage(message)">
+                <button class="message-action hover:text-rose-400" title="删除" :disabled="busy || externalBusy" @click="deleteMessage(message)">
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
                 <button class="message-action" title="复制" @click="copyMessage(message)">
@@ -110,21 +110,25 @@
           </span>
         </div>
 
+        <!--
+          输入框永远不 disabled：能不能打字和能不能发送是两件事。
+          生成中流式输出时照样可以起草下一条，发送由 canSend（含 !busy）与 handleSend 内部双重把守。
+          历史上这里绑过 busy/externalBusy，busy 一旦残留就表现为「删除会话后所有输入框锁死」。
+        -->
         <textarea
           ref="inputRef"
           v-model="draft"
           rows="3"
-          class="w-full resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2 text-sm leading-relaxed text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none disabled:opacity-60"
+          class="w-full resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2 text-sm leading-relaxed text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none"
           :placeholder="placeholder"
-          :disabled="busy"
-          @keydown.enter.ctrl.prevent="handleSend"
+          @keydown="handleComposerKeydown"
         />
 
         <div class="mt-2 flex items-center gap-1.5">
           <button
             class="flex items-center gap-1 rounded-md border border-border-subtle px-2 py-1 text-[11px] text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
             title="上传文本类参考资料"
-            :disabled="busy"
+            :disabled="busy || externalBusy"
             @click="pickFiles"
           >
             <Paperclip class="h-3.5 w-3.5" />
@@ -184,6 +188,7 @@ import {
   guideTurn,
   READY_MARKER,
 } from '../services/promptStudioService'
+import { buildReportText, unresolvedUnknowns } from '../services/requirementReport'
 import type { LlmMessage } from '@/modules/comic/services/llmService'
 import type {
   GenerateStageKey,
@@ -211,10 +216,13 @@ const MAX_ROUNDS = 8
 const props = defineProps<{
   /** 生成流程的中间产物，右侧页签与这里共用同一份数据 */
   stages: GenerateStages
+  /** 候选稿优化或评分中禁止发起新的生成 */
+  externalBusy?: boolean
 }>()
 
 const emit = defineEmits<{
-  reset: []
+  /** 最终稿开始流式输出前触发；freshProject=true 表示全新流程，保存时应新建项目 */
+  reset: [freshProject: boolean]
   append: [chunk: string]
   settled: [content: string]
   analysis: [analysis: RequirementAnalysis]
@@ -246,12 +254,18 @@ const round = ref(0)
 let seq = 0
 
 const busy = computed(() => phase.value !== 'idle')
+/**
+ * 「能打字 + 能发送」只看本面板自己有没有在跑（`busy`），
+ * **不再叠加宿主的 `externalBusy`（评分/优化中）**：那条链路一旦残留，
+ * 用户连输入框都点不进去、话也发不出去（实报过多次）。评分期间发新一轮是合法操作。
+ */
 const canSend = computed(() => Boolean(model.value) && Boolean(draft.value.trim()) && !busy.value)
 const canForceGenerate = computed(
   () =>
     Boolean(model.value) &&
     !busy.value &&
     !completed.value &&
+    !props.stages.awaitingAnswers &&
     messages.value.some(item => item.role === 'user'),
 )
 const sendLabel = computed(() => {
@@ -275,7 +289,7 @@ const placeholder = computed(() =>
   completed.value
     ? '已生成到右侧，继续输入就是新的一轮需求。'
     : messages.value.length
-      ? '回答上面的问题，Ctrl + Enter 发送'
+      ? '回答上面的问题，Enter 发送，Shift + Enter 换行'
       : '例如：帮我把产品介绍改写成小红书风格，控制在 200 字以内。',
 )
 const hint = computed(() =>
@@ -306,45 +320,8 @@ function visibleText(text: string): string {
   return out.trim()
 }
 
-/** 需求报告：渲染成可编辑的 Markdown 文本 */
-function reportText(report: RequirementAnalysis): string {
-  const card = report.card
-  const lines = [
-    '# 需求报告',
-    '',
-    '## 目标',
-    card.goal || '（未确认）',
-    '',
-    '## 交付形态',
-    card.deliverable || '（未确认）',
-    '',
-    '## 使用对象',
-    card.audience || '（未确认）',
-    '',
-    '## 需要提供',
-    ...(card.inputs.length ? card.inputs.map(item => `- ${item}`) : ['- 未确认']),
-    '',
-    '## 硬性要求',
-    ...(card.constraints.length ? card.constraints.map(item => `- ${item}`) : ['- 未确认']),
-    '',
-    '## 输出格式',
-    ...(card.outputContract.length ? card.outputContract.map(item => `- ${item}`) : ['- 未确认']),
-    '',
-    '## 质量标准',
-    ...(card.qualityBar.length ? card.qualityBar.map(item => `- ${item}`) : ['- 未确认']),
-    '',
-    '## 待确认',
-    ...(card.unknowns.length ? card.unknowns.map(item => `- ${item.field}：${item.impact}`) : ['- 无']),
-    '',
-    '## 已做假设',
-    ...(card.assumptions.length ? card.assumptions.map(item => `- ${item}`) : ['- 无']),
-  ]
-  return lines.join('\n')
-}
-
-let scrollScheduled = false
-
 /** 合并流式刷新，避免每个 token 都触发一次滚动 */
+let scrollScheduled = false
 function scheduleScroll(): void {
   if (scrollScheduled) return
   scrollScheduled = true
@@ -394,6 +371,7 @@ function restoreMessages(items: StudioChatMessage[], wasCompleted: boolean): voi
 
 /** 新对话：清空消息与右侧阶段数据，回到首条需求状态 */
 function resetConversation(): void {
+  if (busy.value || props.externalBusy) return
   messages.value = []
   completed.value = false
   round.value = 0
@@ -443,7 +421,7 @@ function editMessage(message: ChatMessage): void {
 
 /** 删除单条消息，不影响其他对话与右侧阶段 */
 function deleteMessage(message: ChatMessage): void {
-  if (busy.value) return
+  if (busy.value || props.externalBusy) return
   messages.value = messages.value.filter(item => item.id !== message.id)
   round.value = messages.value.filter(item => item.role === 'user').length
   scheduleScroll()
@@ -451,7 +429,7 @@ function deleteMessage(message: ChatMessage): void {
 
 /** 重发用户消息：截断其后的回复，重新走一遍引导 */
 async function resendMessage(message: ChatMessage): Promise<void> {
-  if (busy.value || !model.value || message.role !== 'user') return
+  if (busy.value || props.externalBusy || !model.value || message.role !== 'user') return
   const index = messages.value.findIndex(item => item.id === message.id)
   if (index < 0) return
   messages.value = messages.value.slice(0, index + 1)
@@ -464,7 +442,7 @@ async function resendMessage(message: ChatMessage): Promise<void> {
 
 /** 重新生成 AI 回复：保留上文，重新发起这一轮引导 */
 async function regenerateMessage(message: ChatMessage): Promise<void> {
-  if (busy.value || !model.value || message.role !== 'assistant') return
+  if (busy.value || props.externalBusy || !model.value || message.role !== 'assistant') return
   const index = messages.value.findIndex(item => item.id === message.id)
   if (index < 0) return
   messages.value = messages.value.slice(0, index)
@@ -503,6 +481,16 @@ async function handleFiles(event: Event): Promise<void> {
 }
 
 /** 发送：每轮都按真实对话消息调用引导规则 */
+/**
+ * 输入框键位：Enter 发送、Shift + Enter 换行。
+ * 输入法组词中的 Enter 是选词（isComposing 或 keyCode 229），绝不能当成发送。
+ */
+function handleComposerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void handleSend()
+}
+
 async function handleSend(): Promise<void> {
   if (!canSend.value || !model.value) return
   const text = draft.value.trim()
@@ -543,6 +531,15 @@ async function requestGuide(currentRound: number): Promise<void> {
     bubble.text = turn.data.message
     if (turn.data.reasoning) bubble.reasoning = turn.data.reasoning
     if (turn.data.done) {
+      /**
+       * 流程正停在「等口径」时，用户在对话里补的内容就是答复：
+       * 重新整理一次报告把答复吸收进去，而不是从头再跑一遍全流程。
+       */
+      if (props.stages.awaitingAnswers) {
+        if (!(await runReport())) return
+        pauseForAnswers()
+        return
+      }
       pushMessage({ role: 'assistant', text: '需求已明确，正在右侧按「需求报告 → 关键指令 → 初稿 → 优化建议 → 最终稿」生成。' })
       await runPipeline()
     }
@@ -573,7 +570,9 @@ async function runReport(feedback = ''): Promise<boolean> {
     }
     props.stages.analysis = result.data
     emit('analysis', result.data)
-    props.stages.report = reportText(result.data)
+    props.stages.report = buildReportText(result.data)
+    /** 重新出报告等于重新提问，之前的答复不再作数 */
+    props.stages.awaitingAnswers = false
     props.stages.status.report = 'done'
     return true
   } finally {
@@ -682,8 +681,13 @@ async function runAdvice(feedback = ''): Promise<boolean> {
   }
 }
 
-/** 最终稿：把建议应用到初稿，流式写入右侧正文 */
-async function runFinal(feedback = ''): Promise<boolean> {
+/**
+ * 最终稿：把建议应用到初稿，流式写入右侧正文。
+ * @param feedback 本次修改意见，未填则不带
+ * @param freshProject 全新流程（runPipeline）传 true：解除项目关联、保存时新建项目；
+ *   单阶段重跑（重新生成/下一步/带反馈）保持 false：留在原项目，保存时追加版本
+ */
+async function runFinal(feedback = '', freshProject = false): Promise<boolean> {
   const current = model.value
   if (!current) return false
   if (!props.stages.draft.trim() || !props.stages.advice.length) {
@@ -703,7 +707,7 @@ async function runFinal(feedback = ''): Promise<boolean> {
       chunk => {
         if (!streamingStarted) {
           // 有实际输出后才清空右侧，避免中途失败把已有内容清掉
-          emit('reset')
+          emit('reset', freshProject)
           streamingStarted = true
         }
         emit('append', chunk)
@@ -726,13 +730,58 @@ async function runFinal(feedback = ''): Promise<boolean> {
   }
 }
 
-/** 全流程：任一步失败就停在那一步，右侧可以单独重试 */
-async function runPipeline(): Promise<void> {
-  if (!(await runReport())) return
+/**
+ * 标记「流程停在等口径」：只置位，不打扰对话（重新生成报告这类单人操作走这里）。
+ * @returns 是否真的有待定条目
+ */
+function markAwaiting(): boolean {
+  const pending = unresolvedUnknowns(props.stages.analysis)
+  props.stages.awaitingAnswers = pending.length > 0
+  return pending.length > 0
+}
+
+/**
+ * 报告里有未确认口径时暂停：这些疑问必须由用户补一句或明确「用默认值」，
+ * 否则会以「先向用户确认」的形式写进提示词正文，让产物无法一次执行完。
+ * @returns 是否已经暂停
+ */
+function pauseForAnswers(): boolean {
+  if (!markAwaiting()) return false
+  const pending = unresolvedUnknowns(props.stages.analysis)
+  pushMessage({
+    role: 'assistant',
+    text:
+      `需求报告里有 ${pending.length} 项口径还没定：${pending.map(item => item.field).join('、')}。` +
+      '在右侧逐条补充后继续；也可以在这里直接回一句，我会重新整理报告。' +
+      '不想定就点「用建议默认值继续」，会按默认取值写进报告并标注为假设。',
+  })
+  return true
+}
+
+/** 报告之后的四个阶段；任一失败就停在那一步，右侧可单独重试 */
+async function runDownstream(freshProject: boolean): Promise<void> {
   if (!(await runDirectives())) return
   if (!(await runDraft())) return
   if (!(await runAdvice())) return
-  await runFinal()
+  await runFinal('', freshProject)
+}
+
+/** 全流程：报告后先过口径确认，再逐阶段生成 */
+async function runPipeline(): Promise<void> {
+  if (!(await runReport())) return
+  if (pauseForAnswers()) return
+  await runDownstream(true)
+}
+
+/** 口径已回答（或已采用默认值）：继续后半段流程 */
+async function continueAfterAnswers(): Promise<void> {
+  if (busy.value || props.externalBusy) return
+  if (!props.stages.report.trim()) {
+    error.value = '需要先完成需求报告'
+    return
+  }
+  props.stages.awaitingAnswers = false
+  await runDownstream(true)
 }
 
 const RUNNERS: Record<GenerateStageKey, () => Promise<boolean>> = {
@@ -744,17 +793,24 @@ const RUNNERS: Record<GenerateStageKey, () => Promise<boolean>> = {
 
 /** 右侧页签点击「重新生成」：只重跑当前阶段（最终稿也能重跑），保留上游已编辑的内容 */
 async function regenerateStage(key: ResultStageKey): Promise<void> {
-  if (busy.value) return
+  if (busy.value || props.externalBusy) return
   if (key === 'final') {
     await runFinal()
     return
   }
   await RUNNERS[key]()
+  /** 重出的报告同样可能有未定口径，标上让「下一步」先停一下 */
+  if (key === 'report') markAwaiting()
 }
 
 /** 右侧页签点击「下一步」：只推进一个阶段，由用户决定何时继续 */
 async function continueStage(key: GenerateStageKey): Promise<void> {
-  if (busy.value) return
+  if (busy.value || props.externalBusy) return
+  /** 报告口径没确认就直接往下走，等于把疑问原样带进下游 */
+  if (key === 'report' && props.stages.awaitingAnswers) {
+    error.value = '先确认右侧的口径，或点「用建议默认值继续」'
+    return
+  }
   if (key === 'report') await runDirectives()
   else if (key === 'directives') await runDraft()
   else if (key === 'draft') await runAdvice()
@@ -766,7 +822,7 @@ async function continueStage(key: GenerateStageKey): Promise<void> {
  * 下游已有内容会被覆盖，提交前由右侧弹窗向用户说明。
  */
 async function regenerateWithFeedback(key: ResultStageKey, feedback: string): Promise<void> {
-  if (busy.value) return
+  if (busy.value || props.externalBusy) return
   const note = feedback.trim()
   if (!note) {
     await regenerateStage(key)
@@ -777,7 +833,14 @@ async function regenerateWithFeedback(key: ResultStageKey, feedback: string): Pr
     return
   }
   const chain: Record<GenerateStageKey, Array<() => Promise<boolean>>> = {
-    report: [() => runReport(note), () => runDirectives(), () => runDraft(), () => runAdvice(), () => runFinal()],
+    report: [
+      () => runReport(note),
+      /** 重出的报告可能带来新的未定口径，先停下来别往下一路冲 */
+      async () => !pauseForAnswers() && runDirectives(),
+      () => runDraft(),
+      () => runAdvice(),
+      () => runFinal(),
+    ],
     directives: [() => runDirectives(note), () => runDraft(), () => runAdvice(), () => runFinal()],
     draft: [() => runDraft(note), () => runAdvice(), () => runFinal()],
     advice: [() => runAdvice(note), () => runFinal()],
@@ -796,6 +859,7 @@ function restore(text: string | null): void {
 defineExpose({
   regenerateStage,
   continueStage,
+  continueAfterAnswers,
   regenerateWithFeedback,
   snapshotMessages,
   restoreMessages,

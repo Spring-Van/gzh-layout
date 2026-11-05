@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { comicDb } from '@/api/comic'
 import type { ModelConfig } from '@/modules/comic/types'
 import type {
+  GenerateStages,
   PromptDomain,
   PromptProject,
   PromptRuleSettings,
@@ -19,9 +20,11 @@ import type {
   PromptVersionSource,
   StudioSession,
 } from '@/features/prompt-studio/types'
-import { createGenerateStages } from '@/features/prompt-studio/types'
+import { clearRunningStageStatus, createGenerateStages, emptyRequirementCard } from '@/features/prompt-studio/types'
 import { DEFAULT_RULES, RULES_VERSION } from '@/features/prompt-studio/rules'
 import { loadPromptStudio, savePromptStudio } from '@/features/prompt-studio/services/promptStudioApi'
+import { restoreReviewRounds } from '@/features/prompt-studio/services/promptReviewService'
+import type { PromptReviewAdoption } from '@/features/prompt-studio/services/promptReviewVersion'
 
 /** 新建版本的参数 */
 export interface AddVersionOptions {
@@ -93,8 +96,8 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     return index ? `V${index}` : '—'
   }
 
-  /** 立即落盘（串行化，失败只记录错误不阻断交互） */
-  function persist(): void {
+  /** 串行落盘；普通操作记录错误，采用流程可等待结果并处理失败。 */
+  function persist(): Promise<void> {
     // JSON 往返去掉 Vue 响应式 Proxy，否则 IPC 的结构化克隆会失败
     const payload = JSON.parse(
       JSON.stringify({
@@ -107,11 +110,36 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
         activeSessionId: activeSessionId.value,
       }),
     ) as PromptStudioPayload
-    saveSeq = saveSeq
-      .then(() => savePromptStudio(payload))
-      .catch((reason: unknown) => {
-        error.value = reason instanceof Error ? reason.message : '保存提示词数据失败'
-      })
+    const pending = saveSeq.then(async () => {
+      await savePromptStudio(payload)
+      error.value = null
+    })
+    saveSeq = pending.catch((reason: unknown) => {
+      error.value = reason instanceof Error ? reason.message : '保存提示词数据失败'
+    })
+    return pending
+  }
+
+  /** 归一化生成阶段：旧会话的需求卡缺少契约字段时补默认值 */
+  function normalizeStages(raw: unknown): GenerateStages {
+    const base = createGenerateStages()
+    if (!raw || typeof raw !== 'object') return base
+    const record = raw as Partial<GenerateStages>
+    const analysis = record.analysis
+    const stages: GenerateStages = {
+      report: typeof record.report === 'string' ? record.report : '',
+      directives: Array.isArray(record.directives) ? record.directives : [],
+      draft: typeof record.draft === 'string' ? record.draft : '',
+      advice: Array.isArray(record.advice) ? record.advice : [],
+      analysis: analysis?.card
+        ? { ...analysis, card: { ...emptyRequirementCard(), ...analysis.card } }
+        : null,
+      awaitingAnswers: record.awaitingAnswers === true,
+      status: { ...base.status, ...(record.status ?? {}) },
+    }
+    // 上次请求没回来就关掉了：running 落盘会把编辑器永久锁死
+    clearRunningStageStatus(stages)
+    return stages
   }
 
   /** 归一化一条会话：旧数据或字段缺失时补齐，避免 UI 拿到 undefined */
@@ -123,8 +151,9 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : '新会话',
       mode: raw.mode === 'optimize' ? 'optimize' : 'generate',
       titleEdited: Boolean(raw.titleEdited),
+      titleGenerated: Boolean(raw.titleGenerated),
       messages: Array.isArray(raw.messages) ? raw.messages : [],
-      stages: raw.stages ?? createGenerateStages(),
+      stages: normalizeStages(raw.stages),
       draftContent: typeof raw.draftContent === 'string' ? raw.draftContent : '',
       draftTitle: typeof raw.draftTitle === 'string' ? raw.draftTitle : '',
       draftOrigin: raw.draftOrigin ?? 'manual',
@@ -133,6 +162,13 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       projectId: raw.projectId ?? null,
       versionId: raw.versionId ?? null,
       ...(raw.optimize ? { optimize: raw.optimize } : {}),
+      ...(raw.optimizeStage ? { optimizeStage: raw.optimizeStage } : {}),
+      ...(raw.review
+        ? { review: { ...raw.review, blockers: Array.isArray(raw.review.blockers) ? raw.review.blockers : [] } }
+        : {}),
+      ...(typeof raw.reviewedContent === 'string' ? { reviewedContent: raw.reviewedContent } : {}),
+      reviewContext: raw.reviewContext ?? null,
+      reviewRounds: restoreReviewRounds(Array.isArray(raw.reviewRounds) ? raw.reviewRounds : []),
       createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
       updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : now,
     }
@@ -504,6 +540,31 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     persist()
   }
 
+  /** 将版本链和会话采用状态同次落盘；失败回退内存，允许直接重新采用。 */
+  async function saveReviewAdoption(plan: PromptReviewAdoption, session: StudioSession): Promise<void> {
+    const previous = {
+      projects: projects.value, versions: versions.value, sessions: sessions.value,
+      projectId: activeProjectId.value, versionId: activeVersionId.value, sessionId: activeSessionId.value,
+    }
+    projects.value = plan.projects
+    versions.value = plan.versions
+    sessions.value = sessions.value.map(item => item.id === session.id ? session : item)
+    activeProjectId.value = plan.project.id
+    activeVersionId.value = plan.version.id
+    activeSessionId.value = session.id
+    try {
+      await persist()
+    } catch (reason) {
+      projects.value = previous.projects
+      versions.value = previous.versions
+      sessions.value = previous.sessions
+      activeProjectId.value = previous.projectId
+      activeVersionId.value = previous.versionId
+      activeSessionId.value = previous.sessionId
+      throw reason
+    }
+  }
+
   /** 重命名会话；之后不再自动用首条消息作标题 */
   function renameSession(sessionId: string, title: string): void {
     const session = sessions.value.find(item => item.id === sessionId)
@@ -578,6 +639,7 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     sessionsFor,
     createSession,
     saveSession,
+    saveReviewAdoption,
     renameSession,
     applyAutoTitle,
     deleteSession,

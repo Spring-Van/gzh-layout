@@ -25,7 +25,7 @@
         :sessions="modeSessions"
         :active-id="store.activeSessionId"
         :mode="mode === 'optimize' ? 'optimize' : 'generate'"
-        :busy="sessionBusy"
+        :busy="generationBusy"
         @create="handleCreateSession"
         @select="handleSelectSession"
         @delete="handleDeleteSession"
@@ -60,6 +60,7 @@
           ref="generateRef"
           v-show="mode === 'generate'"
           :stages="stages"
+          :external-busy="reviewBusy"
           @reset="handleGenerateReset"
           @append="handleGenerateAppend"
           @settled="handleGenerateSettled"
@@ -95,13 +96,14 @@
             <template v-if="mode === 'optimize' && optimizePayload">
               <button
                 class="rounded-md border border-border-subtle px-2 py-0.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary"
+                :disabled="reviewBusy"
                 @click="handleBackToFinal()"
               >
                 返回正文
               </button>
               <button
                 class="rounded-md bg-accent-gradient px-2.5 py-0.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-                :disabled="!optimizePayload.result.changes.length"
+                :disabled="reviewBusy || !optimizePayload.result.changes.length"
                 @click="handleApplyCurrent"
               >
                 应用并保存
@@ -110,7 +112,7 @@
             <template v-else>
               <button
                 class="rounded-md border border-border-subtle px-2 py-0.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
-                :disabled="!draftContent.trim()"
+                :disabled="sessionBusy || !draftContent.trim()"
                 @click="tryRunOpen = true"
               >
                 试跑
@@ -131,7 +133,7 @@
               </button>
               <button
                 class="rounded-md bg-accent-gradient px-2.5 py-0.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-                :disabled="!canSave"
+                :disabled="!canSave || sessionBusy"
                 @click="handleSave(draftOrigin)"
               >
                 保存为新版本
@@ -142,29 +144,64 @@
 
         <OptimizeResultTabs
           v-if="mode === 'optimize'"
+          :key="store.activeSessionId ?? 'optimize'"
           v-model:activeStage="optimizeStage"
           :payload="optimizePayload"
           :content="draftContent"
-          :loadingStage="optimizeBusy ? 'analysis' : null"
+          :loading-stage="optimizeBusy ? 'analysis' : null"
+          :review="panelReview"
+          :verified="verifiedRun"
+          :framework-key="panelFramework"
           @update:content="handleContentInput"
-        />
+        >
+          <template #review>
+            <PromptReviewControl
+              :state="reviewState" :content="draftContent" :session-id="store.activeSessionId"
+              :project-id="store.activeProjectId" :origin="draftOrigin"
+              :disabled="generationBusy" :adopt="handleReviewAdopt" :framework-key="panelFramework"
+              @update:state="handleReviewState" @busy="reviewBusy = $event"
+            />
+          </template>
+        </OptimizeResultTabs>
         <ResultPanel
           v-else
+          :key="store.activeSessionId ?? 'generate'"
           v-model:activeStage="resultStage"
           :stages="stages"
           :content="draftContent"
           :has-conversation="hasConversation"
+          :review-busy="reviewBusy"
+          :review="panelReview"
+          :verified="verifiedRun"
+          :framework-key="panelFramework"
+          :running="generationBusy"
           @update:content="handleContentInput"
           @regenerate="handleRegenerate"
           @next="handleNext"
           @feedback-regenerate="handleFeedbackRegenerate"
-        />
+          @apply-answers="handleApplyAnswers"
+        >
+          <template #review>
+            <PromptReviewControl
+              :state="reviewState" :content="draftContent" :session-id="store.activeSessionId"
+              :project-id="store.activeProjectId" :origin="draftOrigin"
+              :disabled="generationBusy" :adopt="handleReviewAdopt" :framework-key="panelFramework"
+              @update:state="handleReviewState" @busy="reviewBusy = $event"
+            />
+          </template>
+        </ResultPanel>
       </section>
     </main>
 
     <PromptSquarePanel v-else @select="handleSquareSelect" />
 
-    <VersionStrip v-if="mode !== 'square' && store.activeProject" @compare="openCompare()" />
+    <VersionStrip
+      v-if="mode !== 'square' && store.activeProject"
+      :disabled="generationBusy"
+      @select="handleSelectVersion"
+      @rollback="handleRollback"
+      @compare="openCompare()"
+    />
 
     <RulesDialog
       v-if="rulesOpen"
@@ -179,13 +216,14 @@
       @adopt-version="handleAdoptVersion"
       @close="tryRunOpen = false"
     />
-    <VersionDiffDialog
-      v-if="comparePair"
-      :before-content="comparePair.beforeContent"
-      :after-content="comparePair.afterContent"
-      :before-label="comparePair.beforeLabel"
-      :after-label="comparePair.afterLabel"
-      @close="compareVersionId = null"
+    <VersionCompareDialog v-if="compareOpen" @close="closeCompare()" />
+    <PromptConfirmDialog
+      :open="confirmState.open"
+      :title="confirmState.title"
+      :content="confirmState.content"
+      :confirm-text="confirmState.confirmText"
+      @confirm="settleConfirm(true)"
+      @cancel="settleConfirm(false)"
     />
   </div>
 </template>
@@ -198,12 +236,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { applyOptimizeChanges, generateSessionTitle } from '../services/promptStudioService'
+import { detectPromptDomain, resolveFramework } from '../services/promptDomain'
 import {
+  clearRunningStageStatus,
   createGenerateStages,
+  type FrameworkKey,
   type GenerateStageKey,
   type GenerateStages,
   type OptimizePayload,
   type OptimizeStageKey,
+  type PromptReviewState,
   type PromptVersionSource,
   type RequirementAnalysis,
   type ResultStageKey,
@@ -214,12 +256,17 @@ import GeneratePanel from '../components/GeneratePanel.vue'
 import OptimizePanel from '../components/OptimizePanel.vue'
 import OptimizeResultTabs from '../components/OptimizeResultTabs.vue'
 import ResultPanel from '../components/ResultPanel.vue'
+import PromptConfirmDialog from '../components/PromptConfirmDialog.vue'
+import PromptReviewControl from '../components/PromptReviewControl.vue'
+import { restoreReviewRounds } from '../services/promptReviewService'
+import { planReviewAdoption } from '../services/promptReviewVersion'
+import { replaceAnswersSection, hasUnresolved } from '../services/requirementReport'
 import SessionRail from '../components/SessionRail.vue'
 import VersionStrip from '../components/VersionStrip.vue'
 import PromptSquarePanel from '../components/PromptSquarePanel.vue'
 import RulesDialog from '../components/RulesDialog.vue'
 import TryRunDialog from '../components/TryRunDialog.vue'
-import VersionDiffDialog from '../components/VersionDiffDialog.vue'
+import VersionCompareDialog from '../components/VersionCompareDialog.vue'
 
 type StudioMode = 'generate' | 'optimize' | 'square'
 
@@ -228,13 +275,29 @@ const store = usePromptStudioStore()
 const mode = ref<StudioMode>('generate')
 const rulesOpen = ref(false)
 const tryRunOpen = ref(false)
-const compareVersionId = ref<string | null>(null)
+/**
+ * 对比弹窗必须有自己的开关：不能拿「有可对比的版本」当前置条件，
+ * 否则只要有 ≥2 个版本弹窗就会自己出现、且关不掉（采用并保存后必现）。
+ */
+const compareOpen = ref(false)
 
 const draftTitle = ref('')
 const draftContent = ref('')
 /** 正文来源，决定保存时的版本类型 */
 const draftOrigin = ref<PromptVersionSource>('manual')
 const lastAnalysis = ref<RequirementAnalysis | null>(null)
+/** 当前会话的 AI 评分，随会话保存与恢复 */
+const reviewState = ref<PromptReviewState>({ review: null, content: '', context: null, rounds: [] })
+const reviewBusy = ref(false)
+/** 只有评分与当前正文一致时才展示交付等级，避免用过期评分误导 */
+const panelReview = computed(() => reviewState.value.review && reviewState.value.content === draftContent.value ? reviewState.value.review : null)
+/** 同一版本至少两次试跑，才允许显示「可回归」 */
+const verifiedRun = computed(() => {
+  const versionId = store.activeVersionId
+  return Boolean(versionId) && store.activeProjectRuns.filter(run => run.versionId === versionId).length >= 2
+})
+/** 保存版本会改变全局选择；同步草稿时不丢弃本轮评分与候选稿。 */
+let adoptingReview = false
 const optimizePayload = ref<OptimizePayload | null>(null)
 /** 优化模式的右侧页签：质量分析 → 优化建议 → 优化结果 */
 const optimizeStage = ref<OptimizeStageKey>('analysis')
@@ -243,6 +306,17 @@ const optimizeBusy = ref(false)
 /** 生成流程的中间产物，左侧对话只负责聊天 */
 const stages = reactive<GenerateStages>(createGenerateStages())
 const resultStage = ref<ResultStageKey>('report')
+/**
+ * 交给右侧面板的检查口径：需求报告 → 项目类型 → 正文推断（口径统一在 promptDomain.resolveFramework）。
+ * 判不出来返回 undefined，右侧按「契约未知」处理，不会误套文本契约。
+ */
+const panelFramework = computed<FrameworkKey | undefined>(() =>
+  resolveFramework({
+    analyzed: mode.value === 'generate' ? stages.analysis?.frameworkKey : null,
+    domain: store.activeProject?.domain,
+    content: draftContent.value,
+  }),
+)
 const generateRef = ref<InstanceType<typeof GeneratePanel> | null>(null)
 const optimizeRef = ref<InstanceType<typeof OptimizePanel> | null>(null)
 /** 切换/恢复会话时临时屏蔽保存与草稿同步，避免把旧状态写进新会话 */
@@ -294,26 +368,10 @@ const dirty = computed(() => {
 
 const canSave = computed(() => draftContent.value.trim().length > 0 && (!store.activeProject || dirty.value))
 
-/** 对比目标：选中版本 → 最新版本；选中的就是最新版时退回上一版 */
-const comparePair = computed(() => {
-  const list = store.projectVersions
-  const latest = list.at(-1)
-  if (!latest) return null
-  const selected = list.find(version => version.id === (compareVersionId.value ?? store.activeVersionId)) ?? latest
-  const target = selected.id === latest.id ? list.at(-2) : selected
-  if (!target) return null
-  return {
-    beforeContent: target.content,
-    afterContent: latest.content,
-    beforeLabel: store.versionLabel(target.id),
-    afterLabel: store.versionLabel(latest.id),
-  }
-})
-
 /** 把当前版本内容同步到编辑草稿 */
 function syncDraft(): void {
-  if (restoringSession) return
-  // 生成开始时 store 会被清空以新建项目，此时不要把正在流式的正文覆盖成空
+  if (restoringSession || adoptingReview) return
+  // 全新流程开始时会解除项目关联以新建项目，此时不要把正在流式的正文覆盖成空
   if (draftOrigin.value === 'generated' && !store.activeProjectId) {
     optimizePayload.value = null
     return
@@ -325,11 +383,6 @@ function syncDraft(): void {
 }
 
 watch([() => store.activeProjectId, () => store.activeVersionId], syncDraft)
-
-/** 切到优化模式且还没有分析结果时，默认选中质量分析 */
-watch(mode, value => {
-  if (value === 'optimize' && !optimizePayload.value) optimizeStage.value = 'analysis'
-})
 
 /** 开始分析时立刻跳到质量分析页签并显示 loading */
 watch(optimizeBusy, value => {
@@ -367,9 +420,10 @@ async function maybeGenerateSessionTitle(): Promise<void> {
 }
 
 /** 当前模块是否有请求在跑；运行中禁止切换会话，避免流式中断 */
-const sessionBusy = computed(() =>
+const generationBusy = computed(() =>
   mode.value === 'generate' ? Boolean(generateRef.value?.busy) : optimizeBusy.value,
 )
+const sessionBusy = computed(() => generationBusy.value || reviewBusy.value)
 
 /** 会话标题：未手动改名时取首条用户消息（优化模式取反馈内容） */
 function deriveTitle(
@@ -409,45 +463,105 @@ function buildSnapshot(): StudioSession | null {
     draftOrigin: draftOrigin.value,
     resultStage: resultStage.value,
     completed: current === 'generate' ? Boolean(generateRef.value?.completed) : false,
+    review: reviewState.value.review,
+    reviewedContent: reviewState.value.content,
+    reviewContext: reviewState.value.context,
+    reviewRounds: reviewState.value.rounds,
     projectId: store.activeProjectId,
     versionId: store.activeVersionId,
     updatedAt: Date.now(),
   }
   if (current === 'optimize') {
     snapshot.optimize = { payload: optimizePayload.value, feedback }
+    snapshot.optimizeStage = optimizeStage.value
   }
   return snapshot
+}
+
+/**
+ * 应用内确认弹窗（替代 `window.confirm`）。
+ *
+ * Electron 的原生 confirm 是同步阻塞的，关闭后窗口**不会取回键盘焦点**：
+ * 用户实报「删除会话后所有输入框都不能输入，切到别的应用再切回来就好了」，
+ * 根因就是它 —— 不是 disabled，也不是状态残留。原生 confirm 一律不许再用。
+ */
+const confirmState = reactive({ open: false, title: '', content: '', confirmText: '确认' })
+let confirmResolve: ((ok: boolean) => void) | null = null
+
+function askConfirm(options: { title: string; content: string; confirmText?: string }): Promise<boolean> {
+  /** 同一时刻只留一个确认：上一条未决的先按「取消」处理，避免 Promise 永久挂起 */
+  confirmResolve?.(false)
+  confirmState.title = options.title
+  confirmState.content = options.content
+  confirmState.confirmText = options.confirmText ?? '确认'
+  confirmState.open = true
+  return new Promise<boolean>(resolve => {
+    confirmResolve = resolve
+  })
+}
+
+function settleConfirm(ok: boolean): void {
+  confirmState.open = false
+  const resolve = confirmResolve
+  confirmResolve = null
+  resolve?.(ok)
 }
 
 /** 恢复一条会话：切换模式、切换会话与新建会话都走这里 */
 async function restoreSession(session: StudioSession): Promise<void> {
   restoringSession = true
-  draftContent.value = session.draftContent
-  draftTitle.value = session.draftTitle
-  draftOrigin.value = session.draftOrigin
-  resultStage.value = session.resultStage
-  lastAnalysis.value = session.stages?.analysis ?? null
-  Object.assign(stages, session.stages ?? createGenerateStages())
-  store.activeProjectId =
-    session.projectId && store.projects.some(project => project.id === session.projectId)
-      ? session.projectId
-      : null
-  store.activeVersionId =
-    session.versionId && store.versions.some(version => version.id === session.versionId)
-      ? session.versionId
-      : null
-  store.activeSessionId = session.id
-  optimizePayload.value = session.optimize?.payload ?? null
-  optimizeStage.value = session.optimize?.payload ? 'advice' : 'analysis'
+  try {
+    /** 切会话不继承上一个会话的浮层，避免对比弹窗挂在不相干的项目上 */
+    compareOpen.value = false
+    draftContent.value = session.draftContent
+    draftTitle.value = session.draftTitle
+    draftOrigin.value = session.draftOrigin
+    resultStage.value = session.resultStage
+    lastAnalysis.value = session.stages?.analysis ?? null
+    reviewState.value = {
+      review: session.review ?? null, content: session.reviewedContent ?? '',
+      context: session.reviewContext ?? null, rounds: restoreReviewRounds(session.reviewRounds),
+    }
+    reviewBusy.value = false
+    /** 优化请求的忙碌标记同样是纯内存态，切会话一并复位，避免残留锁住输入 */
+    optimizeBusy.value = false
+    /** 先铺一遍默认值：旧快照缺的字段（如 awaitingAnswers）才不会沿用上一条会话 */
+    Object.assign(stages, createGenerateStages(), session.stages ?? {})
+    /**
+     * 快照里残留的 running 一律按「上次没跑完」处理：
+     * 它会让正文输入框一直处于不可编辑状态（用户实报：重启后、删会话后都输入不了）。
+     */
+    clearRunningStageStatus(stages)
+    /**
+     * 旧会话没有这个标记：报告里有未定口径、下游又还没开始生成的，
+     * 说明当时是被「先向用户确认」混过去了，恢复时重新停在等口径这一步。
+     */
+    if (!stages.awaitingAnswers && hasUnresolved(stages.analysis) && !stages.directives.length) {
+      stages.awaitingAnswers = true
+    }
+    store.activeProjectId =
+      session.projectId && store.projects.some(project => project.id === session.projectId)
+        ? session.projectId
+        : null
+    store.activeVersionId =
+      session.versionId && store.versions.some(version => version.id === session.versionId)
+        ? session.versionId
+        : null
+    store.activeSessionId = session.id
+    optimizePayload.value = session.optimize?.payload ?? null
+    optimizeStage.value = session.optimizeStage ?? (session.optimize?.payload ? 'advice' : 'analysis')
 
-  await nextTick()
-  if (session.mode === 'generate') {
-    generateRef.value?.restoreMessages(session.messages, session.completed)
-  } else {
-    generateRef.value?.restoreMessages([], false)
-    optimizeRef.value?.restore(session.optimize?.feedback ?? '', session.optimize?.payload?.result ?? null)
+    await nextTick()
+    if (session.mode === 'generate') {
+      generateRef.value?.restoreMessages(session.messages, session.completed)
+    } else {
+      generateRef.value?.restoreMessages([], false)
+      optimizeRef.value?.restore(session.optimize?.feedback ?? '')
+    }
+  } finally {
+    // 出错也要解锁：restoringSession 留在 true 会让保存与草稿同步永久失效
+    restoringSession = false
   }
-  restoringSession = false
 }
 
 /** 进入某个模块：优先恢复上次选中的会话，没有就新建一条 */
@@ -459,7 +573,7 @@ async function enterMode(next: 'generate' | 'optimize'): Promise<void> {
 
 /** 顶部模块切换：先落盘当前会话，再恢复目标模块的会话 */
 async function switchMode(next: StudioMode): Promise<void> {
-  if (next === mode.value || sessionBusy.value) return
+  if (next === mode.value || generationBusy.value) return
   if (mode.value !== 'square') flushSession()
   mode.value = next
   if (next !== 'square') await enterMode(next)
@@ -474,7 +588,7 @@ onMounted(async () => {
 
 /** 节流保存会话快照，避免流式输出时频繁写盘 */
 function scheduleSessionSave(): void {
-  if (!store.loaded || restoringSession) return
+  if (!store.loaded || restoringSession || adoptingReview) return
   window.clearTimeout(sessionTimer)
   sessionTimer = window.setTimeout(flushSession, 800)
 }
@@ -482,22 +596,26 @@ function scheduleSessionSave(): void {
 /** 立即写入当前会话，切换或关闭前调用 */
 function flushSession(): void {
   window.clearTimeout(sessionTimer)
-  if (!store.loaded || restoringSession) return
+  if (!store.loaded || restoringSession || adoptingReview) return
   const snapshot = buildSnapshot()
   if (snapshot) store.saveSession(snapshot)
 }
 
-/** 新建会话：先把当前会话存好，再清空面板 */
+/**
+ * 会话级操作只被「真有请求在流式输出」拦住。
+ * 评分/优化进行中允许切、建、删：评分流程自带 `active()` 判定，
+ * 会话一变旧结果直接丢弃，用它去锁整块界面只会留下一把永远打不开的锁。
+ */
 async function handleCreateSession(): Promise<void> {
   const target = mode.value
-  if (target === 'square' || sessionBusy.value) return
+  if (target === 'square' || generationBusy.value) return
   flushSession()
   await restoreSession(store.createSession(target))
 }
 
 /** 切换会话 */
 async function handleSelectSession(id: string): Promise<void> {
-  if (sessionBusy.value || id === store.activeSessionId) return
+  if (generationBusy.value || id === store.activeSessionId) return
   flushSession()
   const session = store.sessions.find(item => item.id === id)
   if (session) await restoreSession(session)
@@ -505,14 +623,22 @@ async function handleSelectSession(id: string): Promise<void> {
 
 /** 删除会话；删的是当前会话时自动切到下一条或新建空白 */
 async function handleDeleteSession(id: string): Promise<void> {
-  if (sessionBusy.value) return
+  if (generationBusy.value) return
   const session = store.sessions.find(item => item.id === id)
   if (!session) return
-  if (!window.confirm(`删除会话「${session.title}」？对话与阶段内容会一并删除。`)) return
+  const confirmed = await askConfirm({
+    title: '删除会话',
+    content: `删除「${session.title}」后，对话与各阶段内容会一并删除，且无法恢复。`,
+    confirmText: '删除',
+  })
+  if (!confirmed) return
   const wasActive = id === store.activeSessionId
-  if (!wasActive) flushSession()
+  /** 删除的是当前会话时，它等下就不存在了：丢掉待写入的定时器，避免旧快照在恢复新会话后补写 */
+  if (wasActive) window.clearTimeout(sessionTimer)
+  else flushSession()
   store.deleteSession(id)
-  if (wasActive && mode.value !== 'square') await enterMode(mode.value)
+  // 删完之后必须落在一个真实存在的会话上：activeSessionId 为空会让整块工作区失去会话归属
+  if (mode.value !== 'square' && (wasActive || !store.activeSessionId)) await enterMode(mode.value)
 }
 
 onBeforeUnmount(flushSession)
@@ -521,21 +647,29 @@ watch([stages, draftContent, draftTitle, draftOrigin, resultStage], scheduleSess
 watch(() => generateRef.value?.messages, scheduleSessionSave, { deep: true })
 watch(() => generateRef.value?.completed, scheduleSessionSave)
 watch(optimizePayload, scheduleSessionSave, { deep: true })
+watch(optimizeStage, scheduleSessionSave)
+watch(reviewState, scheduleSessionSave, { deep: true })
 watch(() => optimizeRef.value?.feedback, scheduleSessionSave)
 /** 对话刚结束时给尚未命名的会话自动生成标题 */
-watch(sessionBusy, async (busy, wasBusy) => {
+watch(generationBusy, async (busy, wasBusy) => {
   if (busy || !wasBusy) return
   await maybeGenerateSessionTitle()
 })
 
-/** 新一轮生成：清空草稿并取消项目选择，保存时自动新建项目 */
-function handleGenerateReset(): void {
+/**
+ * 最终稿开始流式输出：清空右侧正文，等待流式内容写入。
+ * @param freshProject 全新生成流程——解除项目关联，保存时自动新建项目；
+ *   单阶段重跑（重新生成/反馈/下一步）保留原项目与版本指向，保存时向同项目追加版本
+ */
+function handleGenerateReset(freshProject: boolean): void {
   draftContent.value = ''
-  draftTitle.value = ''
+  if (freshProject) {
+    draftTitle.value = ''
+    store.activeProjectId = null
+    store.activeVersionId = null
+  }
   draftOrigin.value = 'generated'
   optimizePayload.value = null
-  store.activeProjectId = null
-  store.activeVersionId = null
 }
 
 function handleGenerateAppend(chunk: string): void {
@@ -569,11 +703,114 @@ function handleFeedbackRegenerate(key: ResultStageKey, feedback: string): void {
   void generateRef.value?.regenerateWithFeedback(key, feedback)
 }
 
+/**
+ * 报告口径确认：只替换报告末尾的口径小节（保留用户手改的其他段落），
+ * 然后按需继续「关键指令 → 初稿 → 优化建议 → 最终稿」。
+ */
+function handleApplyAnswers(analysis: RequirementAnalysis, continueRun: boolean): void {
+  stages.analysis = analysis
+  lastAnalysis.value = analysis
+  stages.report = replaceAnswersSection(stages.report, analysis)
+  stages.awaitingAnswers = false
+  if (continueRun) void generateRef.value?.continueAfterAnswers()
+}
+
 /** 试跑对比里「采用」某个版本：切回该版本；有未保存编辑时先确认 */
-function handleAdoptVersion(versionId: string): void {
-  if (dirty.value && !window.confirm('当前有未保存的编辑，采用其他版本会丢弃这些编辑，继续？')) return
+async function handleAdoptVersion(versionId: string): Promise<void> {
+  if (
+    dirty.value &&
+    !(await askConfirm({
+      title: '丢弃未保存的编辑',
+      content: '采用其他版本会覆盖编辑区里尚未保存的内容，是否继续？',
+      confirmText: '继续采用',
+    }))
+  ) {
+    return
+  }
   store.selectVersion(versionId)
   tryRunOpen.value = false
+}
+
+/** 版本条点选：切换会覆盖编辑区草稿，与「采用版本」同一确认口径 */
+async function handleSelectVersion(versionId: string): Promise<void> {
+  if (versionId === store.activeVersionId) return
+  if (
+    dirty.value &&
+    !(await askConfirm({
+      title: '丢弃未保存的编辑',
+      content: '切换版本会覆盖编辑区里尚未保存的内容，是否继续？',
+      confirmText: '继续切换',
+    }))
+  ) {
+    return
+  }
+  store.selectVersion(versionId)
+}
+
+/** 版本条回滚：以选中版本内容派生新版本，草稿会被替换，同样先确认 */
+async function handleRollback(versionId: string): Promise<void> {
+  if (
+    dirty.value &&
+    !(await askConfirm({
+      title: '丢弃未保存的编辑',
+      content: '回滚会用该版本的内容覆盖当前草稿，尚未保存的修改会丢失，是否继续？',
+      confirmText: '继续回滚',
+    }))
+  ) {
+    return
+  }
+  store.rollbackTo(versionId)
+}
+
+/** 所有候选稿、评分及状态转换即时保存，不等待普通输入的防抖。 */
+function handleReviewState(state: PromptReviewState): void {
+  reviewState.value = state
+  flushSession()
+}
+
+/** 显式采用：先保存原稿/中间候选稿版本，再派生新版本并同步对应评分。 */
+async function handleReviewAdopt(id: string): Promise<void> {
+  const item = reviewState.value.rounds.find(round => round.id === id)
+  if (!item || item.status !== 'ready' || !item.candidateReview || item.decision === 'adopted') return
+  if (draftContent.value !== item.baseContent || (store.activeProjectId ?? undefined) !== item.baseProjectId) {
+    throw new Error('正文或项目已改变，请保留当前正文并重新评分，避免覆盖后续修改。')
+  }
+  if (item.candidateContent === item.sourceContent) return
+  adoptingReview = true
+  try {
+    window.clearTimeout(sessionTimer)
+    const snapshot = buildSnapshot()
+    if (!snapshot) throw new Error('当前会话已关闭，无法保存候选稿。')
+    const title = draftTitle.value.trim() || lastAnalysis.value?.card.goal
+      || item.baseContent.split('\n').find(line => line.trim())?.replace(/^#+\s*/, '') || '未命名提示词'
+    const plan = planReviewAdoption(store.projects, store.versions, store.activeProjectId,
+      store.activeVersionId, reviewState.value.rounds, id,
+      // 优化模式没有需求报告，同样用正文推断类型，别让新项目恒为 other
+      { title: title.trim().slice(0, 30), domain: lastAnalysis.value?.domain ?? detectPromptDomain(item.candidateContent) })
+    const nextState: PromptReviewState = {
+      review: item.candidateReview, content: item.candidateContent, context: item.context, rounds: plan.rounds,
+    }
+    await store.saveReviewAdoption(plan, {
+      ...snapshot, draftContent: item.candidateContent, draftTitle: plan.project.title, draftOrigin: 'optimized',
+      review: item.candidateReview, reviewedContent: item.candidateContent,
+      reviewContext: item.context, reviewRounds: plan.rounds,
+      projectId: plan.project.id, versionId: plan.version.id, resultStage: 'final', updatedAt: Date.now(),
+      ...(mode.value === 'optimize' ? { optimize: { feedback: snapshot.optimize?.feedback ?? '', payload: null }, optimizeStage: 'final' as const } : {}),
+    })
+    draftContent.value = item.candidateContent
+    draftTitle.value = plan.project.title
+    draftOrigin.value = 'optimized'
+    optimizePayload.value = null
+    if (mode.value === 'optimize') {
+      optimizeStage.value = 'final'
+      optimizeRef.value?.restore(optimizeRef.value.feedback ?? '')
+    } else resultStage.value = 'final'
+    reviewState.value = nextState
+  } finally {
+    // 保存失败回退版本选择时，也要先让同步 watcher 完成，避免覆盖未保存原稿。
+    await nextTick()
+    adoptingReview = false
+  }
 }
 
 function handleContentInput(value: string): void {
@@ -634,7 +871,9 @@ function handleSave(source: PromptVersionSource, note?: string): void {
         .find(line => line.trim())
         ?.replace(/^#+\s*/, '') ||
       '未命名提示词'
-    project = store.createProject(fallback.trim().slice(0, 30), lastAnalysis.value?.domain ?? 'other')
+    // 优化模式没有需求报告，用正文推断一次类型；否则项目恒为 other，骨架退化成文本契约
+    const domain = lastAnalysis.value?.domain ?? detectPromptDomain(content)
+    project = store.createProject(fallback.trim().slice(0, 30), domain)
     draftTitle.value = project.title
   } else {
     const nextTitle = draftTitle.value.trim() || project.title
@@ -652,7 +891,12 @@ function handleSave(source: PromptVersionSource, note?: string): void {
 }
 
 function openCompare(): void {
-  compareVersionId.value = store.activeVersionId
+  if (store.projectVersions.length < 2) return
+  compareOpen.value = true
+}
+
+function closeCompare(): void {
+  compareOpen.value = false
 }
 
 async function copyContent(): Promise<void> {

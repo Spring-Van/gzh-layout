@@ -1,19 +1,8 @@
 <template>
   <div class="flex min-h-0 flex-1 flex-col p-3">
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface">
-      <div
-        v-if="lastResult || error"
-        class="max-h-[45%] shrink-0 space-y-3 overflow-y-auto border-b border-border-subtle px-4 py-3"
-      >
-        <div v-if="lastResult" class="rounded-lg border border-border-subtle bg-elevated px-3 py-2">
-          <p class="text-xs text-text-primary">诊断完成 · {{ lastResult.changes.length }} 处可应用改动</p>
-          <p v-if="lastResult.diagnosis.length" class="mt-1 text-[10px] text-text-muted">
-            主要问题：{{ lastResult.diagnosis[0].issue }}
-          </p>
-          <p class="mt-1 text-[11px] text-text-muted">在右侧查看逐条改动，确认后点「应用并保存」。</p>
-        </div>
-
-        <p v-if="error" class="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-400">
+      <div v-if="error" class="shrink-0 border-b border-border-subtle px-4 py-3">
+        <p class="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-400">
           {{ error }}
         </p>
       </div>
@@ -44,7 +33,7 @@
           v-model="feedback"
           class="min-h-[80px] w-full flex-1 resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2.5 text-sm leading-relaxed text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none"
           :placeholder="inputPlaceholder"
-          @keydown.enter.ctrl.prevent="handleOptimize"
+          @keydown="handleComposerKeydown"
         />
 
         <div class="mt-2 flex shrink-0 items-center gap-1.5">
@@ -58,26 +47,10 @@
           </button>
           <input ref="fileInput" type="file" multiple class="hidden" accept=".txt,.md,.markdown,.json,.csv,.yaml,.yml,.xml,.html,.log,.prompt" @change="handleFiles" />
 
-          <div class="ml-1 flex items-center gap-0.5 rounded-md border border-border-subtle p-0.5">
-            <button
-              v-for="option in strengths"
-              :key="option.value"
-              class="rounded px-1.5 py-0.5 text-[10px] transition-colors"
-              :class="
-                strength === option.value
-                  ? 'bg-cyan-500/10 text-accent'
-                  : 'text-text-muted hover:text-text-primary'
-              "
-              @click="strength = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-
           <button
             class="ml-auto flex shrink-0 items-center gap-1 rounded-md bg-accent-gradient px-3 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
             :disabled="!canSend"
-            title="Ctrl + Enter 发送"
+            title="Enter 发送，Shift + Enter 换行"
             @click="handleOptimize"
           >
             {{ busy ? '分析中…' : '发送' }}
@@ -98,8 +71,7 @@ import { computed, ref } from 'vue'
 import { Paperclip, Send, Sparkles } from 'lucide-vue-next'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { optimizePrompt } from '../services/promptStudioService'
-import type { OptimizeStrength } from '../rules'
-import type { OptimizePayload, PromptOptimizeResult } from '../types'
+import type { OptimizePayload } from '../types'
 
 interface Attachment {
   name: string
@@ -118,15 +90,8 @@ const model = computed(() => store.selectedModel)
 const feedback = ref('')
 const attachments = ref<Attachment[]>([])
 const fileInput = ref<HTMLInputElement | null>(null)
-const strength = ref<OptimizeStrength>('light')
 const busy = ref(false)
 const error = ref('')
-const lastResult = ref<PromptOptimizeResult | null>(null)
-
-const strengths: Array<{ value: OptimizeStrength; label: string }> = [
-  { value: 'light', label: '轻修' },
-  { value: 'rebuild', label: '重构' },
-]
 
 const hasSource = computed(() => Boolean(props.source.trim()))
 
@@ -136,14 +101,15 @@ const canSend = computed(
     (hasSource.value
       ? Boolean(feedback.value.trim() || attachments.value.length)
       : Boolean(feedback.value.trim())) &&
+    /** 只看本面板；宿主的 externalBusy（评分中）不再阻断发送，避免按钮被残留状态冻结 */
     !busy.value,
 )
 
 /** 输入框提示：右侧没有正文时，把粘贴内容直接当成待优化提示词 */
 const inputPlaceholder = computed(() =>
   hasSource.value
-    ? '例如：输出总是超过 300 字；不应该编造数据；语气太正式。\n也可以上传失败样例或参考资料。'
-    : '右侧没有正文时，可以直接把要优化的提示词粘贴在这里。\n也可以再写一段你的优化要求。',
+    ? '例如：输出总是超过 300 字；不应该编造数据；语气太正式。\n也可以上传失败样例或参考资料。Enter 发送，Shift + Enter 换行。'
+    : '右侧没有正文时，可以直接把要优化的提示词粘贴在这里。\n也可以再写一段你的优化要求。Enter 发送，Shift + Enter 换行。',
 )
 
 const attachmentContext = computed(() =>
@@ -179,6 +145,16 @@ async function handleFiles(event: Event): Promise<void> {
 }
 
 /** 调用优化规则，结果交给右侧渲染 */
+/**
+ * 输入框键位：Enter 发送、Shift + Enter 换行。
+ * 输入法组词中的 Enter 是选词（isComposing 或 keyCode 229），绝不能当成发送。
+ */
+function handleComposerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  void handleOptimize()
+}
+
 async function handleOptimize(): Promise<void> {
   if (!canSend.value || !model.value) return
   const pasted = feedback.value.trim()
@@ -187,7 +163,7 @@ async function handleOptimize(): Promise<void> {
   const message = hasSource.value
     ? [pasted, attachmentContext.value].filter(Boolean).join('\n\n')
     : [
-        '请把这段内容当作待优化提示词，直接给出改写后的完整提示词；补齐角色、约束、执行步骤和输出格式，不要保留无效的口语化表达。',
+        '请把这段内容当作待优化提示词，直接给出改写后的完整提示词；补齐目标、完成定义、约束、执行步骤、输出与验收，不要保留无效的口语化表达，也不要新增角色设定。',
         attachmentContext.value,
       ]
         .filter(Boolean)
@@ -195,14 +171,12 @@ async function handleOptimize(): Promise<void> {
   busy.value = true
   emit('busy', true)
   error.value = ''
-  lastResult.value = null
   try {
-    const response = await optimizePrompt(model.value, source, message, strength.value, store.rules)
+    const response = await optimizePrompt(model.value, source, message, store.rules)
     if (!response.success) {
       error.value = response.error
       return
     }
-    lastResult.value = response.data
     emit('result', {
       source,
       result: response.data,
@@ -214,10 +188,9 @@ async function handleOptimize(): Promise<void> {
   }
 }
 
-/** 从会话恢复：回填输入框与上次诊断结果，不触发重新分析 */
-function restore(feedbackText: string, result: PromptOptimizeResult | null): void {
+/** 从会话恢复：回填输入框，不触发重新分析 */
+function restore(feedbackText: string): void {
   feedback.value = feedbackText
-  lastResult.value = result
   attachments.value = []
   error.value = ''
   busy.value = false

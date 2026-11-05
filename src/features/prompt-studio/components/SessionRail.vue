@@ -38,16 +38,37 @@
             :title="item.title"
             @click="selectSession(item.id)"
           >
-            <input
-              v-if="editingId === item.id"
-              :ref="bindEditInput"
-              v-model="editingTitle"
-              class="w-full rounded border border-cyan-500/40 bg-input-bg px-1.5 py-0.5 text-[11px] text-text-primary focus:outline-none"
-              @click.stop
-              @keydown.enter.prevent="commitRename"
-              @keydown.esc.prevent="cancelRename"
-              @blur="commitRename"
-            />
+            <div v-if="editingId === item.id" class="flex items-center gap-1" @click.stop>
+              <!--
+                编辑态必须有「能点得到」的出口：键盘 Enter/Esc + 两个按钮。
+                只靠失焦提交时，一旦页面上的按钮都是 disabled（点 disabled 不会移走焦点），就会卡在编辑态出不来。
+              -->
+              <input
+                :ref="bindEditInput"
+                v-model="editingTitle"
+                class="min-w-0 flex-1 rounded border border-cyan-500/40 bg-input-bg px-1.5 py-0.5 text-[11px] text-text-primary focus:outline-none"
+                @click.stop
+                @keydown.enter.prevent="commitRename"
+                @keydown.esc.prevent="cancelRename"
+                @blur="commitRename"
+              />
+              <button
+                class="rounded p-0.5 text-text-muted transition-colors hover:text-emerald-500"
+                title="保存名称"
+                @mousedown.prevent
+                @click.stop="commitRename"
+              >
+                <Check class="h-3 w-3" />
+              </button>
+              <button
+                class="rounded p-0.5 text-text-muted transition-colors hover:text-rose-400"
+                title="取消重命名"
+                @mousedown.prevent
+                @click.stop="cancelRename"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </div>
             <template v-else>
               <p class="truncate text-[11px] text-text-primary">{{ item.title }}</p>
               <div class="mt-0.5 flex items-center">
@@ -99,9 +120,9 @@
  * 会话栏：按当前模块列出历史会话，支持新建、切换、重命名与删除。
  * 运行中（busy）禁止切换，避免中断正在流式输出的生成流程。
  */
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { Pencil, Plus, ChevronLeft, ChevronRight, Trash2 } from 'lucide-vue-next'
+import { Check, Pencil, Plus, ChevronLeft, ChevronRight, Trash2, X } from 'lucide-vue-next'
 import type { StudioSession } from '../types'
 
 const props = defineProps<{
@@ -131,9 +152,18 @@ function bindEditInput(el: Element | ComponentPublicInstance | null): void {
 
 /** 运行中的会话不允许切换，避免把流式内容写进另一条会话 */
 function selectSession(id: string): void {
-  if (props.busy || id === props.activeId || editingId.value) return
+  if (props.busy || id === props.activeId) return
   emit('select', id)
 }
+
+/** 会话被删除或切到别的会话时，编辑态必须自己退出来（否则输入框会一直挂着） */
+watch(
+  () => props.sessions.map(item => item.id).join(','),
+  () => {
+    if (editingId.value && !props.sessions.some(item => item.id === editingId.value)) editingId.value = null
+  },
+)
+watch(() => props.activeId, () => { editingId.value = null })
 
 async function startRename(session: StudioSession): Promise<void> {
   if (props.busy) return

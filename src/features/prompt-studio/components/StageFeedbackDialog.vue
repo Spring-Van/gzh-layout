@@ -13,8 +13,8 @@
         v-model="feedback"
         rows="5"
         class="w-full resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2 text-xs leading-5 text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none"
-        placeholder="例如：语气再克制一些，补充失败场景的处理方式，控制在 800 字以内。"
-        @keydown.enter.ctrl.prevent="handleSubmit"
+        placeholder="例如：语气再克制一些，补充失败场景的处理方式，控制在 800 字以内。Enter 提交，Shift + Enter 换行。"
+        @keydown="handleKeydown"
       />
 
       <p v-if="error" class="mt-1 text-[11px] text-rose-400">{{ error }}</p>
@@ -53,6 +53,13 @@ const feedback = ref('')
 const error = ref('')
 
 onMounted(() => inputRef.value?.focus())
+
+/** 键位与主输入框一致：Enter 提交，Shift + Enter 换行；输入法组词中的 Enter 是选词 */
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  handleSubmit()
+}
 
 /** 提交前做一次非空校验，避免空反馈触发无意义的重跑 */
 function handleSubmit(): void {

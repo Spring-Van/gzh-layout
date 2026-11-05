@@ -11,7 +11,6 @@ import { llmService, type LlmMessage } from '@/modules/comic/services/llmService
 import {
   DEFAULT_RULES,
   buildGenerateSystemPrompt,
-  type OptimizeStrength,
 } from '../rules'
 import type {
   FrameworkKey,
@@ -21,9 +20,11 @@ import type {
   PromptRuleSettings,
   RequirementAnalysis,
   RequirementCard,
+  RequirementUnknown,
 } from '../types'
 import { emptyRequirementCard } from '../types'
 import { parseJsonLoose, toStringArray, toText } from './promptJson'
+import { DOMAIN_FRAMEWORK, PROMPT_DOMAINS } from './promptDomain'
 
 /** 统一返回结构：调用方不需要区分异常与业务失败 */
 export type PromptRuleResult<T> = { success: true; data: T } | { success: false; error: string }
@@ -39,19 +40,6 @@ export interface StageCallOptions {
 /** 引导对话用这个标记表示「信息已足够」；流式展示时需要从正文中剔除 */
 export const READY_MARKER = '[[READY]]'
 
-const DOMAINS: PromptDomain[] = ['text', 'image', 'video', 'code', 'agent', 'persona', 'data', 'other']
-
-const DOMAIN_FRAMEWORK: Record<PromptDomain, FrameworkKey> = {
-  text: 'structured',
-  image: 'visual',
-  video: 'visual',
-  code: 'code',
-  agent: 'agent',
-  persona: 'persona',
-  data: 'structured',
-  other: 'generic',
-}
-
 /** 把「系统规则」和当前阶段的规则拼成一段系统提示词 */
 function composeSystem(base: string, stageRule: string): string {
   return [base.trim(), stageRule.trim()].filter(Boolean).join('\n\n')
@@ -59,7 +47,7 @@ function composeSystem(base: string, stageRule: string): string {
 
 /** 把模型给的类型值收敛到白名单 */
 function normalizeDomain(value: unknown, fallback: PromptDomain = 'other'): PromptDomain {
-  return typeof value === 'string' && (DOMAINS as string[]).includes(value) ? (value as PromptDomain) : fallback
+  return typeof value === 'string' && (PROMPT_DOMAINS as string[]).includes(value) ? (value as PromptDomain) : fallback
 }
 
 /** 骨架优先采用模型返回值，非法时按类型推导 */
@@ -76,28 +64,52 @@ function normalizeCard(value: unknown): RequirementCard {
   if (!value || typeof value !== 'object') return card
   const raw = value as Record<string, unknown>
   card.goal = toText(raw.goal)
+  card.doneDefinition = toText(raw.doneDefinition)
   card.deliverable = toText(raw.deliverable)
   card.audience = typeof raw.audience === 'string' && raw.audience.trim() ? raw.audience.trim() : null
+  card.perspective = typeof raw.perspective === 'string' && raw.perspective.trim() ? raw.perspective.trim() : null
   card.inputs = toStringArray(raw.inputs)
+  card.method = toStringArray(raw.method)
+  card.tools = toStringArray(raw.tools)
   card.constraints = toStringArray(raw.constraints)
+  card.failurePolicy = toStringArray(raw.failurePolicy)
   card.outputContract = toStringArray(raw.outputContract)
   card.qualityBar = toStringArray(raw.qualityBar)
   card.assumptions = toStringArray(raw.assumptions)
+  card.acceptanceCases = Array.isArray(raw.acceptanceCases)
+    ? raw.acceptanceCases
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map(item => ({ input: toText(item.input), expect: toText(item.expect) }))
+        .filter(item => item.input || item.expect)
+        .slice(0, 3)
+    : []
   card.unknowns = Array.isArray(raw.unknowns)
     ? raw.unknowns
         .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-        .map(item => ({
-          field: toText(item.field, '未知字段'),
-          why: toText(item.why),
-          impact: toText(item.impact),
-        }))
+        .map(item => {
+          const suggest = toText(item.suggest)
+          const answer = toText(item.answer)
+          const source: RequirementUnknown['answerSource'] =
+            item.answerSource === 'default' ? 'default' : item.answerSource === 'user' ? 'user' : undefined
+          const unknown: RequirementUnknown = {
+            field: toText(item.field, '未知字段'),
+            why: toText(item.why),
+            impact: toText(item.impact),
+          }
+          if (suggest) unknown.suggest = suggest
+          if (answer) {
+            unknown.answer = answer
+            unknown.answerSource = source ?? 'user'
+          }
+          return unknown
+        })
         .slice(0, 5)
     : []
   return card
 }
 
-/** 归一化需求报告 */
-function normalizeAnalysis(raw: unknown): RequirementAnalysis | null {
+/** 归一化需求报告；供服务层与会话恢复共用，旧数据缺失的新字段会用空值补齐 */
+export function normalizeAnalysis(raw: unknown): RequirementAnalysis | null {
   if (!raw || typeof raw !== 'object') return null
   const record = raw as Record<string, unknown>
   const cardSource = record.card && typeof record.card === 'object' ? record.card : record
@@ -151,7 +163,7 @@ async function callJson(
 
 /** 会话标题规则：只要能概括主题的短标题，不解释、不输出引号 */
 const TITLE_SYSTEM_PROMPT =
-  '你是会话命名助手。阅读用户与助手的对话，生成一个能概括主题的中文短标题，不超过 14 个字。只输出标题本身，不要引号、书名号、编号或任何解释。'
+  '阅读用户与助手的对话，生成一个能概括主题的中文短标题，不超过 14 个字。只输出标题本身，不要引号、书名号、编号或任何解释。'
 
 /** 清理模型返回的标题：取首行、去掉包裹符号、限制长度 */
 function cleanTitle(raw: string): string {
@@ -351,9 +363,34 @@ export async function generateAdvice(
   )
   if (!result.success) return result
   const raw = result.data as Record<string, unknown>
-  const advice = toStringArray(raw.advice ?? raw.items ?? raw)
+  const advice = normalizeAdvice(raw.advice ?? raw.items ?? raw)
   if (!advice.length) return { success: false, error: '模型没有给出可用的优化建议，请重试' }
   return { success: true, data: advice.slice(0, 8) }
+}
+
+/** 把四元组建议统一成「段落 / 原文 / 改法 / 验收」的字符串，兼容模型返回对象或纯文本 */
+function normalizeAdvice(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(item => {
+      if (typeof item === 'string') return item.trim()
+      if (!item || typeof item !== 'object') return ''
+      const record = item as Record<string, unknown>
+      const segment = toText(record.segment ?? record.paragraph)
+      const before = toText(record.before ?? record.original)
+      const after = toText(record.after ?? record.fix ?? record.change)
+      const acceptance = toText(record.acceptance ?? record.verify)
+      if (!after) return ''
+      return [
+        segment ? `段落：${segment}` : '',
+        `原文：${before || '缺失段落'}`,
+        `改法：${after}`,
+        acceptance ? `验收：${acceptance}` : '',
+      ]
+        .filter(Boolean)
+        .join('；')
+    })
+    .filter(Boolean)
 }
 
 /** 应用建议，流式输出最终提示词 */
@@ -388,11 +425,12 @@ export async function applyAdvice(
 
 /** 评分维度默认权重；模型漏项时用它们补齐，保证总分口径一致 */
 const REVIEW_DIMENSIONS = [
-  { label: '结构', max: 25 },
-  { label: '约束', max: 20 },
-  { label: '输出格式', max: 20 },
-  { label: '变量', max: 15 },
-  { label: '可执行性', max: 20 },
+  { label: '目标与完成', max: 20 },
+  { label: '输入与背景', max: 15 },
+  { label: '方法与流程', max: 20 },
+  { label: '工具与证据', max: 10 },
+  { label: '约束与边界', max: 15 },
+  { label: '输出与验证', max: 20 },
 ] as const
 
 /** 把任意值收敛成 0..max 的整数分数 */
@@ -463,6 +501,15 @@ export async function reviewPrompt(
     .filter((item): item is PromptReview['issues'][number] => Boolean(item?.message))
     .slice(0, 5)
 
+  const blockers = (Array.isArray(raw.blockers) ? raw.blockers : [])
+    .map(item => {
+      if (typeof item === 'string') return item.trim()
+      if (!item || typeof item !== 'object') return ''
+      return toText((item as Record<string, unknown>).message ?? (item as Record<string, unknown>).blocker)
+    })
+    .filter(Boolean)
+    .slice(0, 5)
+
   return {
     success: true,
     data: {
@@ -471,6 +518,7 @@ export async function reviewPrompt(
       items,
       advice: toText(raw.advice) || '暂无明显问题，可直接试跑验证。',
       issues,
+      blockers,
       modelName: model.name,
     },
   }
@@ -484,15 +532,14 @@ function filterApplicableChanges(content: string, result: PromptOptimizeResult):
   }
 }
 
-/** 优化提示词：轻修 / 重构 */
+/** 优化提示词：只做能精确落地的增量改动 */
 export async function optimizePrompt(
   model: ModelConfig,
   content: string,
   feedback: string,
-  strength: OptimizeStrength,
   settings: PromptRuleSettings = DEFAULT_RULES,
 ): Promise<PromptRuleResult<PromptOptimizeResult>> {
-  const userMessage = `修改强度：${strength === 'light' ? '轻修（只改问题段落）' : '重构（可调整结构）'}\n\n当前提示词：\n${content}\n\n用户反馈或失败样例：\n${feedback}`
+  const userMessage = `当前提示词：\n${content}\n\n用户反馈或失败样例：\n${feedback}`
   const result = await callJson(model, composeSystem(settings.system, settings.optimize), userMessage)
   if (!result.success) return result
   const raw = result.data as Record<string, unknown>

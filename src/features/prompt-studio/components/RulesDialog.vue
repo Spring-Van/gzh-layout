@@ -85,10 +85,13 @@ import type { PromptRuleSettings } from '../types'
 const props = defineProps<{ mode: 'generate' | 'optimize' }>()
 const emit = defineEmits<{ close: [] }>()
 
-/** 生成与优化只展示各自会用到的规则，避免在无关规则里改来改去 */
+/**
+ * 生成与优化只展示各自会用到的规则，避免在无关规则里改来改去。
+ * AI 评分（review）两种模式都用同一个入口和同一份规则，所以两边都要露出。
+ */
 const visibleRules = computed(() =>
   props.mode === 'optimize'
-    ? PROMPT_RULES.filter(rule => rule.id === 'system' || rule.id === 'optimize')
+    ? PROMPT_RULES.filter(rule => rule.id === 'system' || rule.id === 'optimize' || rule.id === 'review')
     : PROMPT_RULES.filter(rule => rule.id !== 'optimize'),
 )
 
