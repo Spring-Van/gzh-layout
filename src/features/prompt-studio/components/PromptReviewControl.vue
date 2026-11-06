@@ -21,9 +21,6 @@
     :rounds="flow.state.value.rounds"
     :busy="flow.busy.value || disabled"
     :conflict="flow.conflict.value"
-    :delivery="delivery"
-    :verified="verified"
-    :framework-key="frameworkKey"
     @close="flow.open.value = false"
     @refresh="flow.refresh"
     @optimize="flow.optimize()"
@@ -39,11 +36,8 @@
 /** 评分入口与弹窗控制器，两种工作台模式均通过同一宿主插槽使用。 */
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { LoaderCircle, Sparkles } from 'lucide-vue-next'
-import type { FrameworkKey, PromptReviewState, PromptVersionSource } from '../types'
-import { assessDelivery } from '../services/promptLint'
-import { resolveFramework } from '../services/promptDomain'
+import type { PromptReviewState, PromptVersionSource } from '../types'
 import { usePromptReviewFlow } from '../services/usePromptReviewFlow'
-import { usePromptStudioStore } from '@/stores/promptStudio'
 import PromptReviewDialog from './PromptReviewDialog.vue'
 
 const props = defineProps<{
@@ -54,8 +48,6 @@ const props = defineProps<{
   origin: PromptVersionSource
   disabled: boolean
   adopt: (id: string) => Promise<void>
-  /** 宿主解析好的骨架；不传时按同一口径在本地补算 */
-  frameworkKey?: FrameworkKey
 }>()
 const emit = defineEmits<{
   'update:state': [state: PromptReviewState]
@@ -68,22 +60,6 @@ watch(flow.busy, value => emit('busy', value), { immediate: true, flush: 'sync' 
  * 如果本组件在评分途中被卸载（换会话会让结果面板按 key 重建），true 会永久留下。
  */
 onBeforeUnmount(() => emit('busy', false))
-const store = usePromptStudioStore()
-/** 同一版本至少有两次试跑，才把「可交付」提升为「可回归」 */
-const verified = computed(() => {
-  const versionId = store.activeVersionId
-  return Boolean(versionId) && store.activeProjectRuns.filter(run => run.versionId === versionId).length >= 2
-})
-/** 骨架由宿主按「需求报告 → 项目类型 → 正文推断」解析后传入；未传时在本地按同一口径补算 */
-const frameworkKey = computed<FrameworkKey | undefined>(() =>
-  props.frameworkKey ??
-  resolveFramework({
-    analyzed: store.activeSession?.stages.analysis?.frameworkKey,
-    domain: store.activeProject?.domain,
-    content: props.content,
-  }),
-)
-const delivery = computed(() => assessDelivery(flow.state.value.review, props.content, verified.value, frameworkKey.value))
 const scoreColor = computed(() => {
   if (flow.stale.value) return 'text-amber-500'
   const total = flow.state.value.review?.total

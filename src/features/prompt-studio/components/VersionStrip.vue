@@ -16,19 +16,11 @@
         @click="emit('select', version.id)"
       >
         {{ store.versionLabel(version.id) }}
-        <span v-if="store.activeProject?.baselineVersionId === version.id" class="text-amber-400">★</span>
       </button>
       <span v-if="!store.projectVersions.length" class="text-[10px] text-text-muted">暂无版本，保存后出现</span>
     </div>
 
     <div class="flex shrink-0 items-center gap-1">
-      <button
-        class="rounded-md border border-border-subtle px-2 py-0.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
-        :disabled="disabled || !store.activeVersion"
-        @click="store.activeVersion && store.setBaseline(store.activeVersion.id)"
-      >
-        {{ store.activeProject?.baselineVersionId === store.activeVersionId ? '取消基线' : '设为基线' }}
-      </button>
       <button
         class="rounded-md border border-border-subtle px-2 py-0.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
         :disabled="disabled || !store.activeVersion || isLatestSelected"
@@ -50,7 +42,7 @@
 
 <script setup lang="ts">
 /**
- * 底部版本条：点选版本、标记基线、回滚（以选中版本内容派生新版本）、对比。
+ * 底部版本条：点选版本、回滚（以选中版本内容派生新版本）、对比。
  * 点选与回滚都会替换编辑区草稿，由父级负责未保存编辑的确认。
  */
 import { computed } from 'vue'

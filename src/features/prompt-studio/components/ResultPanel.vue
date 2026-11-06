@@ -92,17 +92,12 @@
       @input="emit('update:content', ($event.target as HTMLTextAreaElement).value)"
     />
 
-    <!-- 交付门禁：本地检查即时提示，未达「可交付」时只作为草稿保存 -->
+    <!-- 底部只显示字数：本地校验与交付等级已移除（2026-11-06 按用户要求），写得好不好交给 AI 评分 -->
     <div
-      v-if="activeStage === 'final'"
-      class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle bg-surface px-3 py-1.5 text-[11px]"
+      v-if="activeStage === 'draft' || activeStage === 'final'"
+      class="flex h-6 shrink-0 items-center justify-end border-t border-border-subtle bg-surface px-3 text-[10px] text-text-muted"
     >
-      <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="gradeClass">{{ delivery.label }}</span>
-      <span class="min-w-0 flex-1 truncate text-text-muted" :title="delivery.reasons.join('；')">
-        {{ delivery.reasons[0] || '已满足可交付条件' }}
-      </span>
-      <span v-if="blocks.length" class="text-rose-600 dark:text-rose-400">{{ blocks[0].message }}</span>
-      <span v-else-if="warns.length" class="text-amber-600 dark:text-amber-400">{{ warns[0].message }}</span>
+      {{ charCount.toLocaleString() }} 字
     </div>
 
     <StageFeedbackDialog
@@ -133,17 +128,14 @@ import RequirementAnswers from './RequirementAnswers.vue'
 import StageListEditor from './StageListEditor.vue'
 import StageFeedbackDialog from './StageFeedbackDialog.vue'
 import VariableDialog from './VariableDialog.vue'
-import { assessDelivery, extractVariables, lintPrompt } from '../services/promptLint'
+import { parseTemplate } from '../services/promptTemplate'
 import { hasUnresolved } from '../services/requirementReport'
 import type {
-  FrameworkKey,
   GenerateStageKey,
   GenerateStages,
-  PromptReview,
   RequirementAnalysis,
   ResultStageKey,
 } from '../types'
-import { DELIVERY_GRADE_META } from '../types'
 
 const props = defineProps<{
   stages: GenerateStages
@@ -158,12 +150,6 @@ const props = defineProps<{
    * 而它一旦残留就会把编辑器永久锁死（用户实报多次）。
    */
   reviewBusy?: boolean
-  /** 与当前正文对应的评分；过期时由父级传 null */
-  review?: PromptReview | null
-  /** 同一版本是否已有两次以上试跑，用于「可回归」判定 */
-  verified?: boolean
-  /** 当前产物骨架，决定本地检查口径 */
-  frameworkKey?: FrameworkKey
   /**
    * 是否真的有请求在跑。由宿主传实时值（生成面板的 busy），**不要只按 `stages.status` 判断**：
    * 那个标记会随会话快照落盘，重启/切会话后残留的 running 会把正文输入框永久锁死。
@@ -224,15 +210,21 @@ const listItems = computed(() =>
 
 const placeholder = computed(() => (props.activeStage === 'report' ? '需求报告生成后会出现在这里，可直接修改。' : '提示词初稿会出现在这里，可直接修改。'))
 
-const variables = computed(() => extractVariables(props.content))
+/** 变量名列表，只用于工具栏显示数量；变量填写走 VariableDialog 自己的解析 */
+const variables = computed(() => parseTemplate(props.content).variables.map(item => item.name))
 
-/** 只对最终稿做本地检查，避免在中间阶段误报 */
-const frameworkKey = computed<FrameworkKey | undefined>(() => props.frameworkKey ?? props.stages.analysis?.frameworkKey)
-const lintIssues = computed(() => lintPrompt(props.content, frameworkKey.value))
-const blocks = computed(() => lintIssues.value.filter(issue => issue.level === 'block'))
-const warns = computed(() => lintIssues.value.filter(issue => issue.level === 'warn'))
-const delivery = computed(() => assessDelivery(props.review ?? null, props.content, Boolean(props.verified), frameworkKey.value))
-const gradeClass = computed(() => DELIVERY_GRADE_META[delivery.value.grade].className)
+/**
+ * 底栏字数的取数口径：初稿取阶段文本，最终稿取正文；其它页签不显示字数。
+ * 初稿与最终稿是两个独立的编辑区，不能共用同一份文本，否则字数对不上正在写的那一栏。
+ */
+const charCountSource = computed(() => {
+  if (props.activeStage === 'draft') return props.stages.draft
+  if (props.activeStage === 'final') return props.content
+  return ''
+})
+
+/** 字数：不计空白，换行与缩进不算 */
+const charCount = computed(() => charCountSource.value.replace(/\s/g, '').length)
 
 /** 反馈弹窗当前针对的阶段 */
 const feedbackKey = ref<ResultStageKey | null>(null)

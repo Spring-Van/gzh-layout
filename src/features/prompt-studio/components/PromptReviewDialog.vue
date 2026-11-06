@@ -41,10 +41,6 @@
               <p v-else-if="round.decision === 'kept'" class="text-xs leading-5 text-text-muted">已放弃本轮候选稿：正文保持原样，不会新建版本；候选稿与评分记录仍可查看，改变主意时可再点「采用并保存新版本」。</p>
               <p v-if="round.candidateContent && round.candidateContent === round.sourceContent" class="text-xs text-amber-600 dark:text-amber-400">候选稿与优化前正文相同，不创建重复版本；可继续优化或保留原稿。</p>
             </div>
-            <div v-if="candidateDelivery" class="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-app-bg px-3 py-2 text-xs">
-              <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="gradeClass(candidateDelivery.grade)">候选稿 · {{ candidateDelivery.label }}</span>
-              <span class="text-text-muted">{{ candidateDelivery.reasons[0] || '已满足可交付条件' }}</span>
-            </div>
             <div class="grid items-start gap-5 border-t border-border-subtle pt-4 md:grid-cols-[21rem_minmax(0,1fr)]">
               <div class="min-w-0"><PromptReviewComparison :round="round" part="summary" /></div>
               <div class="min-w-0"><PromptReviewComparison :round="round" part="content" /></div>
@@ -53,15 +49,6 @@
 
           <div v-else class="grid items-start gap-5 md:grid-cols-[21rem_minmax(0,1fr)]">
             <div class="min-w-0 space-y-4">
-              <section v-if="review" class="rounded-lg border border-border-subtle bg-app-bg px-3 py-2">
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="gradeClass(delivery.grade)">{{ delivery.label }}</span>
-                  <span class="text-text-muted">{{ delivery.reasons[0] || '已满足可交付条件' }}</span>
-                </div>
-                <ul v-if="delivery.reasons.length > 1" class="mt-1.5 space-y-1">
-                  <li v-for="(reason, index) in delivery.reasons.slice(1, 4)" :key="index" class="text-[11px] leading-5 text-text-muted">· {{ reason }}</li>
-                </ul>
-              </section>
               <section v-if="review?.blockers?.length" class="rounded-lg border border-rose-500/30 bg-rose-500/5 px-3 py-2">
                 <h3 class="text-xs font-semibold text-rose-600 dark:text-rose-400">阻塞项（不修不能交付）</h3>
                 <ul class="mt-1.5 space-y-1">
@@ -88,7 +75,6 @@
         </div>
 
         <footer class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-5 py-3">
-          <p v-if="round?.status === 'ready' && round.candidateReview && !adoptReady" class="w-full text-[11px] leading-5 text-amber-600 dark:text-amber-400">候选稿当前为「{{ candidateDelivery?.label }}」，需达到可交付且没有阻塞项后才能采用；可继续优化，或放弃候选稿保持原正文。</p>
           <button class="rounded-md border border-border-subtle px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary disabled:opacity-40" :disabled="busy" @click="emit('refresh')">{{ reviewing ? '评分中…' : round ? '重评当前正文' : review ? '重新评分' : '开始评分' }}</button>
           <button class="ml-auto rounded-md border border-border-subtle px-3 py-1.5 text-xs text-text-secondary hover:text-text-primary" @click="emit('close')">关闭</button>
           <template v-if="round">
@@ -110,9 +96,7 @@
 /** 评分弹窗的展示层；所有生成、复评、持久化和采用均交给父级闭环控制器。 */
 import { computed } from 'vue'
 import { LoaderCircle, X } from 'lucide-vue-next'
-import type { DeliveryAssessment, DeliveryGrade, FrameworkKey, PromptReview, PromptReviewRound } from '../types'
-import { DELIVERY_GRADE_META } from '../types'
-import { assessDelivery } from '../services/promptLint'
+import type { PromptReview, PromptReviewRound } from '../types'
 import PromptReviewComparison from './PromptReviewComparison.vue'
 const props = defineProps<{
   review: PromptReview | null
@@ -124,12 +108,6 @@ const props = defineProps<{
   rounds: PromptReviewRound[]
   busy: boolean
   conflict: boolean
-  /** 当前正文的交付等级，由控制器按同一口径计算 */
-  delivery: DeliveryAssessment
-  /** 是否已有两次以上试跑记录 */
-  verified: boolean
-  /** 当前产物骨架，画面类按视觉口径判定 */
-  frameworkKey?: FrameworkKey
 }>()
 const emit = defineEmits<{
   close: []; refresh: []; optimize: []; continue: []; retry: []; adopt: []; keep: []
@@ -137,15 +115,9 @@ const emit = defineEmits<{
 }>()
 const levelText = computed(() => (props.review?.total ?? 0) >= 75 ? 'text-emerald-600 dark:text-emerald-400' : (props.review?.total ?? 0) >= 60 ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400')
 const canRetry = computed(() => Boolean(props.round && ['generation-error', 'review-error', 'interrupted'].includes(props.round.status)))
-const candidateDelivery = computed<DeliveryAssessment | null>(() => props.round?.candidateReview
-  ? assessDelivery(props.round.candidateReview, props.round.candidateContent, props.verified, props.frameworkKey)
-  : null)
-/** 只有达到「可交付」及以上才允许采用，未过门禁时只开放继续优化 */
-const adoptReady = computed(() => candidateDelivery.value?.grade === 'deliverable' || candidateDelivery.value?.grade === 'regressable')
-const canAdopt = computed(() => Boolean(props.round?.candidateReview && props.round.status === 'ready' && adoptReady.value
+/** 候选稿生成并复评完成后即可采用：本地交付等级已移除，评分与阻塞项在弹窗里由用户自己判断 */
+const canAdopt = computed(() => Boolean(props.round?.candidateReview && props.round.status === 'ready'
   && props.round.decision !== 'adopted' && props.round.candidateContent !== props.round.sourceContent && !props.busy && !props.conflict))
-/** 交付等级配色统一走同一份映射 */
-function gradeClass(grade: DeliveryGrade): string { return DELIVERY_GRADE_META[grade].className }
 /** 历史只切换展示，不重发请求，也不改变编辑区。 */
 function selectRound(event: Event): void { emit('select-round', (event.target as HTMLSelectElement).value || null) }
 /** 列表明确区分任务状态与采用决策。 */

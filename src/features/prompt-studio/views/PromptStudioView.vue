@@ -148,17 +148,15 @@
           v-model:activeStage="optimizeStage"
           :payload="optimizePayload"
           :content="draftContent"
+          :content-visible="!blankOptimizeContent"
           :loading-stage="optimizeBusy ? 'analysis' : null"
-          :review="panelReview"
-          :verified="verifiedRun"
-          :framework-key="panelFramework"
           @update:content="handleContentInput"
         >
           <template #review>
             <PromptReviewControl
               :state="reviewState" :content="draftContent" :session-id="store.activeSessionId"
               :project-id="store.activeProjectId" :origin="draftOrigin"
-              :disabled="generationBusy" :adopt="handleReviewAdopt" :framework-key="panelFramework"
+              :disabled="generationBusy" :adopt="handleReviewAdopt"
               @update:state="handleReviewState" @busy="reviewBusy = $event"
             />
           </template>
@@ -171,9 +169,6 @@
           :content="draftContent"
           :has-conversation="hasConversation"
           :review-busy="reviewBusy"
-          :review="panelReview"
-          :verified="verifiedRun"
-          :framework-key="panelFramework"
           :running="generationBusy"
           @update:content="handleContentInput"
           @regenerate="handleRegenerate"
@@ -185,7 +180,7 @@
             <PromptReviewControl
               :state="reviewState" :content="draftContent" :session-id="store.activeSessionId"
               :project-id="store.activeProjectId" :origin="draftOrigin"
-              :disabled="generationBusy" :adopt="handleReviewAdopt" :framework-key="panelFramework"
+              :disabled="generationBusy" :adopt="handleReviewAdopt"
               @update:state="handleReviewState" @busy="reviewBusy = $event"
             />
           </template>
@@ -236,11 +231,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { applyOptimizeChanges, generateSessionTitle } from '../services/promptStudioService'
-import { detectPromptDomain, resolveFramework } from '../services/promptDomain'
+import { detectPromptDomain } from '../services/promptDomain'
 import {
   clearRunningStageStatus,
   createGenerateStages,
-  type FrameworkKey,
   type GenerateStageKey,
   type GenerateStages,
   type OptimizePayload,
@@ -289,13 +283,6 @@ const lastAnalysis = ref<RequirementAnalysis | null>(null)
 /** 当前会话的 AI 评分，随会话保存与恢复 */
 const reviewState = ref<PromptReviewState>({ review: null, content: '', context: null, rounds: [] })
 const reviewBusy = ref(false)
-/** 只有评分与当前正文一致时才展示交付等级，避免用过期评分误导 */
-const panelReview = computed(() => reviewState.value.review && reviewState.value.content === draftContent.value ? reviewState.value.review : null)
-/** 同一版本至少两次试跑，才允许显示「可回归」 */
-const verifiedRun = computed(() => {
-  const versionId = store.activeVersionId
-  return Boolean(versionId) && store.activeProjectRuns.filter(run => run.versionId === versionId).length >= 2
-})
 /** 保存版本会改变全局选择；同步草稿时不丢弃本轮评分与候选稿。 */
 let adoptingReview = false
 const optimizePayload = ref<OptimizePayload | null>(null)
@@ -303,20 +290,11 @@ const optimizePayload = ref<OptimizePayload | null>(null)
 const optimizeStage = ref<OptimizeStageKey>('analysis')
 /** 优化请求是否进行中，用于页签 loading */
 const optimizeBusy = ref(false)
+/** 广场「优化」载入后右侧三个页签先留空，等真正跑出诊断/结果再显示正文 */
+const blankOptimizeContent = ref(false)
 /** 生成流程的中间产物，左侧对话只负责聊天 */
 const stages = reactive<GenerateStages>(createGenerateStages())
 const resultStage = ref<ResultStageKey>('report')
-/**
- * 交给右侧面板的检查口径：需求报告 → 项目类型 → 正文推断（口径统一在 promptDomain.resolveFramework）。
- * 判不出来返回 undefined，右侧按「契约未知」处理，不会误套文本契约。
- */
-const panelFramework = computed<FrameworkKey | undefined>(() =>
-  resolveFramework({
-    analyzed: mode.value === 'generate' ? stages.analysis?.frameworkKey : null,
-    domain: store.activeProject?.domain,
-    content: draftContent.value,
-  }),
-)
 const generateRef = ref<InstanceType<typeof GeneratePanel> | null>(null)
 const optimizeRef = ref<InstanceType<typeof OptimizePanel> | null>(null)
 /** 切换/恢复会话时临时屏蔽保存与草稿同步，避免把旧状态写进新会话 */
@@ -329,7 +307,10 @@ const modules: Array<{ value: StudioMode; label: string }> = [
   { value: 'square', label: '广场' },
 ]
 
-/** 广场里选中某个版本后载入工作台：新建一条优化会话接续加工 */
+/**
+ * 广场里选中某个版本后载入工作台：把这一版当作「待优化原文」新开一条优化会话，
+ * 相当于以该版本为输入重新优化一次——右侧不应把原文当成已完成的优化结果。
+ */
 async function handleSquareSelect(): Promise<void> {
   if (sessionBusy.value) return
   if (mode.value !== 'square') flushSession()
@@ -343,8 +324,15 @@ async function handleSquareSelect(): Promise<void> {
   session.draftTitle = project?.title ?? ''
   session.projectId = project?.id ?? null
   session.versionId = version?.id ?? null
+  /** 原文直接进左侧反馈框：载入后就能看到并改写，点发送即「以这版再优化一次」 */
+  if (session.optimize) session.optimize.feedback = version?.content ?? ''
   store.saveSession(session)
+  /** 清掉上一轮的优化产物，右侧回到「待分析」 */
+  optimizePayload.value = null
+  optimizeStage.value = 'analysis'
   await restoreSession(session)
+  /** restoreSession 会复位该标记，这里在它之后置空：右侧三个页签都不预填数据 */
+  blankOptimizeContent.value = true
 }
 
 const leftHint = computed(() =>
@@ -387,6 +375,11 @@ watch([() => store.activeProjectId, () => store.activeVersionId], syncDraft)
 /** 开始分析时立刻跳到质量分析页签并显示 loading */
 watch(optimizeBusy, value => {
   if (value) optimizeStage.value = 'analysis'
+})
+
+/** 一旦跑出优化产物，右侧就该显示正文了 */
+watch(optimizePayload, value => {
+  if (value) blankOptimizeContent.value = false
 })
 
 /** 当前模块的会话列表，最近更新的排前面 */
@@ -510,6 +503,8 @@ function settleConfirm(ok: boolean): void {
 /** 恢复一条会话：切换模式、切换会话与新建会话都走这里 */
 async function restoreSession(session: StudioSession): Promise<void> {
   restoringSession = true
+  /** 换会话不该继承「载入后留空」状态，载入流程会在 restoreSession 之后重新打开它 */
+  blankOptimizeContent.value = false
   try {
     /** 切会话不继承上一个会话的浮层，避免对比弹窗挂在不相干的项目上 */
     compareOpen.value = false
@@ -849,6 +844,8 @@ function handleApplyCurrent(): void {
   draftOrigin.value = 'optimized'
   optimizePayload.value = null
   optimizeStage.value = 'final'
+  /** 应用后 payload 被清空，但正文必须显示出来 */
+  blankOptimizeContent.value = false
   handleSave('optimized', payload.note)
 }
 
@@ -873,7 +870,16 @@ function handleSave(source: PromptVersionSource, note?: string): void {
       '未命名提示词'
     // 优化模式没有需求报告，用正文推断一次类型；否则项目恒为 other，骨架退化成文本契约
     const domain = lastAnalysis.value?.domain ?? detectPromptDomain(content)
-    project = store.createProject(fallback.trim().slice(0, 30), domain)
+    // 一句话说明只作搜索索引（卡片不再展示）：优先需求目标，其次回退首行正文
+    const description = (
+      lastAnalysis.value?.card.goal?.trim() ||
+      content
+        .split('\n')
+        .map(line => line.replace(/^#+\s*/, '').trim())
+        .find(line => line && line !== fallback.trim()) ||
+      ''
+    ).slice(0, 120)
+    project = store.createProject(fallback.trim().slice(0, 30), domain, description)
     draftTitle.value = project.title
   } else {
     const nextTitle = draftTitle.value.trim() || project.title

@@ -74,24 +74,26 @@
       <p v-else class="px-4 py-3 text-[11px] leading-5 text-text-muted">在左侧发送反馈后，这里会显示可应用的改动。</p>
     </div>
 
-    <!-- 优化结果：可编辑正文 + 与生成模式一致的交付门禁底栏 -->
+    <!-- 优化结果：可编辑正文 + 与生成模式一致的底部字数条 -->
     <template v-else>
-      <textarea
-        :value="content"
-        class="min-h-0 flex-1 resize-none bg-app-bg px-4 py-3 font-mono text-[13px] leading-6 text-text-primary placeholder-text-muted focus:outline-none"
-        placeholder="应用建议后，优化结果会写回这里；也可以直接手动修改。"
-        spellcheck="false"
-        @input="emit('update:content', ($event.target as HTMLTextAreaElement).value)"
-      />
+      <template v-if="contentVisible">
+        <textarea
+          :value="content"
+          class="min-h-0 flex-1 resize-none bg-app-bg px-4 py-3 font-mono text-[13px] leading-6 text-text-primary placeholder-text-muted focus:outline-none"
+          placeholder="应用建议后，优化结果会写回这里；也可以直接手动修改。"
+          spellcheck="false"
+          @input="emit('update:content', ($event.target as HTMLTextAreaElement).value)"
+        />
 
-      <div class="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle bg-surface px-3 py-1.5 text-[11px]">
-        <span class="rounded border px-1.5 py-0.5 text-[10px]" :class="gradeClass">{{ delivery.label }}</span>
-        <span class="min-w-0 flex-1 truncate text-text-muted" :title="delivery.reasons.join('；')">
-          {{ delivery.reasons[0] || '已满足可交付条件' }}
-        </span>
-        <span v-if="blocks.length" class="text-rose-600 dark:text-rose-400">{{ blocks[0].message }}</span>
-        <span v-else-if="warns.length" class="text-amber-600 dark:text-amber-400">{{ warns[0].message }}</span>
-      </div>
+        <!-- 底部只显示字数；本地校验与交付等级已移除（2026-11-06） -->
+        <div class="flex h-6 shrink-0 items-center justify-end border-t border-border-subtle bg-surface px-3 text-[10px] text-text-muted">
+          {{ charCount.toLocaleString() }} 字
+        </div>
+      </template>
+      <!-- 刚载入（还没发出反馈）时不预填正文，避免把原文当成已完成的优化结果 -->
+      <p v-else class="min-h-0 flex-1 bg-app-bg px-4 py-3 text-[11px] leading-5 text-text-muted">
+        还没有优化结果：在左侧描述问题后发送，诊断与结果会出现在这里。
+      </p>
     </template>
   </div>
 </template>
@@ -100,23 +102,19 @@
 /** 优化模式右侧：质量分析 / 优化建议 / 优化结果，与生成模式的页签结构保持一致 */
 import { computed } from 'vue'
 import { LoaderCircle } from 'lucide-vue-next'
-import { assessDelivery, lintPrompt } from '../services/promptLint'
-import type { FrameworkKey, OptimizePayload, OptimizeStageKey, PromptReview } from '../types'
-import { DELIVERY_GRADE_META } from '../types'
+import type { OptimizePayload, OptimizeStageKey } from '../types'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   payload: OptimizePayload | null
   activeStage: OptimizeStageKey
   content: string
   /** 正在分析的页签，用于显示 loading */
   loadingStage?: OptimizeStageKey | null
-  /** 与当前正文对应的评分；过期时由父级传 null */
-  review?: PromptReview | null
-  /** 同一版本是否已有两次以上试跑 */
-  verified?: boolean
-  /** 当前产物骨架，决定本地检查口径 */
-  frameworkKey?: FrameworkKey
-}>()
+  /** 是否展示正文；从广场「优化」载入且还没跑出结果时为 false（三个页签都留空） */
+  contentVisible?: boolean
+}>(), {
+  contentVisible: true,
+})
 
 const emit = defineEmits<{
   'update:activeStage': [key: OptimizeStageKey]
@@ -129,9 +127,6 @@ const TABS: Array<{ key: OptimizeStageKey; label: string }> = [
   { key: 'final', label: '优化结果' },
 ]
 
-const issues = computed(() => lintPrompt(props.content, props.frameworkKey))
-const blocks = computed(() => issues.value.filter(issue => issue.level === 'block'))
-const warns = computed(() => issues.value.filter(issue => issue.level === 'warn'))
-const delivery = computed(() => assessDelivery(props.review ?? null, props.content, Boolean(props.verified), props.frameworkKey))
-const gradeClass = computed(() => DELIVERY_GRADE_META[delivery.value.grade].className)
+/** 字数：不计空白，换行与缩进不算 */
+const charCount = computed(() => props.content.replace(/\s/g, '').length)
 </script>

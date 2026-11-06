@@ -24,6 +24,7 @@ import { clearRunningStageStatus, createGenerateStages, emptyRequirementCard } f
 import { DEFAULT_RULES, RULES_VERSION } from '@/features/prompt-studio/rules'
 import { loadPromptStudio, savePromptStudio } from '@/features/prompt-studio/services/promptStudioApi'
 import { restoreReviewRounds } from '@/features/prompt-studio/services/promptReviewService'
+import { clearVariableValues } from '@/features/prompt-studio/services/promptVariableStore'
 import type { PromptReviewAdoption } from '@/features/prompt-studio/services/promptReviewVersion'
 
 /** 新建版本的参数 */
@@ -179,6 +180,10 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     if (loaded.value) return
     const payload = await loadPromptStudio()
     projects.value = payload.projects
+    // 基线标记功能已下架：清掉旧数据里的残留字段，下次落盘即彻底消失
+    for (const project of projects.value) {
+      delete (project as unknown as Record<string, unknown>).baselineVersionId
+    }
     versions.value = payload.versions
     runs.value = payload.runs
     // 旧版只有单条 session，迁移成一条生成会话
@@ -244,12 +249,13 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
   }
 
   /** 新建项目（不自动建版本，首版由生成或手写产生） */
-  function createProject(title: string, domain: PromptDomain): PromptProject {
+  function createProject(title: string, domain: PromptDomain, description?: string): PromptProject {
     const now = Date.now()
     const project: PromptProject = {
       id: uuidv4(),
       title: title.trim() || '未命名提示词',
       domain,
+      description: description?.trim() || undefined,
       tags: [],
       createdAt: now,
       updatedAt: now,
@@ -262,7 +268,10 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
   }
 
   /** 更新项目元信息 */
-  function updateProject(projectId: string, patch: Partial<Pick<PromptProject, 'title' | 'domain' | 'tags'>>): void {
+  function updateProject(
+    projectId: string,
+    patch: Partial<Pick<PromptProject, 'title' | 'domain' | 'tags' | 'description'>>,
+  ): void {
     const project = projects.value.find(item => item.id === projectId)
     if (!project) return
     Object.assign(project, patch, { updatedAt: Date.now() })
@@ -274,6 +283,8 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     projects.value = projects.value.filter(project => project.id !== projectId)
     versions.value = versions.value.filter(version => version.projectId !== projectId)
     runs.value = runs.value.filter(run => run.projectId !== projectId)
+    // 变量填写值的本地暂存按项目键控，项目没了就不该留
+    clearVariableValues(projectId)
     if (activeProjectId.value === projectId) {
       activeProjectId.value = projects.value[0]?.id ?? null
       activeVersionId.value = null
@@ -316,17 +327,6 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     persist()
   }
 
-  /** 标记基线版本 */
-  function setBaseline(versionId: string): void {
-    const version = versions.value.find(item => item.id === versionId)
-    if (!version) return
-    const project = projects.value.find(item => item.id === version.projectId)
-    if (!project) return
-    project.baselineVersionId = project.baselineVersionId === versionId ? undefined : versionId
-    project.updatedAt = Date.now()
-    persist()
-  }
-
   /** 标记 / 取消标记模板；模板可在广场里单独筛选 */
   function setTemplate(projectId: string, isTemplate: boolean): void {
     const project = projects.value.find(item => item.id === projectId)
@@ -364,7 +364,6 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       id: uuidv4(),
       title: `${source.title} 副本`,
       favorite: false,
-      baselineVersionId: undefined,
       createdAt: now,
       updatedAt: now,
       tags: [...source.tags],
@@ -384,9 +383,6 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       createdAt: now + index,
     }))
     versions.value.push(...cloned)
-    if (source.baselineVersionId && idMap.has(source.baselineVersionId)) {
-      project.baselineVersionId = idMap.get(source.baselineVersionId)
-    }
 
     activeProjectId.value = project.id
     activeVersionId.value = cloned.at(-1)?.id ?? null
@@ -424,9 +420,6 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
       projects.value.unshift({
         ...project,
         id: newProjectId,
-        baselineVersionId: project.baselineVersionId
-          ? idMap.get(project.baselineVersionId)
-          : undefined,
         favorite: false,
         tags: Array.isArray(project.tags) ? [...project.tags] : [],
         createdAt: now,
@@ -619,7 +612,6 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     deleteProject,
     addVersion,
     updateVersionNote,
-    setBaseline,
     setTemplate,
     updateTags,
     toggleFavorite,

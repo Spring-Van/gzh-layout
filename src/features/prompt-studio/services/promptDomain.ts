@@ -1,10 +1,8 @@
 /**
  * 提示词类型（domain）与骨架（frameworkKey）的单一事实源。
  *
- * 为什么要本地推断：优化模式没有需求报告（没有 analysis），项目 domain 只能落成 other，
- * 骨架随之退化为 generic，于是图像/视频类提示词被按文本契约检查，误报「没有明确的输出契约」
- * 并把交付门禁永久卡在草稿。这里用保守的关键词打分补一次判定：判不出来就回 other，
- * 由 lint 按「契约未知」降级处理（见 promptLint 的 missing-output）。
+ * 保存项目时要给「没有需求报告」的正文补一个类型，避免一律落成 other；
+ * 这里用保守的关键词打分判定，判不出来就回 other（宁可不猜，也不误判类型）。
  */
 import type { FrameworkKey, PromptDomain } from '../types'
 
@@ -21,16 +19,6 @@ export const DOMAIN_FRAMEWORK: Record<PromptDomain, FrameworkKey> = {
   persona: 'persona',
   data: 'structured',
   other: 'generic',
-}
-
-/** other 表示「判不出来」，与「确定是通用文本」不同，不能拿来当契约口径 */
-export function isConcreteDomain(domain?: PromptDomain | null): domain is PromptDomain {
-  return Boolean(domain) && domain !== 'other'
-}
-
-/** 只给判得出的类型返回骨架；other / 缺省一律返回 undefined，交由调用方按「未知」处理 */
-export function frameworkForDomain(domain?: PromptDomain | null): FrameworkKey | undefined {
-  return isConcreteDomain(domain) ? DOMAIN_FRAMEWORK[domain] : undefined
 }
 
 interface DomainSignal {
@@ -102,25 +90,4 @@ export function detectPromptDomain(content: string): PromptDomain {
   if (!first || first[1] < MIN_SCORE) return 'other'
   if (second && second[1] >= first[1]) return 'other'
   return first[0]
-}
-
-export interface FrameworkSource {
-  /** 需求报告里模型判定的骨架，最权威 */
-  analyzed?: FrameworkKey | null
-  /** 项目已保存的类型 */
-  domain?: PromptDomain | null
-  /** 没有前两者时，用正文兜底推断（优化模式走这条） */
-  content?: string
-}
-
-/**
- * 骨架解析顺序：需求报告 → 项目类型 → 正文推断。
- * 都判不出来返回 undefined：调用方必须按「契约未知」处理，不能默认套文本契约。
- */
-export function resolveFramework(source: FrameworkSource): FrameworkKey | undefined {
-  if (source.analyzed) return source.analyzed
-  const byDomain = frameworkForDomain(source.domain)
-  if (byDomain) return byDomain
-  const inferred = detectPromptDomain(source.content ?? '')
-  return frameworkForDomain(inferred)
 }

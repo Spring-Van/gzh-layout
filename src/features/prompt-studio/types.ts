@@ -144,33 +144,6 @@ export interface OptimizePayload {
 /** 优化流程右侧页签：质量分析 → 优化建议 → 优化结果 */
 export type OptimizeStageKey = 'analysis' | 'advice' | 'final'
 
-/** 本地静态检查的问题项（不调用模型）；block 表示不修就不能交付 */
-export interface PromptLintIssue {
-  id: string
-  level: 'block' | 'warn' | 'info'
-  message: string
-  hint: string
-}
-
-/** 交付等级：门禁逐级升高 */
-export type DeliveryGrade = 'draft' | 'reviewable' | 'deliverable' | 'regressable'
-
-/** 交付等级评估结果 */
-export interface DeliveryAssessment {
-  grade: DeliveryGrade
-  label: string
-  /** 未达下一级的原因，按优先级排列 */
-  reasons: string[]
-}
-
-/** 交付等级的中文名与标签样式 */
-export const DELIVERY_GRADE_META: Record<DeliveryGrade, { label: string; className: string }> = {
-  draft: { label: '草稿', className: 'text-rose-400 border-rose-500/30 bg-rose-500/10' },
-  reviewable: { label: '可评审', className: 'text-amber-400 border-amber-500/30 bg-amber-500/10' },
-  deliverable: { label: '可交付', className: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' },
-  regressable: { label: '可回归', className: 'text-sky-400 border-sky-500/30 bg-sky-500/10' },
-}
-
 /** 段落级 diff 的一行 */
 export interface PromptDiffLine {
   type: 'same' | 'add' | 'remove'
@@ -182,8 +155,8 @@ export interface PromptProject {
   id: string
   title: string
   domain: PromptDomain
-  /** 基线版本 id，列表页显示「当前基线」 */
-  baselineVersionId?: string
+  /** 一句话说明；不展示，只作广场搜索索引（导入导出兼容旧数据） */
+  description?: string
   /** 是否作为带变量的模板，广场里可单独筛出 */
   isTemplate?: boolean
   /** 收藏标记，广场里可单独筛出 */
