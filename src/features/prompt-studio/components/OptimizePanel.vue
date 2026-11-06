@@ -29,6 +29,10 @@
           </span>
         </div>
 
+        <p v-if="isSourceEcho" class="mb-1.5 shrink-0 text-[10px] text-text-muted">
+          已载入这版原文：直接发送即按通用最佳实践整体优化，也可以改成具体诉求。
+        </p>
+
         <textarea
           v-model="feedback"
           class="min-h-[80px] w-full flex-1 resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2.5 text-sm leading-relaxed text-text-primary placeholder-text-muted focus:border-cyan-500/50 focus:outline-none"
@@ -94,6 +98,8 @@ const busy = ref(false)
 const error = ref('')
 
 const hasSource = computed(() => Boolean(props.source.trim()))
+/** 输入框内容正好等于右侧原文：广场「载入工作台」的预填，直接发送即整体优化 */
+const isSourceEcho = computed(() => hasSource.value && feedback.value.trim() === props.source.trim())
 
 const canSend = computed(
   () =>
@@ -111,6 +117,10 @@ const inputPlaceholder = computed(() =>
     ? '例如：输出总是超过 300 字；不应该编造数据；语气太正式。\n也可以上传失败样例或参考资料。Enter 发送，Shift + Enter 换行。'
     : '右侧没有正文时，可以直接把要优化的提示词粘贴在这里。\n也可以再写一段你的优化要求。Enter 发送，Shift + Enter 换行。',
 )
+
+/** 输入框里就是原文本身（广场载入的预填）时，用这句当诉求，别把原文重复发一遍 */
+const RAW_OPTIMIZE_REQUEST =
+  '按通用最佳实践整体优化这条提示词：补齐目标、完成定义、约束与执行步骤，保持原意与结构，不要新增角色设定。'
 
 const attachmentContext = computed(() =>
   attachments.value.map(file => `【附件：${file.name}】\n${file.content}`).join('\n\n'),
@@ -160,8 +170,10 @@ async function handleOptimize(): Promise<void> {
   const pasted = feedback.value.trim()
   // 右侧没有正文时，把输入框内容当作待优化提示词，避免「粘贴了却发不出去」
   const source = hasSource.value ? props.source : pasted
+  /** 广场「载入工作台」会把原文预填进输入框；直接发送时不能再把原文当成一遍诉求 */
+  const rawSourceSent = hasSource.value && pasted === props.source.trim()
   const message = hasSource.value
-    ? [pasted, attachmentContext.value].filter(Boolean).join('\n\n')
+    ? [rawSourceSent ? RAW_OPTIMIZE_REQUEST : pasted, attachmentContext.value].filter(Boolean).join('\n\n')
     : [
         '请把这段内容当作待优化提示词，直接给出改写后的完整提示词；补齐目标、完成定义、约束、执行步骤、输出与验收，不要保留无效的口语化表达，也不要新增角色设定。',
         attachmentContext.value,
@@ -180,7 +192,7 @@ async function handleOptimize(): Promise<void> {
     emit('result', {
       source,
       result: response.data,
-      note: `优化：${pasted.slice(0, 40) || '补充附件'}`,
+      note: rawSourceSent ? '载入原文后整体优化' : `优化：${pasted.slice(0, 40) || '补充附件'}`,
     })
   } finally {
     busy.value = false
