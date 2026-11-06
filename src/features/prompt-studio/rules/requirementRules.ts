@@ -25,7 +25,7 @@ export const REQUIREMENT_SYSTEM_PROMPT = `读完整段对话和附件，判断�
 1. 只使用对话中用户明确说过或确认过的信息，不臆造品牌、受众、平台规则或风格来源；
 2. 对话中没有确认的字段：audience 与 perspective 写 null，其余写空数组，不要用默认值假装已确定；
 3. doneDefinition 必须写「什么状态算完成」，不能写成「做好」「完成即可」；无法确定时写进 unknowns；
-4. method 写可执行的流程或分析框架，tools 写确实可用的工具/数据源，failurePolicy 写信息缺失、工具失败、越界请求时的处理；
+4. method 写可执行的流程或分析框架，tools 写确实可用的工具/数据源，failurePolicy 写信息缺失、工具失败、越界请求时的处理（最终落进提示词的 Exceptions 段，每条写成「某条件 → 某个动作」，不要写「视情况而定」「需要向用户确认」）；
 5. acceptanceCases 最多 3 条，每条给出最小输入与可观察的预期结果；没有样例时给出一个覆盖关键要求的构造样例；
 6. constraints 与 outputContract 的每一条都必须可判定「违反 / 未违反」，禁止「尽量」「适当」这类描述；
 7. unknowns 最多 5 条，按影响从大到小排序；impact 说明缺失会导致什么后果；
