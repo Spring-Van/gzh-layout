@@ -71,7 +71,25 @@ export function parseTemplate(content: string): TemplateParseResult {
       id: 'repeated',
       level: 'info',
       message: `变量重复出现：${repeated.map(item => `${item.name}×${item.count}`).join('、')}`,
-      hint: '重复引用同一个值没问题，确认不是想写两个不同变量即可。',
+      hint: '通常一个变量只放一个占位符；若确实要把同一份内容插到第二处，说明行里注明另一次的位置。',
+    })
+  }
+
+  // 占位符要独占一行：嵌在句子里替换时会把整句冲坏（规则文本与生成口径同步要求这一点）
+  const inlineNames = new Set<string>()
+  for (const line of content.split('\n')) {
+    const names = [...line.matchAll(VARIABLE_RE)].map(match => match[1].trim())
+    if (!names.length) continue
+    const rest = line.replace(VARIABLE_RE, '').replace(/[\s，。；、,.;:：!！?？（）()\[\]【】<>《》\-*+#>|]/g, '')
+    if (!rest) continue
+    for (const name of names) inlineNames.add(name)
+  }
+  if (inlineNames.size) {
+    issues.push({
+      id: 'inline',
+      level: 'warn',
+      message: `变量嵌在句子里：${[...inlineNames].map(name => `{{${name}}}`).join('、')}`,
+      hint: '占位符单独占一行，上方放说明行；句子里提到变量时只写名字，例如「若章节原文为空则终止」。',
     })
   }
 
@@ -95,4 +113,31 @@ export function missingVariables(variables: TemplateVariable[], values: Record<s
 export function staleVariables(variables: TemplateVariable[], values: Record<string, string>): string[] {
   const names = new Set(variables.map(item => item.name))
   return Object.keys(values).filter(name => values[name]?.trim() && !names.has(name))
+}
+
+/** 变量 + 它出现在哪几份正文里 */
+export interface MergedTemplateVariable extends TemplateVariable {
+  /** 出现在第几份（下标），用于「同名变量要填进两份」这种多模板场景 */
+  sources: number[]
+}
+
+/**
+ * 多份模板的变量并集：同名变量只出现一次、计数累加，并记下来源。
+ * 版本对比就是「一份值填进两份正文」，所以不能把两份正文拼起来再解析——
+ * 那样同一个占位符会被算成「重复出现」。
+ */
+export function mergeTemplateVariables(contents: string[]): MergedTemplateVariable[] {
+  const list: MergedTemplateVariable[] = []
+  contents.forEach((content, index) => {
+    for (const item of parseTemplate(content).variables) {
+      const existing = list.find(entry => entry.name === item.name)
+      if (existing) {
+        existing.count += item.count
+        if (!existing.sources.includes(index)) existing.sources.push(index)
+        continue
+      }
+      list.push({ name: item.name, count: item.count, sources: [index] })
+    }
+  })
+  return list
 }

@@ -1,6 +1,6 @@
 <template>
   <div class="flex h-full flex-col overflow-hidden">
-    <!-- 控制区：模型勾选 = 结果栏；输入框与动作并排，纵向空间留给输出 -->
+    <!-- 控制区：模型勾选 = 结果栏；正文直接当系统提示词，用户消息固定，不再提供温度输入 -->
     <div class="shrink-0 space-y-2 border-b border-border-subtle px-4 py-2">
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span class="shrink-0 text-[10px] text-text-muted">模型</span>
@@ -50,47 +50,80 @@
         </div>
       </div>
 
-      <div class="flex items-start gap-2">
-        <div class="relative min-w-0 flex-1">
-          <textarea
-            v-model="input"
-            rows="2"
-            class="min-h-[56px] w-full resize-none rounded-lg border border-border-subtle bg-input-bg px-3 py-2 pr-8 text-xs leading-5 text-text-primary placeholder:text-text-muted focus:border-cyan-500/50 focus:outline-none"
-            placeholder="用户消息，可留空"
-            :title="INPUT_HINT"
-          />
-          <button
-            class="absolute right-1.5 top-1.5 rounded-md p-1 text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/10"
-            title="放大编辑（适合长输入）"
-            aria-label="放大编辑输入"
-            @click="openEditor"
-          >
-            <Maximize2 :size="12" />
-          </button>
-        </div>
-        <div class="flex w-[150px] shrink-0 flex-col gap-1.5">
-          <div class="flex items-center gap-1.5">
-            <span class="shrink-0 text-[10px] text-text-muted">温度</span>
-            <input
-              v-model.number="temperature"
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
-              class="h-7 w-full rounded-md border border-border-subtle bg-input-bg px-2 text-[11px] text-text-secondary focus:outline-none"
-              title="温度"
-            />
-          </div>
-          <button
-            class="h-7 w-full rounded-md bg-accent-gradient text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-            :disabled="busy || !content.trim() || !selectedModelIds.length"
-            :title="content.trim() ? INPUT_HINT : '当前没有可试跑的正文'"
-            @click="runModels(selectedModelIds)"
-          >
-            {{ busy ? '生成中…' : selectedModelIds.length > 1 ? '对比试跑' : '开始试跑' }}
-          </button>
-        </div>
+      <!-- 变量提示与试跑按钮同一行：试跑不做替换，占位符会原样进系统提示词 -->
+      <div class="flex items-center gap-2">
+        <p
+          v-if="renderedForRun"
+          class="min-w-0 flex-1 truncate text-[10px] text-emerald-600 dark:text-emerald-400"
+          :title="`变量值只用于本次发送，正文里的 ${VARIABLE_EXAMPLE} 没有被替换`"
+        >
+          已按填好的 {{ variableNames.length }} 个变量值发送，正文占位符未改动
+        </p>
+        <p
+          v-else-if="variableNames.length"
+          class="min-w-0 flex-1 truncate text-[10px] text-amber-600 dark:text-amber-400"
+          :title="`${variableNames.join('、')} 会以 ${VARIABLE_EXAMPLE} 原样发送，模型看到的是占位符本身`"
+        >
+          正文含 {{ variableNames.length }} 个变量占位符：{{ variableNames.join('、') }}
+        </p>
+        <p v-else class="min-w-0 flex-1 truncate text-[10px] text-text-muted" :title="SEND_HINT">{{ SEND_HINT }}</p>
+        <button
+          v-if="variableNames.length"
+          class="shrink-0 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-secondary transition-colors hover:text-accent"
+          title="填写变量值；这些值只用于本次试跑，不会改动正文"
+          @click="openVariables"
+        >
+          {{ renderedForRun ? '重新填写' : '填写变量' }}
+        </button>
+        <button
+          v-if="renderedForRun"
+          class="shrink-0 rounded-md border border-border-subtle px-2 py-1 text-[10px] text-text-secondary transition-colors hover:text-text-primary"
+          title="丢掉填写值，改回用带占位符的正文发送"
+          @click="renderedForRun = ''"
+        >
+          重置
+        </button>
+        <button
+          class="flex h-6 shrink-0 items-center gap-1 rounded-md border border-border-subtle px-1.5 text-[10px] text-text-secondary transition-colors hover:text-accent disabled:opacity-40"
+          title="查看本次发送的完整提示词（系统提示词 + 用户消息）"
+          :disabled="!content.trim()"
+          @click="promptOpen = true"
+        >
+          <Eye :size="11" />
+          查看提示词
+        </button>
+        <button
+          class="h-7 shrink-0 rounded-md bg-accent-gradient px-3 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+          :disabled="busy || !content.trim() || !selectedModelIds.length"
+          :title="content.trim() ? SEND_HINT : '当前没有可试跑的正文'"
+          @click="requestRun(selectedModelIds)"
+        >
+          {{ busy ? '生成中…' : selectedModelIds.length > 1 ? '对比试跑' : '开始试跑' }}
+        </button>
       </div>
+
+      <!-- 未填变量的二次确认：允许放行，调试模板本身也是正当用途 -->
+      <div
+        v-if="pendingRun.length"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1.5"
+      >
+        <p class="min-w-0 flex-1 text-[10px] leading-4 text-amber-600 dark:text-amber-400">
+          这版正文还有 {{ variableNames.length }} 个变量没填值，模型会把 {{ VARIABLE_EXAMPLE }} 当成字面文本，可能追问「请提供内容」或自行编造。
+        </p>
+        <button
+          class="shrink-0 rounded-md border border-border-subtle px-2 py-0.5 text-[10px] text-text-secondary hover:text-text-primary"
+          @click="openVariables"
+        >
+          先去填写
+        </button>
+        <button
+          class="shrink-0 rounded-md bg-accent-gradient px-2 py-0.5 text-[10px] font-medium text-white hover:opacity-90"
+          @click="confirmRun"
+        >
+          仍然发送
+        </button>
+      </div>
+
       <p v-if="error" class="truncate text-[10px] text-rose-500">{{ error }}</p>
     </div>
 
@@ -107,7 +140,7 @@
             <span
               v-if="panel.source === 'history'"
               class="shrink-0 rounded px-1 text-[10px] text-text-muted"
-              :title="`历史记录：${timeLabel(panel.at)} · 输入：${panel.input || '（空）'}`"
+              :title="`历史记录：${timeLabel(panel.at)}`"
             >
               历史 {{ timeLabel(panel.at) }}
             </span>
@@ -130,7 +163,7 @@
               class="shrink-0 rounded p-0.5 text-text-muted transition-colors hover:text-accent disabled:opacity-40"
               :title="`用这个模型重新跑一次${canRecord ? '，结果记入试跑历史' : ''}`"
               :disabled="busy || !content.trim()"
-              @click="runModels([panel.modelId])"
+              @click="requestRun([panel.modelId])"
             >
               <RefreshCw :size="11" :class="panel.running ? 'animate-spin' : ''" />
             </button>
@@ -148,7 +181,7 @@
               v-if="!panel.running"
               class="rounded-md border border-border-subtle px-2 py-0.5 text-[10px] text-text-secondary transition-colors hover:text-accent disabled:opacity-40"
               :disabled="busy || !content.trim()"
-              @click="runModels([panel.modelId])"
+              @click="requestRun([panel.modelId])"
             >
               试跑这个模型
             </button>
@@ -188,12 +221,12 @@
             :key="run.id"
             class="flex w-full items-center gap-1.5 border-b border-border-subtle px-2 py-1 text-left last:border-b-0 hover:bg-black/5 dark:hover:bg-white/5"
             :class="isPinned(run) ? 'bg-cyan-500/5' : ''"
-            :title="`输入：${run.input || '（空）'}`"
+            :title="`${store.versionLabel(run.versionId)} · ${modelName(run.modelId)} · ${timeLabel(run.createdAt)}`"
             @click="pinRun(run)"
           >
             <span class="shrink-0 text-[10px] text-text-muted">{{ store.versionLabel(run.versionId) }}</span>
             <span class="shrink-0 text-[10px] text-text-secondary">{{ modelName(run.modelId) }}</span>
-            <span class="min-w-0 flex-1 truncate text-[10px] text-text-muted">{{ run.input || '（空输入）' }}</span>
+            <span class="min-w-0 flex-1 truncate text-[10px] text-text-muted">{{ run.output.slice(0, 60) || '（无输出）' }}</span>
             <span class="shrink-0 text-[10px] text-text-muted">{{ timeLabel(run.createdAt) }}</span>
             <span class="shrink-0 text-[10px] text-text-muted">{{ (run.durationMs / 1000).toFixed(1) }}s</span>
           </button>
@@ -201,53 +234,31 @@
       </section>
     </div>
 
-    <!-- 放大编辑：只放大输入框，不改任何口径 -->
-    <Teleport to="body">
-      <div
-        v-if="editorOpen"
-        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
-        @click.self="editorOpen = false"
-      >
-        <section
-          role="dialog"
-          aria-modal="true"
-          class="flex h-[min(640px,calc(100vh-3rem))] w-[min(900px,100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-white shadow-2xl dark:bg-[#111827]"
-        >
-          <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-2.5">
-            <div>
-              <h2 class="text-sm font-semibold text-text-primary">编辑用户消息</h2>
-              <p class="mt-0.5 text-[11px] text-text-muted">{{ INPUT_HINT }}</p>
-            </div>
-            <button class="rounded-md p-1 text-text-muted hover:text-text-primary" title="关闭" @click="editorOpen = false">
-              <X :size="16" />
-            </button>
-          </header>
-          <textarea
-            v-model="editorDraft"
-            class="min-h-0 flex-1 resize-none bg-app-bg px-4 py-3 font-mono text-[12px] leading-6 text-text-primary placeholder:text-text-muted focus:outline-none"
-            placeholder="用户消息，可留空"
-            spellcheck="false"
-          />
-          <footer class="flex shrink-0 items-center justify-between border-t border-border-subtle px-4 py-2.5">
-            <span class="text-[11px] text-text-muted">{{ editorDraft.trim().length }} 字</span>
-            <div class="flex items-center gap-2">
-              <button
-                class="rounded-md border border-border-subtle px-3 py-1 text-xs text-text-secondary hover:text-text-primary"
-                @click="editorOpen = false"
-              >
-                取消
-              </button>
-              <button
-                class="rounded-md bg-accent-gradient px-3 py-1 text-xs font-medium text-white hover:opacity-90"
-                @click="commitEditor"
-              >
-                完成
-              </button>
-            </div>
-          </footer>
-        </section>
-      </div>
-    </Teleport>
+    <!-- 变量填写：结果只用于本次试跑，不写回正文（否则模板里的占位符会被值永久替换） -->
+    <VariableDialog
+      v-if="variableOpen"
+      :content="content"
+      apply-label="仅填入"
+      run-label="填好并试跑"
+      hint="变量值只用于本次试跑，不会改动正文里的占位符"
+      @close="variableOpen = false"
+      @apply="applyVariables"
+      @apply-and-run="applyVariablesAndRun"
+    />
+
+    <!-- 发送内容预览：无变量时也能看，正文就是全部输入 -->
+    <RunPromptDialog
+      v-if="promptOpen"
+      :system="systemPrompt"
+      :user="EMPTY_INPUT"
+      :models="selectedModelNames"
+      :note="promptNote"
+      :run-label="selectedModelIds.length > 1 ? '对比试跑' : '开始试跑'"
+      :can-run="Boolean(content.trim()) && selectedModelIds.length > 0"
+      :busy="busy"
+      @close="promptOpen = false"
+      @run="runFromPromptPreview"
+    />
   </div>
 </template>
 
@@ -255,23 +266,32 @@
 /**
  * 试跑面板：把传入的正文当系统提示词，真实调用模型。
  *
- * 交互口径（2026-11-05 重做，替代原来的「底部最近试跑 + 勾选两条对比」）：
+ * 交互口径（2026-11-05 重做，2026-11-06 精简）：
  * - **勾选模型 = 结果栏**，最多 `MAX_MODELS` 个；打开时优先勾选「该版本已有试跑记录」的模型，
  *   于是「看上次跑了什么」与「重新跑」共用同一个界面。
  * - 每栏取数优先级：本次结果 > 该版本该模型的最近一次记录（`载入最近试跑` 打开时）> 空态。
  * - 跨记录/跨版本的对比交给「版本对比」弹窗，这里不再做第二次对比机制。
  * - 历史记录收进「历史」开关，点一条即载入对应模型栏，跨版本时栏底给「采用该版本」。
+ * - 不再提供温度与用户消息输入：温度默认（不传），用户消息固定为 `EMPTY_INPUT`，
+ *   试跑只比较「正文（系统提示词）」本身，少两个会让人误以为影响结果的旋钮。
+ * - 正文含 `{{变量}}` 时不做替换（试跑不是运行时），面板给提示 + 发送前二次确认，
+ *   想填值走「填写变量」，写回正文后再跑。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Check, Copy, Maximize2, RefreshCw, X } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Check, Copy, Eye, RefreshCw, X } from 'lucide-vue-next'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { llmService } from '@/modules/comic/services/llmService'
 import { latestRunFor, pickDefaultRunModels } from '../services/promptRunCompare'
+import { parseTemplate } from '../services/promptTemplate'
+import VariableDialog from './VariableDialog.vue'
+import RunPromptDialog from './RunPromptDialog.vue'
 import type { PromptRun } from '../types'
 
 const MAX_MODELS = 2
-const INPUT_HINT = '留空则发送「请按提示词要求开始。」'
+/** 用户消息固定发这一句：提示词正文已经承担了全部要求，这里只需要一个触发语 */
 const EMPTY_INPUT = '请按提示词要求开始。'
+const SEND_HINT = `正文会作为系统提示词发送，用户消息固定为「${EMPTY_INPUT}」`
+const VARIABLE_EXAMPLE = '{{变量}}'
 
 const props = defineProps<{
   content: string
@@ -293,12 +313,9 @@ interface PanelOutput {
   durationMs: number
   source: 'live' | 'history'
   at: number
-  input: string
   versionId?: string
 }
 
-const input = ref('')
-const temperature = ref(0.7)
 const selectedModelIds = ref<string[]>([])
 const outputs = ref<Record<string, PanelOutput>>({})
 const runningIds = ref<string[]>([])
@@ -306,10 +323,37 @@ const error = ref('')
 const copiedId = ref('')
 const showHistory = ref(false)
 const useRecent = ref(true)
-const editorOpen = ref(false)
-const editorDraft = ref('')
+const variableOpen = ref(false)
+/** 发送内容预览（系统提示词 + 固定用户消息） */
+const promptOpen = ref(false)
+/** 已发起、但正文还带未填变量，等用户确认「仍然发送」的那一批模型 */
+const pendingRun = ref<string[]>([])
+/** 本次试跑用的渲染结果（变量已填）；空字符串表示直接用正文 */
+const renderedForRun = ref('')
+
+/** 正文里的变量名（同名只留一次），用于提示与发送前确认 */
+const variableNames = computed(() => [...new Set(parseTemplate(props.content).variables.map(item => item.name).filter(Boolean))])
+/** 实际发给模型的系统提示词：填过变量就用渲染结果，否则用正文 */
+const systemPrompt = computed(() => renderedForRun.value || props.content)
+/** 还带着占位符才会触发确认；填过变量就不再拦 */
+const hasUnfilledVariables = computed(() => variableNames.value.length > 0 && !renderedForRun.value)
 
 const busy = computed(() => runningIds.value.length > 0)
+
+/** 本次会调用的模型名，预览弹窗顶部列出 */
+const selectedModelNames = computed(() =>
+  selectedModelIds.value.map(id => modelName(id)),
+)
+/** 预览弹窗顶部说明：说清「有没有变量、值从哪来」，无变量时明确不需要额外输入 */
+const promptNote = computed(() => {
+  if (!variableNames.value.length) {
+    return '正文没有变量，整段直接作为系统提示词发送，不需要另外输入内容'
+  }
+  if (renderedForRun.value) {
+    return `已按填好的 ${variableNames.value.length} 个变量值渲染发送，值只用于本次，正文占位符没有改动`
+  }
+  return `正文还有 ${variableNames.value.length} 个占位符没填，会原样发送（模型看到的是 ${VARIABLE_EXAMPLE} 本身）`
+})
 const canUseHistory = computed(() => Boolean(props.projectId && props.versionId))
 const canRecord = computed(() => Boolean(props.projectId && props.versionId))
 
@@ -337,6 +381,11 @@ watch(
   { immediate: true },
 )
 
+/** 正文改过之后，之前填的变量值不再对应这份正文，直接作废 */
+watch(() => props.content, () => {
+  renderedForRun.value = ''
+})
+
 /** 关掉「载入最近试跑」时把已载入的历史清掉，只留本次输出 */
 watch(useRecent, on => {
   if (on) return
@@ -357,7 +406,6 @@ interface PanelView {
   /** null = 这一栏还没有任何输出，不要给它贴「本次」标签 */
   source: 'live' | 'history' | null
   at: number
-  input: string
   versionId?: string
   running: boolean
 }
@@ -381,7 +429,6 @@ const panels = computed<PanelView[]>(() =>
           durationMs: run.durationMs,
           source: 'history' as const,
           at: run.createdAt,
-          input: run.input,
           versionId: run.versionId,
           running,
         }
@@ -395,7 +442,6 @@ const panels = computed<PanelView[]>(() =>
       durationMs: 0,
       source: null,
       at: 0,
-      input: '',
       running,
     }
   }),
@@ -435,7 +481,6 @@ function pinRun(run: PromptRun): void {
       durationMs: run.durationMs,
       source: 'history',
       at: run.createdAt,
-      input: run.input,
       versionId: run.versionId,
     },
   }
@@ -454,11 +499,53 @@ async function copyOutput(panel: PanelView): Promise<void> {
   }
 }
 
+/** 正文带未填变量时先攒着，等用户确认；确认过或本来就没变量才真跑 */
+function requestRun(ids: readonly string[]): void {
+  if (busy.value || !props.content.trim() || !ids.length) return
+  if (hasUnfilledVariables.value) {
+    pendingRun.value = [...ids]
+    return
+  }
+  void runModels(ids)
+}
+
+/** 确认「仍然发送」：带着占位符直接跑，用于调试模板本身 */
+function confirmRun(): void {
+  const ids = pendingRun.value
+  pendingRun.value = []
+  if (ids.length) void runModels(ids)
+}
+
+/** 打开变量填写；填完写回正文后，这里就没有占位符了 */
+function openVariables(): void {
+  pendingRun.value = []
+  variableOpen.value = true
+}
+
+/** 在预览弹窗里直接发车：先关弹窗，再走与「开始试跑」同一条 requestRun（含未填变量确认） */
+function runFromPromptPreview(): void {
+  promptOpen.value = false
+  requestRun(selectedModelIds.value)
+}
+
+/** 变量值渲染成的完整正文只用于本次发送，正文里的占位符保持不动 */
+function applyVariables(text: string): void {
+  renderedForRun.value = text
+  pendingRun.value = []
+}
+
+/** 填完直接发车：先装填渲染结果，再走与「开始试跑」同一条 requestRun（含未填变量确认） */
+function applyVariablesAndRun(text: string): void {
+  renderedForRun.value = text
+  pendingRun.value = []
+  variableOpen.value = false
+  requestRun(selectedModelIds.value)
+}
+
 /** 逐个模型调用；结果独立流式写入各自的栏 */
 async function runModels(ids: readonly string[]): Promise<void> {
   const models = store.models.filter(model => ids.includes(model.id))
   if (!models.length || !props.content.trim() || busy.value) return
-  const runInput = input.value.trim()
   error.value = ''
   const next = { ...outputs.value }
   for (const model of models) {
@@ -468,7 +555,6 @@ async function runModels(ids: readonly string[]): Promise<void> {
       durationMs: 0,
       source: 'live',
       at: Date.now(),
-      input: runInput,
       versionId: props.versionId,
     }
   }
@@ -482,9 +568,8 @@ async function runModels(ids: readonly string[]): Promise<void> {
         try {
           const response = await llmService.call({
             modelConfig: model,
-            systemPrompt: props.content,
-            userMessage: runInput || EMPTY_INPUT,
-            temperature: temperature.value,
+            systemPrompt: systemPrompt.value,
+            userMessage: EMPTY_INPUT,
             onChunk: text => {
               outputs.value[model.id].output += text
             },
@@ -500,8 +585,8 @@ async function runModels(ids: readonly string[]): Promise<void> {
               projectId: props.projectId,
               versionId: props.versionId,
               modelId: model.id,
-              params: { temperature: temperature.value },
-              input: runInput,
+              params: {},
+              input: '',
               output: outputs.value[model.id].output,
               durationMs: outputs.value[model.id].durationMs,
             })
@@ -516,25 +601,4 @@ async function runModels(ids: readonly string[]): Promise<void> {
     runningIds.value = runningIds.value.filter(id => !models.some(model => model.id === id))
   }
 }
-
-function openEditor(): void {
-  editorDraft.value = input.value
-  editorOpen.value = true
-}
-
-function commitEditor(): void {
-  input.value = editorDraft.value
-  editorOpen.value = false
-}
-
-/** 弹窗级 Esc：编辑态只关编辑层，别把整个试跑弹窗带走 */
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !editorOpen.value) return
-  // 捕获阶段先拦下，外层弹窗的 Esc 关闭监听不会跟着触发
-  event.stopImmediatePropagation()
-  editorOpen.value = false
-}
-
-onMounted(() => window.addEventListener('keydown', onKeydown, true))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true))
 </script>
