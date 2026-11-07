@@ -232,9 +232,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
 
   // 2026-10-05：对齐上游 novel-to-manga 技能暴露的三类缺口
   //（世界观画面硬规则 / 代称角色待确认 / 伏笔与关键道具）
-  it('原文分析模板：补齐世界观硬规则、代称角色待确认、伏笔与关键道具三类小节', () => {
+  it('原文分析模板：补齐画面硬约束、代称角色待确认、伏笔与关键道具三类小节', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('且会约束画面内容的世界观设定与硬规则');
+    expect(content).toContain('会跨格跨页约束画面的视觉规则');
     expect(content).toContain('身份尚未被原文点名');
     expect(content).toContain('埋设或回收');
     expect(content).toContain('重要性（主要／次要／群演）');
@@ -243,10 +243,25 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(content).toContain('单独标注「存疑」');
     // 格式段的小节清单必须与正文同步（改规则两处都要改）
     const format = outputFormatSpec('analysis');
-    expect(format).toContain('## 世界观与画面硬规则');
+    expect(format).toContain('## 画面硬约束');
     expect(format).toContain('## 待确认角色');
     expect(format).toContain('## 剧情重点');
     expect(format).toContain('没有内容的小节整节省略');
+  });
+
+  // 2026-11-07：用户质疑「逐章分析写不出全书世界观」——结论是措辞诱导，
+  // 节必须收窄成「本章看得见的硬约束」，并把「只看得到本章」写进边界。
+  it('原文分析模板：画面硬约束只收本章可验证的，全书世界观不归本环节', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    expect(content).toContain('只写**本章原文里看得见**的约束');
+    expect(content).toContain('全书的世界观设定不归这个环节管');
+    // 上下文边界：模型默认以为自己在通读全书，不写这句就会拿常识补位
+    expect(content).toContain('你只拿得到**本章原文**');
+    expect(content).toContain('没有前序章节、没有后文、没有全书设定集与人物小传');
+    expect(content).toContain('只靠「这类故事通常会有」推出来的内容，一律不得当作事实');
+    // 旧的「世界观设定与硬规则」措辞必须彻底消失，否则模型又会去编全书设定
+    expect(content).not.toContain('世界观设定与硬规则');
+    expect(outputFormatSpec('analysis')).not.toContain('## 世界观与画面硬规则');
   });
 
   // 2026-11-07：用户重新规划分析维度（8 项 + A 必须保留 / B 原文未交代）
@@ -317,7 +332,7 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       '道具',
       '关键对白',
       '可入画的视觉信息',
-      '世界观与画面硬规则',
+      '画面硬约束',
       '原文未交代',
       '剧情重点',
       '原著必须保留',
