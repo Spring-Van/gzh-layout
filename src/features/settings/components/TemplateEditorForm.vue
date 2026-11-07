@@ -101,7 +101,29 @@
     </div>
 
     <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-border-subtle bg-surface px-6 py-3">
-      <div class="min-w-0" />
+      <!-- 带进提示词工作台：内容取当前表单（含未保存编辑），两个动作共用一次交接 -->
+      <div class="flex min-w-0 items-center gap-2">
+        <button
+          type="button"
+          class="secondary-button h-8 px-3 text-xs"
+          :disabled="!canSendToStudio"
+          title="在提示词工作台以本模板为底稿生成：内容预填进对话输入框，点发送即开始"
+          @click="sendToStudio('generate')"
+        >
+          <Sparkles class="h-3.5 w-3.5 shrink-0" />
+          去生成
+        </button>
+        <button
+          type="button"
+          class="secondary-button h-8 px-3 text-xs"
+          :disabled="!canSendToStudio"
+          title="在提示词工作台把本模板作为原文优化：内容进优化原文位，填一句优化要求即可跑"
+          @click="sendToStudio('optimize')"
+        >
+          <Wand2 class="h-3.5 w-3.5 shrink-0" />
+          代入优化
+        </button>
+      </div>
       <div class="flex shrink-0 items-center gap-2">
         <button
           type="button"
@@ -171,7 +193,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { BookOpen, Maximize, X } from 'lucide-vue-next';
+import { useRouter } from 'vue-router';
+import { BookOpen, Maximize, Sparkles, Wand2, X } from 'lucide-vue-next';
 import {
   RECOMMENDED_TEMPLATES,
   findUnknownVariables,
@@ -181,6 +204,10 @@ import {
 import { supportsTemplateGuide } from '@comic/services/templateParseGuide';
 import { templateTypeGroups, templateTypeLabel, templateTypeMeta } from '@comic/services/templateTypeMeta';
 import type { PromptTemplate, TemplateType } from '@comic/types';
+import {
+  writeTemplateHandoff,
+  type PromptStudioHandoffAction,
+} from '../../prompt-studio/services/promptStudioHandoff';
 import SettingsFieldInput from './SettingsFieldInput.vue';
 import TemplateParseGuideDialog from './TemplateParseGuideDialog.vue';
 
@@ -360,6 +387,29 @@ function resetForm() {
 function submit() {
   if (!canSave.value) return;
   emit('save', { ...form.value });
+}
+
+// ========== 带进提示词工作台 ==========
+
+const router = useRouter();
+
+/** 内容为空不给带：两个动作都依赖一段真实的模板内容 */
+const canSendToStudio = computed(() => form.value.content.trim().length > 0);
+
+/**
+ * 带进工作台：去生成 = 模板预填进对话底稿；代入优化 = 模板进优化原文位。
+ * 内容取**当前表单**（含未保存的编辑），所见即所带，不存在「改了没保存就丢」的歧义；
+ * 先把旧英文占位符归一化成中文变量，工作台里才能被正确识别与校验。
+ */
+function sendToStudio(action: PromptStudioHandoffAction) {
+  const content = form.value.content.trim();
+  if (!content) return;
+  writeTemplateHandoff({
+    action,
+    title: form.value.name.trim() || '未命名模板',
+    content: normalizeTemplateVariables(content, form.value.type),
+  });
+  void router.push('/prompt-studio');
 }
 </script>
 

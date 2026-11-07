@@ -226,7 +226,8 @@ const emit = defineEmits<{
   append: [chunk: string]
   settled: [content: string]
   analysis: [analysis: RequirementAnalysis]
-  'reset-stages': []
+  /** 已完成的会话上发起的新一轮对话；宿主新开会话承接，旧会话原样保留 */
+  newConversation: [payload: { text: string; files?: Attachment[] }]
 }>()
 
 const store = usePromptStudioStore()
@@ -369,16 +370,6 @@ function restoreMessages(items: StudioChatMessage[], wasCompleted: boolean): voi
   scheduleScroll()
 }
 
-/** 新对话：清空消息与右侧阶段数据，回到首条需求状态 */
-function resetConversation(): void {
-  if (busy.value || props.externalBusy) return
-  messages.value = []
-  completed.value = false
-  round.value = 0
-  error.value = ''
-  emit('reset-stages')
-}
-
 /** 复制文本；Electron 下 clipboard API 不可用时退回 execCommand */
 async function writeClipboard(text: string): Promise<void> {
   try {
@@ -494,7 +485,18 @@ function handleComposerKeydown(event: KeyboardEvent): void {
 async function handleSend(): Promise<void> {
   if (!canSend.value || !model.value) return
   const text = draft.value.trim()
-  if (completed.value) resetConversation()
+  if (completed.value) {
+    /**
+     * 已完成的会话不再原地清空重开——那会把当前会话的对话与各阶段产物直接抹掉
+     * （800ms 后的快照落盘覆盖同一条会话，无法恢复）。交给宿主新开一条会话承接，
+     * 旧会话连同对话记录、右侧正文原样保留，可随时切回查看。
+     */
+    emit('newConversation', {
+      text,
+      files: attachments.value.length ? attachments.value.map(item => ({ ...item })) : undefined,
+    })
+    return
+  }
   draft.value = ''
   error.value = ''
   pushMessage({ role: 'user', text, files: attachments.value.length || undefined })
@@ -851,9 +853,15 @@ async function regenerateWithFeedback(key: ResultStageKey, feedback: string): Pr
 }
 
 /** 失败回滚：把用户刚发的内容放回输入框，方便直接重试 */
-function restore(text: string | null): void {
+function restore(text: string | null, files?: Attachment[]): void {
   if (!text) return
   draft.value = text
+  if (files?.length) attachments.value = [...files]
+}
+
+/** 宿主在新会话里代发这条消息：prefill 之后调用 */
+function sendDraft(): void {
+  void handleSend()
 }
 
 defineExpose({
@@ -863,6 +871,10 @@ defineExpose({
   regenerateWithFeedback,
   snapshotMessages,
   restoreMessages,
+  /** 预填对话输入框：设置页模板「去生成」时用它把模板内容放进底稿输入框 */
+  restore,
+  /** 宿主代发当前输入框内容（配合 newConversation 流程） */
+  sendDraft,
   messages,
   completed,
   busy,

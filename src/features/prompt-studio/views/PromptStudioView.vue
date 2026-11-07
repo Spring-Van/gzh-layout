@@ -65,7 +65,7 @@
           @append="handleGenerateAppend"
           @settled="handleGenerateSettled"
           @analysis="lastAnalysis = $event"
-          @reset-stages="handleResetStages"
+          @new-conversation="handleNewConversation"
         />
         <OptimizePanel
           ref="optimizeRef"
@@ -228,9 +228,10 @@
  * 提示词工作台：顶部「生成 / 优化 / 广场」三段切换；
  * 生成与优化共用左右两栏，广场直接铺满内容区。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { applyOptimizeChanges, generateSessionTitle } from '../services/promptStudioService'
+import { readTemplateHandoff } from '../services/promptStudioHandoff'
 import { detectPromptDomain } from '../services/promptDomain'
 import {
   clearRunningStageStatus,
@@ -574,11 +575,70 @@ async function switchMode(next: StudioMode): Promise<void> {
   if (next !== 'square') await enterMode(next)
 }
 
+/**
+ * 设置页模板带入：新开对应模式的会话，把模板内容作为底稿。
+ * - 去生成：模板内容预填进左侧对话输入框，点发送即以它为需求底稿走生成管线；
+ * - 代入优化：模板内容进优化模式的原文位（右侧 source，落在「优化结果」页签），
+ *   用户填一句优化要求即可跑。
+ * handoff 读走即清（见 promptStudioHandoff.ts），失败或为空按正常入口进入。
+ *
+ * 🔴 幂等与时机：工作台是 keep-alive 缓存的 Tab 实例，从设置页跳过来时通常只是
+ * 「激活」而不是重新挂载，所以这里同时被 onMounted 和 onActivated 调用；
+ * 「读走即清」保证两个入口不会重复消费。store 未加载完或请求在跑时不消费，
+ * handoff 留在 sessionStorage 里等下一次激活，避免被白读掉。
+ */
+async function applyTemplateHandoff(): Promise<void> {
+  if (!store.loaded || generationBusy.value) return
+  const handoff = readTemplateHandoff()
+  if (!handoff) return
+  /** 激活路径上可能带着上一条会话的未保存编辑，切换前先落盘 */
+  if (mode.value !== 'square') flushSession()
+  mode.value = handoff.action
+  const session = store.createSession(handoff.action)
+  session.title = handoff.title
+  /** 用模板名当标题且不再被自动命名覆盖 */
+  session.titleEdited = true
+  session.draftContent = handoff.content
+  session.draftTitle = handoff.title
+  session.draftOrigin = 'imported'
+  /**
+   * 优化模式默认停在「优化结果」页签：模板原文就显示在那里（由 draftContent 承载），
+   * 用户一眼能看到带过来的内容，再去左侧填一句优化要求。
+   * 落在默认的「质量分析」页签时 payload 还是空的，右侧一片空态，会以为没带过来。
+   */
+  if (handoff.action === 'optimize') session.optimizeStage = 'final'
+  store.saveSession(session)
+  /** 清掉可能残留的上一条会话优化产物，右侧回到「待分析」 */
+  optimizePayload.value = null
+  optimizeStage.value = 'analysis'
+  await restoreSession(session)
+  if (handoff.action === 'generate') {
+    /** 模板内容预填进对话输入框：点发送即以它为底稿开始生成 */
+    generateRef.value?.restore(handoff.content)
+  }
+  /**
+   * 🔴 优化模式**不能**沿用广场那套「三个页签先留空」（blankOptimizeContent = true）。
+   * 广场载入的是一版成品、原文被放进左侧反馈框，右侧本来就该空；
+   * 而模板带进来时原文只有 draftContent 一个落点，留空等于什么都没带过来
+   * （用户实报：点「代入优化」跳过去，输入框是空的）。
+   */
+}
+
 onMounted(async () => {
   await store.load()
   const initial = store.activeSession?.mode ?? 'generate'
   mode.value = initial
   await enterMode(initial)
+  /** 设置页「去生成 / 代入优化」的模板交接：有就消费掉，没有按正常入口进入 */
+  await applyTemplateHandoff()
+})
+
+/**
+ * keep-alive 激活（从设置页跳回已缓存的 Tab，或切 Tab 回来）时再消费一次；
+ * 没有交接时 readTemplateHandoff 返回 null，纯空转。
+ */
+onActivated(() => {
+  void applyTemplateHandoff()
 })
 
 /** 节流保存会话快照，避免流式输出时频繁写盘 */
@@ -677,10 +737,16 @@ function handleGenerateSettled(content: string): void {
   draftOrigin.value = 'generated'
 }
 
-/** 新一轮对话开始：清空右侧所有阶段页签 */
-function handleResetStages(): void {
-  Object.assign(stages, createGenerateStages())
-  resultStage.value = 'report'
+/**
+ * 已完成的会话上再发消息：旧会话原样保留（对话、阶段产物、右侧正文都不动），
+ * 新开一条会话承接这轮对话并自动代发，避免原地清空把对话抹掉。
+ */
+async function handleNewConversation(payload: { text: string; files?: Array<{ name: string; content: string }> }): Promise<void> {
+  if (generationBusy.value || mode.value === 'square') return
+  flushSession()
+  await restoreSession(store.createSession(mode.value))
+  generateRef.value?.restore(payload.text, payload.files)
+  generateRef.value?.sendDraft()
 }
 
 /** 右侧「重新生成」：只重跑当前阶段（含最终稿） */
@@ -818,7 +884,7 @@ function handleOptimizeResult(payload: OptimizePayload): void {
   // 分析完成 → 先停到建议页签
   optimizeStage.value = 'advice'
   // 自动应用改动生成结果预览，并进入最后一个页签；保存仍需手动确认
-  const { content, applied } = applyOptimizeChanges(payload.source, payload.result.changes)
+  const { content, applied } = applyOptimizeChanges(payload.source, payload.result)
   if (applied) {
     draftContent.value = content
     draftOrigin.value = 'optimized'
@@ -838,7 +904,7 @@ function handleBackToFinal(): void {
 function handleApplyCurrent(): void {
   const payload = optimizePayload.value
   if (!payload) return
-  const { content, applied } = applyOptimizeChanges(payload.source, payload.result.changes)
+  const { content, applied } = applyOptimizeChanges(payload.source, payload.result)
   if (!applied) return
   draftContent.value = content
   draftOrigin.value = 'optimized'

@@ -489,12 +489,15 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     persist()
   }
 
-  /** 按模块取会话，最近更新的排前面 */
+  /**
+   * 按模块取会话，固定按新建时间倒序。
+   * 不能按 updatedAt 排：会话一有写入就跳到顶部，切换时整列上移下移，视觉上非常跳。
+   */
   function sessionsFor(mode: 'generate' | 'optimize'): StudioSession[] {
     return sessions.value
       .filter(item => item.mode === mode)
       .slice()
-      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .sort((a, b) => b.createdAt - a.createdAt)
   }
 
   /** 新建空白会话；生成与优化各自独立 */
