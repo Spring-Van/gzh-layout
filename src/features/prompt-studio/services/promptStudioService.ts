@@ -14,6 +14,8 @@ import {
 } from '../rules'
 import type {
   FrameworkKey,
+  OptimizeMode,
+  OptimizeSeverity,
   PromptDomain,
   PromptOptimizeResult,
   PromptReview,
@@ -254,7 +256,7 @@ export async function guideTurn(
   const systemPrompt = [
     composeSystem(settings.system, settings.guidance),
     extraContext.trim() ? `可用参考资料：\n${extraContext.trim()}` : '',
-    `当前轮次：第 ${round} 轮用户回答（安全上限 8 轮；请按提问计划推进，先判断哪些维度已在对话中覆盖，再由你决定是否收尾）`,
+    `当前轮次：第 ${round} 轮用户回答（4 轮问完、6 轮硬上限；先判断哪些信息已在对话中覆盖，再决定是否收尾）`,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -425,13 +427,19 @@ export async function applyAdvice(
 
 /** 评分维度默认权重；模型漏项时用它们补齐，保证总分口径一致 */
 const REVIEW_DIMENSIONS = [
-  { label: '目标与完成', max: 20 },
-  { label: '输入与背景', max: 15 },
-  { label: '方法与流程', max: 20 },
-  { label: '工具与证据', max: 10 },
-  { label: '约束与边界', max: 15 },
-  { label: '输出与验证', max: 20 },
+  { label: 'D1 目标与完成', max: 20 },
+  { label: 'D2 输入与背景', max: 15 },
+  { label: 'D3 方法与执行', max: 20 },
+  { label: 'D4 取舍与边界', max: 15 },
+  { label: 'D5 表达与验收', max: 20 },
+  { label: 'D6 事实与来源', max: 10 },
 ] as const
+
+/** 维度名比较时忽略空白与全角空格，避免「D1目标」与「D1 目标」互相认不出 */
+function sameDimensionLabel(raw: string, expected: string): boolean {
+  const normalize = (text: string) => text.replace(/[\s\u3000]/g, '')
+  return normalize(raw) === normalize(expected)
+}
 
 /** 把任意值收敛成 0..max 的整数分数 */
 function normalizeScore(value: unknown, max: number): number {
@@ -474,10 +482,9 @@ export async function reviewPrompt(
     ? raw.items.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
     : []
 
-  const items: PromptReview['items'] = REVIEW_DIMENSIONS.map(dimension => {
+  const items: PromptReview['items'] = REVIEW_DIMENSIONS.map((dimension, index) => {
     const matched =
-      rawItems.find(item => toText(item.label).replace(/\s/g, '') === dimension.label) ??
-      rawItems[REVIEW_DIMENSIONS.findIndex(entry => entry.label === dimension.label)]
+      rawItems.find(item => sameDimensionLabel(toText(item.label), dimension.label)) ?? rawItems[index]
     return {
       label: dimension.label,
       max: dimension.max,
@@ -532,7 +539,7 @@ function filterApplicableChanges(content: string, result: PromptOptimizeResult):
   }
 }
 
-/** 优化提示词：只做能精确落地的增量改动 */
+/** 优化提示词：先定性（patch / rebuild），再给出可落地的改动 */
 export async function optimizePrompt(
   model: ModelConfig,
   content: string,
@@ -543,48 +550,75 @@ export async function optimizePrompt(
   const result = await callJson(model, composeSystem(settings.system, settings.optimize), userMessage)
   if (!result.success) return result
   const raw = result.data as Record<string, unknown>
+
+  const changes: PromptOptimizeResult['changes'] = Array.isArray(raw.changes)
+    ? raw.changes
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map(item => ({
+          diagnosisId: toText(item.diagnosisId),
+          segment: toText(item.segment),
+          before: toText(item.before),
+          after: toText(item.after),
+          reason: toText(item.reason),
+          severity: normalizeSeverity(item.severity),
+        }))
+        .filter(change => change.before && change.after)
+    : []
+
+  const rebuildText = toText(raw.rebuild).trim()
+  /**
+   * mode 以模型判断为准，但要能自愈：
+   * 模型常把整篇新稿塞进 rebuild 却忘了写 mode，或写了 rebuild 却没给正文。
+   * 缺正文就退回 patch（片段改动仍可用）；有正文但没写 mode 时按 rebuild 处理。
+   */
+  const wantsRebuild = raw.mode === 'rebuild' || (Boolean(rebuildText) && !changes.length)
+  const mode: OptimizeMode = wantsRebuild && rebuildText ? 'rebuild' : 'patch'
+
   const normalized: PromptOptimizeResult = {
+    mode,
+    summary: toText(raw.summary),
     diagnosis: Array.isArray(raw.diagnosis)
       ? raw.diagnosis
           .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
           .map(item => ({
+            id: toText(item.id),
             segment: toText(item.segment),
             type: toText(item.type),
             issue: toText(item.issue),
+            severity: normalizeSeverity(item.severity),
             evidence: toText(item.evidence),
           }))
       : [],
-    changes: Array.isArray(raw.changes)
-      ? raw.changes
-          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-          .map(item => ({
-            segment: toText(item.segment),
-            before: toText(item.before),
-            after: toText(item.after),
-            reason: toText(item.reason),
-          }))
-          .filter(change => change.before && change.after)
-      : [],
+    rebuild: mode === 'rebuild' ? rebuildText : null,
+    // rebuild 模式下以整篇正文为准，片段改动不再参与应用
+    changes: mode === 'rebuild' ? [] : changes,
     untouched: toText(raw.untouched),
     outOfScope: toStringArray(raw.outOfScope),
   }
-  return { success: true, data: filterApplicableChanges(content, normalized) }
+  return { success: true, data: mode === 'rebuild' ? normalized : filterApplicableChanges(content, normalized) }
+}
+
+/** 归一化紧急度；模型乱写时按 medium 处理 */
+function normalizeSeverity(value: unknown): OptimizeSeverity {
+  return value === 'high' || value === 'low' || value === 'medium' ? value : 'medium'
 }
 
 /**
- * 把优化片段应用到原文。
- * @returns 新内容与实际替换成功的条数；未匹配的片段会原样保留
+ * 把优化结果写回原文。
+ * @returns 新内容、实际生效的改动条数，以及是否整篇重写
  */
 export function applyOptimizeChanges(
   content: string,
-  changes: PromptOptimizeResult['changes'],
-): { content: string; applied: number } {
+  result: Pick<PromptOptimizeResult, 'mode' | 'rebuild' | 'changes'>,
+): { content: string; applied: number; rebuilt: boolean } {
+  const rebuild = result.mode === 'rebuild' ? result.rebuild?.trim() : ''
+  if (rebuild) return { content: rebuild, applied: 1, rebuilt: true }
   let next = content
   let applied = 0
-  for (const change of changes) {
+  for (const change of result.changes) {
     if (!change.before || !next.includes(change.before)) continue
     next = next.replace(change.before, change.after)
     applied += 1
   }
-  return { content: next, applied }
+  return { content: next, applied, rebuilt: false }
 }

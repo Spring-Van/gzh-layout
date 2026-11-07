@@ -126,10 +126,29 @@ export function createGenerateStages(): GenerateStages {
   }
 }
 
-/** 优化结果：诊断 + 精确变更 */
+/** 优化手术级别：patch 只改病灶，rebuild 重排结构 */
+export type OptimizeMode = 'patch' | 'rebuild'
+
+/** 问题与改动的紧急度，只用于排序，不影响能否应用 */
+export type OptimizeSeverity = 'high' | 'medium' | 'low'
+
+/** 优化结果：诊断 + 精确变更（或整篇重写） */
 export interface PromptOptimizeResult {
-  diagnosis: Array<{ segment: string; type: string; issue: string; evidence: string }>
-  changes: Array<{ segment: string; before: string; after: string; reason: string }>
+  /** 缺失时按 patch 处理，兼容旧会话快照 */
+  mode?: OptimizeMode
+  /** 一句话说明这次改了什么 */
+  summary?: string
+  diagnosis: Array<{ id?: string; segment: string; type: string; issue: string; severity?: OptimizeSeverity; evidence: string }>
+  /** rebuild 模式的整篇新稿；patch 模式为 null */
+  rebuild?: string | null
+  changes: Array<{
+    diagnosisId?: string
+    segment: string
+    before: string
+    after: string
+    reason: string
+    severity?: OptimizeSeverity
+  }>
   untouched: string
   outOfScope: string[]
 }

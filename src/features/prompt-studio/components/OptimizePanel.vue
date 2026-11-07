@@ -120,7 +120,7 @@ const inputPlaceholder = computed(() =>
 
 /** 输入框里就是原文本身（广场载入的预填）时，用这句当诉求，别把原文重复发一遍 */
 const RAW_OPTIMIZE_REQUEST =
-  '按通用最佳实践整体优化这条提示词：补齐目标、完成定义、约束与执行步骤，保持原意与结构，不要新增角色设定。'
+  '按通用最佳实践整体优化这条提示词：先看执行者在哪一步还得自己拿主意，把缺的判据补上；结构本身不成立时就整体重排，结构可用只改病灶。保持原意，不要新增角色设定。'
 
 const attachmentContext = computed(() =>
   attachments.value.map(file => `【附件：${file.name}】\n${file.content}`).join('\n\n'),

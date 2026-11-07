@@ -31,11 +31,18 @@
         </button>
       </div>
 
-      <div class="min-h-0 flex-1 px-4 py-3">
-        <p class="mb-1.5 text-[11px] text-text-muted">{{ activeDescription }}</p>
+      <div class="flex min-h-0 flex-1 flex-col px-4 py-3">
+        <p class="mb-1.5 shrink-0 text-[11px] text-text-muted">{{ activeDescription }}</p>
+        <p v-if="activeRule === 'generate'" class="mb-1.5 shrink-0 text-[10px] leading-4 text-text-muted">
+          可用占位：<code v-pre>{{TEMPLATE}}</code> 段落模板（含 Example）、<code v-pre>{{BRIEF}}</code> 该类型的样板选法与常见错误、<code v-pre>{{SEGMENTS}}</code> 段落名清单；漏写会自动补在末尾。
+        </p>
+        <!--
+          高度必须由 flex 分配：这里上方有 1-2 行说明，textarea 若用 h-full 就是「父高 100% + 说明行」，
+          「提示词初稿」这条规则因为多一行占位说明，正好把输入框顶出弹窗底部。
+        -->
         <textarea
           v-model="draft[activeRule]"
-          class="h-full min-h-0 w-full resize-none rounded-lg border border-border-subtle bg-app-bg px-3 py-2 font-mono text-[12px] leading-5 text-text-primary focus:border-cyan-500/50 focus:outline-none"
+          class="min-h-0 w-full flex-1 resize-none rounded-lg border border-border-subtle bg-app-bg px-3 py-2 font-mono text-[12px] leading-5 text-text-primary focus:border-cyan-500/50 focus:outline-none"
           spellcheck="false"
         />
       </div>
@@ -76,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-/** 规则设置：按生成/优化模式展示相关规则，generate 规则支持 {{SEGMENTS}} 占位 */
+/** 规则设置：按生成/优化模式展示相关规则，generate 规则支持 {{TEMPLATE}} / {{BRIEF}} / {{SEGMENTS}} 占位 */
 import { computed, reactive, ref } from 'vue'
 import { usePromptStudioStore } from '@/stores/promptStudio'
 import { DEFAULT_RULES, PROMPT_RULES } from '../rules'

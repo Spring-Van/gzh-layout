@@ -19,7 +19,9 @@
 
       <div class="ml-auto flex shrink-0 items-center gap-2">
         <span v-show="activeStage === 'final'"><slot name="review" /></span>
-        <span v-if="payload" class="text-[10px] text-text-muted">{{ payload.result.changes.length }} 处改动</span>
+        <span v-if="payload" class="text-[10px] text-text-muted">{{
+          payload.result.mode === 'rebuild' ? '整体重写' : `${payload.result.changes.length} 处改动`
+        }}</span>
       </div>
     </div>
 
@@ -54,7 +56,20 @@
 
     <!-- 优化建议：逐条改动对照 -->
     <div v-else-if="activeStage === 'advice'" class="flex min-h-0 flex-1 flex-col">
-      <div v-if="payload?.result.changes.length" class="min-h-0 flex-1 space-y-2 overflow-y-auto bg-app-bg px-3 py-3">
+      <!-- 结构不成立时整篇重写，不再逐段对照 -->
+      <div v-if="payload?.result.mode === 'rebuild'" class="min-h-0 flex-1 overflow-y-auto bg-app-bg px-3 py-3">
+        <div class="rounded-lg border border-border-subtle bg-surface px-3 py-2">
+          <p class="text-[11px] font-medium text-text-primary">整体重写 · 原结构不成立</p>
+          <p class="mt-1 text-[11px] leading-5 text-text-secondary">
+            {{ payload.result.summary || '已按决策点重排，原有约束与变量保留。' }}
+          </p>
+          <p class="mt-1 text-[10px] text-text-muted">结果已写入「优化结果」页，可编辑后保存为新版本。</p>
+        </div>
+        <p v-if="payload.result.diagnosis.length" class="mt-2 text-[10px] text-text-muted">
+          诊断 {{ payload.result.diagnosis.length }} 条，见「质量分析」页。
+        </p>
+      </div>
+      <div v-else-if="payload?.result.changes.length" class="min-h-0 flex-1 space-y-2 overflow-y-auto bg-app-bg px-3 py-3">
         <div
           v-for="(change, index) in payload.result.changes"
           :key="index"
@@ -69,7 +84,7 @@
         <p class="px-1 text-[10px] text-text-muted">确认后在右上角点「应用并保存」。</p>
       </div>
       <p v-else-if="payload" class="px-4 py-3 text-[11px] leading-5 text-text-muted">
-        这条反馈没有产生可安全应用的改动。需要调整段落结构或整体重写时，请回「生成」重新跑一遍。
+        这次没有产生可应用的改动，诊断见「质量分析」页。换一种说法描述问题，或直接要求「按决策点整体重写」都可以。
       </p>
       <p v-else class="px-4 py-3 text-[11px] leading-5 text-text-muted">在左侧发送反馈后，这里会显示可应用的改动。</p>
     </div>

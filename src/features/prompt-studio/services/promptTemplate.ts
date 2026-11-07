@@ -71,7 +71,7 @@ export function parseTemplate(content: string): TemplateParseResult {
       id: 'repeated',
       level: 'info',
       message: `变量重复出现：${repeated.map(item => `${item.name}×${item.count}`).join('、')}`,
-      hint: '通常一个变量只放一个占位符；若确实要把同一份内容插到第二处，说明行里注明另一次的位置。',
+      hint: '通常一个变量只放一个占位符；重复会把同一份内容插进多次，确认是否刻意为之。',
     })
   }
 
@@ -89,7 +89,7 @@ export function parseTemplate(content: string): TemplateParseResult {
       id: 'inline',
       level: 'warn',
       message: `变量嵌在句子里：${[...inlineNames].map(name => `{{${name}}}`).join('、')}`,
-      hint: '占位符单独占一行，上方放说明行；句子里提到变量时只写名字，例如「若章节原文为空则终止」。',
+      hint: '占位符单独占一行；句子里提到变量时只写名字，例如「若章节原文为空则终止」。',
     })
   }
 
