@@ -578,8 +578,8 @@ async function switchMode(next: StudioMode): Promise<void> {
 /**
  * 设置页模板带入：新开对应模式的会话，把模板内容作为底稿。
  * - 去生成：模板内容预填进左侧对话输入框，点发送即以它为需求底稿走生成管线；
- * - 代入优化：模板内容进优化模式的原文位（右侧 source，落在「优化结果」页签），
- *   用户填一句优化要求即可跑。
+ * - 代入优化：模板内容预填进**左侧反馈框**（与广场「载入工作台」同一套语义），
+ *   右侧只承载优化对象，还没跑就留空 —— 用户可以直接发送整体优化，也可以改写诉求。
  * handoff 读走即清（见 promptStudioHandoff.ts），失败或为空按正常入口进入。
  *
  * 🔴 幂等与时机：工作台是 keep-alive 缓存的 Tab 实例，从设置页跳过来时通常只是
@@ -602,11 +602,14 @@ async function applyTemplateHandoff(): Promise<void> {
   session.draftTitle = handoff.title
   session.draftOrigin = 'imported'
   /**
-   * 优化模式默认停在「优化结果」页签：模板原文就显示在那里（由 draftContent 承载），
-   * 用户一眼能看到带过来的内容，再去左侧填一句优化要求。
-   * 落在默认的「质量分析」页签时 payload 还是空的，右侧一片空态，会以为没带过来。
+   * 优化模式：模板原文进**左侧反馈框**，和广场「载入工作台」完全一致
+   * （见 handleSquareSelect）。输入框内容 === 右侧优化对象时，OptimizePanel 会把
+   * 它认成「原文回显」——直接发送就按通用最佳实践整体优化，不会把几千字原文
+   * 当成一遍优化诉求再发一次；用户想改诉求直接在框里改即可。
    */
-  if (handoff.action === 'optimize') session.optimizeStage = 'final'
+  if (handoff.action === 'optimize' && session.optimize) {
+    session.optimize.feedback = handoff.content
+  }
   store.saveSession(session)
   /** 清掉可能残留的上一条会话优化产物，右侧回到「待分析」 */
   optimizePayload.value = null
@@ -615,13 +618,14 @@ async function applyTemplateHandoff(): Promise<void> {
   if (handoff.action === 'generate') {
     /** 模板内容预填进对话输入框：点发送即以它为底稿开始生成 */
     generateRef.value?.restore(handoff.content)
+  } else {
+    /**
+     * 🔴 右侧三个页签留空（与广场载入同一口径）：这里承载的是「待优化对象」，
+     * 不是优化结果。若照常显示 draftContent，用户会以为优化已经跑完了。
+     * 原文已经在上面的 feedback 里可见，不存在「什么都没带过来」。
+     */
+    blankOptimizeContent.value = true
   }
-  /**
-   * 🔴 优化模式**不能**沿用广场那套「三个页签先留空」（blankOptimizeContent = true）。
-   * 广场载入的是一版成品、原文被放进左侧反馈框，右侧本来就该空；
-   * 而模板带进来时原文只有 draftContent 一个落点，留空等于什么都没带过来
-   * （用户实报：点「代入优化」跳过去，输入框是空的）。
-   */
 }
 
 onMounted(async () => {
