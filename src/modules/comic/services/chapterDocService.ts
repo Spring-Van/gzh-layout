@@ -13,7 +13,10 @@ import { defaultTemplateContent, renderPromptTemplate } from './promptTemplateRe
 /**
  * 组装"原文分析"提示词：模板（{{章节原文}}）+ 章节原文。
  * 未选/未配模板时用内置默认模板（与推荐模板同源，自带全部变量）。
- * 产物回答"这本小说这一章到底有什么"（人物/场景/道具/事件/时间线/关系/对白/情绪/重要视觉信息）。
+ * 产物是《章节分析报告》，回答"这本小说这一章到底有什么"：
+ * 事实层（概述/时间线/人物/关系/情绪/场景/道具/对白/可入画信息/世界观与画面硬规则）
+ * + 留白层（原文未交代的待补清单）+ 判断层（剧情重点/原著必须保留）。
+ * 只拆解不创作：不写剧本、不写分镜、不设计形象。
  */
 export function buildAnalysisPrompt(templateContent: string, chapterContent: string): string {
   return renderPromptTemplate({

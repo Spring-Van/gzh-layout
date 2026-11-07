@@ -47,7 +47,7 @@
           <LoaderCircle :size="22" class="animate-spin text-cyan-400" />
         </div>
         <h3 class="text-sm font-medium text-text-primary">正在分析原文</h3>
-        <p class="mt-2 text-xs text-text-secondary">正在通读章节，梳理人物、场景、道具、事件与时间线。</p>
+        <p class="mt-2 text-xs text-text-secondary">正在通读章节，梳理事件时间线、人物与情绪、场景道具、剧情重点，并盘点原文没交代的缺口。</p>
         <div class="mt-4 flex items-center gap-1.5 text-xs text-text-muted"><span class="loading-dot" /><span class="loading-dot" /><span class="loading-dot" /><span class="ml-1">大模型生成中</span></div>
       </div>
 
@@ -73,7 +73,7 @@
         <div v-else class="flex h-full flex-col items-center justify-center text-center">
           <ScanText :size="26" class="text-text-muted" />
           <h3 class="mt-3 text-sm font-medium text-text-primary">尚未生成分析</h3>
-          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">录入原文后，在顶部页签行右侧选择模型与提示词模板执行「分析原文」，梳理本章人物、场景、道具、事件与时间线，作为后续剧本、分镜与资产提取的依据。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">录入原文后，在顶部页签行右侧选择模型与提示词模板执行「分析原文」，把本章拆成一份结构化报告：事件时间线、人物与情绪轨迹、场景道具、关键对白、可入画的视觉信息、剧情重点，外加「原著必须保留」与「原文未交代」两份清单，作为后续剧本、分镜与资产提取的依据。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
         </div>
       </div>
     </section>

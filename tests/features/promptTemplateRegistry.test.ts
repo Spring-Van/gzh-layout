@@ -236,7 +236,7 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
     expect(content).toContain('且会约束画面内容的世界观设定与硬规则');
     expect(content).toContain('身份尚未被原文点名');
-    expect(content).toContain('本章埋设或回收的伏笔');
+    expect(content).toContain('埋设或回收');
     expect(content).toContain('重要性（主要／次要／群演）');
     expect(content).toContain('外貌锚点');
     expect(content).toContain('光线时段（日／夜／黄昏／特定时刻及主光源方向）');
@@ -245,8 +245,92 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     const format = outputFormatSpec('analysis');
     expect(format).toContain('## 世界观与画面硬规则');
     expect(format).toContain('## 待确认角色');
-    expect(format).toContain('## 伏笔与关键道具');
+    expect(format).toContain('## 剧情重点');
     expect(format).toContain('没有内容的小节整节省略');
+  });
+
+  // 2026-11-07：用户重新规划分析维度（8 项 + A 必须保留 / B 原文未交代）
+  it('原文分析模板：覆盖章节概述 / 剧情事件 / 情绪轨迹 / 关键对白 / 可入画视觉信息', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    expect(content).toContain('章节概述：3~5 句话');
+    expect(content).toContain('悬而未决的问题');
+    expect(content).toContain('按发生顺序逐条列出本章事件');
+    expect(content).toContain('时间跳转、地点切换、回忆插入时单独标注');
+    // 情绪要从静态形容词升级为「轨迹 + 触发 + 外化」，供剧本做心理外化
+    expect(content).toContain('起点情绪 →（触发：事件）→ 变化后情绪');
+    expect(content).toContain('原文没写就标「未写」');
+    // 对白逐字，与剧本模板的「对白一字不改」对齐
+    expect(content).toContain('**台词一字不改、不补语气词、不改标点**');
+    // 视觉元素要能直接拍，比喻单独标需转译
+    expect(content).toContain('按动作／表情／物品／环境四类分列');
+    expect(content).toContain('（需转译）');
+  });
+
+  it('原文分析模板：原文未交代 = 待补清单，不是自由发挥的许可', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    // 四类缺口 + 不替下游定值
+    expect(content).toContain('① 人物外观');
+    expect(content).toContain('② 空间细节');
+    expect(content).toContain('③ 动作细节');
+    expect(content).toContain('不要替下游填具体值');
+    // 关键边界：缺口不得被当成原著事实，也不得反写成必须保留
+    expect(content).toContain('待补清单，不是自由发挥的许可');
+    expect(content).toContain('不得反过来写进「原著必须保留」');
+    // 「不许补写」与「必须列缺口」的冲突要在模板里预先拆解
+    expect(content).toContain('两件事都要做');
+    // 必写小节（缺口为空也要显式写「无」，否则下游以为漏了）
+    const format = outputFormatSpec('analysis');
+    expect(format).toContain('## 原文未交代');
+    expect(format).toContain('必写');
+  });
+
+  it('原文分析模板：原著必须保留只列不可删的，且每条要写清删了会怎样', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    expect(content).toContain('① 影响后续剧情的事件');
+    expect(content).toContain('② 人物关系的变化');
+    expect(content).toContain('⑤ 重要对白（逐字）');
+    expect(content).toContain('删了会怎样');
+    // 上限是为了防止它退化成第二份剧情摘要
+    expect(content).toContain('只列不可删的，控制在 8~12 条');
+    expect(content).toContain('否则它就是第二份剧情摘要');
+  });
+
+  it('原文分析模板：只拆解不创作，出处标注收窄到三处', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    expect(content).toContain('不写漫画剧本、不写分镜、不设计人物形象、不生成绘画提示词');
+    // 整段分析会拼进剧本/分镜/资产提取三个环节，通篇标出处纯粹撑体积
+    expect(content).toContain('出处标注只要求在三个地方');
+    expect(content).toContain('控制在原文篇幅的一半以内');
+  });
+
+  it('原文分析模板：正文小节顺序与格式段清单完全一致', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
+    const format = outputFormatSpec('analysis');
+    const sections = [
+      '章节概述',
+      '事件与时间线',
+      '人物',
+      '待确认角色',
+      '人物关系',
+      '人物情绪',
+      '场景',
+      '道具',
+      '关键对白',
+      '可入画的视觉信息',
+      '世界观与画面硬规则',
+      '原文未交代',
+      '剧情重点',
+      '原著必须保留',
+    ];
+    // 正文里每个小节都得有定义（「- 小节名：」开头）
+    for (const section of sections) {
+      expect(content, `正文缺少小节定义：${section}`).toContain(`- ${section}：`);
+    }
+    // 格式段顺序 == 上面的顺序
+    const listed = sections.map((section) => `## ${section}`);
+    const order = listed.map((item) => format.indexOf(item));
+    expect(order.every((index) => index >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   it('剧本模板：伏笔动作不得删减、高潮不得压缩，剧情目的含伏笔与高潮取值', () => {
