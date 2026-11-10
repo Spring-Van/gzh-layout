@@ -174,7 +174,6 @@
           @regenerate="handleRegenerate"
           @next="handleNext"
           @feedback-regenerate="handleFeedbackRegenerate"
-          @apply-answers="handleApplyAnswers"
         >
           <template #review>
             <PromptReviewControl
@@ -255,7 +254,6 @@ import PromptConfirmDialog from '../components/PromptConfirmDialog.vue'
 import PromptReviewControl from '../components/PromptReviewControl.vue'
 import { restoreReviewRounds } from '../services/promptReviewService'
 import { planReviewAdoption } from '../services/promptReviewVersion'
-import { replaceAnswersSection, hasUnresolved } from '../services/requirementReport'
 import SessionRail from '../components/SessionRail.vue'
 import VersionStrip from '../components/VersionStrip.vue'
 import PromptSquarePanel from '../components/PromptSquarePanel.vue'
@@ -529,12 +527,10 @@ async function restoreSession(session: StudioSession): Promise<void> {
      */
     clearRunningStageStatus(stages)
     /**
-     * 旧会话没有这个标记：报告里有未定口径、下游又还没开始生成的，
-     * 说明当时是被「先向用户确认」混过去了，恢复时重新停在等口径这一步。
+     * 「等口径」停顿已下线（2026-11-09）：报告一出生就是终稿，不再向用户追问。
+     * 旧快照里的 awaitingAnswers=true 一律清掉，否则旧会话恢复后会被永久挡在报告这一步。
      */
-    if (!stages.awaitingAnswers && hasUnresolved(stages.analysis) && !stages.directives.length) {
-      stages.awaitingAnswers = true
-    }
+    stages.awaitingAnswers = false
     store.activeProjectId =
       session.projectId && store.projects.some(project => project.id === session.projectId)
         ? session.projectId
@@ -766,18 +762,6 @@ function handleNext(key: GenerateStageKey): void {
 /** 右侧「反馈」：按修改意见重生成当前阶段及下游 */
 function handleFeedbackRegenerate(key: ResultStageKey, feedback: string): void {
   void generateRef.value?.regenerateWithFeedback(key, feedback)
-}
-
-/**
- * 报告口径确认：只替换报告末尾的口径小节（保留用户手改的其他段落），
- * 然后按需继续「关键指令 → 初稿 → 优化建议 → 最终稿」。
- */
-function handleApplyAnswers(analysis: RequirementAnalysis, continueRun: boolean): void {
-  stages.analysis = analysis
-  lastAnalysis.value = analysis
-  stages.report = replaceAnswersSection(stages.report, analysis)
-  stages.awaitingAnswers = false
-  if (continueRun) void generateRef.value?.continueAfterAnswers()
 }
 
 /** 试跑对比里「采用」某个版本：切回该版本；有未保存编辑时先确认 */

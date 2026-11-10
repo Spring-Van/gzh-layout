@@ -71,11 +71,24 @@ export function answersSection(analysis: RequirementAnalysis): string {
   return [ANSWERS_SECTION_TITLE, ...lines].join('\n')
 }
 
+/** 复用形态的一句话说明：报告里要写死，下游据此决定要不要留变量 */
+export function reuseModeText(mode: RequirementAnalysis['reuseMode']): string {
+  if (mode === 'template') return 'template｜材料每次更换，产物保留 {{变量}}，每份材料有名称行与独占一行的占位符'
+  if (mode === 'once') return 'once｜只做这一次，材料内联进正文，全文不出现花括号'
+  return '（未确认，按 once 处理：材料内联，不留变量）'
+}
+
 /** 由需求卡渲染整份报告文本（Markdown，右侧可直接编辑） */
 export function buildReportText(analysis: RequirementAnalysis): string {
   const card = analysis.card
   const lines = [
     '# 需求报告',
+    '',
+    '## 复用形态',
+    reuseModeText(analysis.reuseMode),
+    '',
+    '## 交付物名',
+    card.title || '（未确认，按交付形态取名）',
     '',
     '## 目标',
     card.goal || '（未确认）',
@@ -104,9 +117,10 @@ export function buildReportText(analysis: RequirementAnalysis): string {
     '## 硬性要求',
     ...(card.constraints.length ? card.constraints.map(item => `- ${item}`) : ['- 未确认']),
     '',
-    '## 失败与边界处理',
-    ...(card.failurePolicy.length ? card.failurePolicy.map(item => `- ${item}`) : ['- 未确认']),
-    '',
+    // 产物不再设缺料段，材料缺失默认不处理；旧数据里留的条目仍兼容渲染
+    ...(card.failurePolicy.length
+      ? ['## 失败与边界处理', ...card.failurePolicy.map(item => `- ${item}`), '']
+      : []),
     '## 输出格式',
     ...(card.outputContract.length ? card.outputContract.map(item => `- ${item}`) : ['- 未确认']),
     '',

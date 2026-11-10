@@ -188,7 +188,7 @@ import {
   guideTurn,
   READY_MARKER,
 } from '../services/promptStudioService'
-import { buildReportText, unresolvedUnknowns } from '../services/requirementReport'
+import { buildReportText, withAnswers } from '../services/requirementReport'
 import type { LlmMessage } from '@/modules/comic/services/llmService'
 import type {
   GenerateStageKey,
@@ -266,7 +266,6 @@ const canForceGenerate = computed(
     Boolean(model.value) &&
     !busy.value &&
     !completed.value &&
-    !props.stages.awaitingAnswers &&
     messages.value.some(item => item.role === 'user'),
 )
 const sendLabel = computed(() => {
@@ -533,15 +532,6 @@ async function requestGuide(currentRound: number): Promise<void> {
     bubble.text = turn.data.message
     if (turn.data.reasoning) bubble.reasoning = turn.data.reasoning
     if (turn.data.done) {
-      /**
-       * 流程正停在「等口径」时，用户在对话里补的内容就是答复：
-       * 重新整理一次报告把答复吸收进去，而不是从头再跑一遍全流程。
-       */
-      if (props.stages.awaitingAnswers) {
-        if (!(await runReport())) return
-        pauseForAnswers()
-        return
-      }
       pushMessage({ role: 'assistant', text: '需求已明确，正在右侧按「需求报告 → 关键指令 → 初稿 → 优化建议 → 最终稿」生成。' })
       await runPipeline()
     }
@@ -570,10 +560,14 @@ async function runReport(feedback = ''): Promise<boolean> {
       props.stages.status.report = 'error'
       return false
     }
-    props.stages.analysis = result.data
-    emit('analysis', result.data)
-    props.stages.report = buildReportText(result.data)
-    /** 重新出报告等于重新提问，之前的答复不再作数 */
+    /**
+     * 报告一出生就是终稿：未定口径当场按建议默认值落为假设（answerSource=default），
+     * 不再停下来问用户——需要用户定夺的问题必须在左侧引导阶段（READY 之前）问完。
+     */
+    const analysis = withAnswers(result.data, {}, true)
+    props.stages.analysis = analysis
+    emit('analysis', analysis)
+    props.stages.report = buildReportText(analysis)
     props.stages.awaitingAnswers = false
     props.stages.status.report = 'done'
     return true
@@ -732,34 +726,6 @@ async function runFinal(feedback = '', freshProject = false): Promise<boolean> {
   }
 }
 
-/**
- * 标记「流程停在等口径」：只置位，不打扰对话（重新生成报告这类单人操作走这里）。
- * @returns 是否真的有待定条目
- */
-function markAwaiting(): boolean {
-  const pending = unresolvedUnknowns(props.stages.analysis)
-  props.stages.awaitingAnswers = pending.length > 0
-  return pending.length > 0
-}
-
-/**
- * 报告里有未确认口径时暂停：这些疑问必须由用户补一句或明确「用默认值」，
- * 否则会以「先向用户确认」的形式写进提示词正文，让产物无法一次执行完。
- * @returns 是否已经暂停
- */
-function pauseForAnswers(): boolean {
-  if (!markAwaiting()) return false
-  const pending = unresolvedUnknowns(props.stages.analysis)
-  pushMessage({
-    role: 'assistant',
-    text:
-      `需求报告里有 ${pending.length} 项口径还没定：${pending.map(item => item.field).join('、')}。` +
-      '在右侧逐条补充后继续；也可以在这里直接回一句，我会重新整理报告。' +
-      '不想定就点「用建议默认值继续」，会按默认取值写进报告并标注为假设。',
-  })
-  return true
-}
-
 /** 报告之后的四个阶段；任一失败就停在那一步，右侧可单独重试 */
 async function runDownstream(freshProject: boolean): Promise<void> {
   if (!(await runDirectives())) return
@@ -768,21 +734,9 @@ async function runDownstream(freshProject: boolean): Promise<void> {
   await runFinal('', freshProject)
 }
 
-/** 全流程：报告后先过口径确认，再逐阶段生成 */
+/** 全流程：报告直接一路生成到底，中途不再向用户提问 */
 async function runPipeline(): Promise<void> {
   if (!(await runReport())) return
-  if (pauseForAnswers()) return
-  await runDownstream(true)
-}
-
-/** 口径已回答（或已采用默认值）：继续后半段流程 */
-async function continueAfterAnswers(): Promise<void> {
-  if (busy.value || props.externalBusy) return
-  if (!props.stages.report.trim()) {
-    error.value = '需要先完成需求报告'
-    return
-  }
-  props.stages.awaitingAnswers = false
   await runDownstream(true)
 }
 
@@ -801,18 +755,11 @@ async function regenerateStage(key: ResultStageKey): Promise<void> {
     return
   }
   await RUNNERS[key]()
-  /** 重出的报告同样可能有未定口径，标上让「下一步」先停一下 */
-  if (key === 'report') markAwaiting()
 }
 
 /** 右侧页签点击「下一步」：只推进一个阶段，由用户决定何时继续 */
 async function continueStage(key: GenerateStageKey): Promise<void> {
   if (busy.value || props.externalBusy) return
-  /** 报告口径没确认就直接往下走，等于把疑问原样带进下游 */
-  if (key === 'report' && props.stages.awaitingAnswers) {
-    error.value = '先确认右侧的口径，或点「用建议默认值继续」'
-    return
-  }
   if (key === 'report') await runDirectives()
   else if (key === 'directives') await runDraft()
   else if (key === 'draft') await runAdvice()
@@ -837,8 +784,7 @@ async function regenerateWithFeedback(key: ResultStageKey, feedback: string): Pr
   const chain: Record<GenerateStageKey, Array<() => Promise<boolean>>> = {
     report: [
       () => runReport(note),
-      /** 重出的报告可能带来新的未定口径，先停下来别往下一路冲 */
-      async () => !pauseForAnswers() && runDirectives(),
+      () => runDirectives(),
       () => runDraft(),
       () => runAdvice(),
       () => runFinal(),
@@ -867,7 +813,6 @@ function sendDraft(): void {
 defineExpose({
   regenerateStage,
   continueStage,
-  continueAfterAnswers,
   regenerateWithFeedback,
   snapshotMessages,
   restoreMessages,

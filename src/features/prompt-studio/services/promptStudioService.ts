@@ -10,6 +10,7 @@ import type { ModelConfig } from '@/modules/comic/types'
 import { llmService, type LlmMessage } from '@/modules/comic/services/llmService'
 import {
   DEFAULT_RULES,
+  FRAMEWORK_LABEL,
   buildGenerateSystemPrompt,
 } from '../rules'
 import type {
@@ -65,6 +66,7 @@ function normalizeCard(value: unknown): RequirementCard {
   const card = emptyRequirementCard()
   if (!value || typeof value !== 'object') return card
   const raw = value as Record<string, unknown>
+  card.title = toText(raw.title)
   card.goal = toText(raw.goal)
   card.doneDefinition = toText(raw.doneDefinition)
   card.deliverable = toText(raw.deliverable)
@@ -117,6 +119,8 @@ export function normalizeAnalysis(raw: unknown): RequirementAnalysis | null {
   const cardSource = record.card && typeof record.card === 'object' ? record.card : record
   const card = normalizeCard(cardSource)
   if (!card.goal && !card.deliverable) return null
+  // 旧快照与模型漏填时没有 title：按交付形态兜一个，避免成品第一行变成占位符
+  if (!card.title) card.title = card.deliverable || card.goal
   const domain = normalizeDomain(record.domain)
   return {
     domain,
@@ -124,6 +128,8 @@ export function normalizeAnalysis(raw: unknown): RequirementAnalysis | null {
     confidence: typeof record.confidence === 'number' ? Math.min(1, Math.max(0, record.confidence)) : 0,
     evidence: toText(record.evidence),
     frameworkKey: normalizeFramework(record.frameworkKey, domain),
+    // 旧快照没有这个字段：留空由报告与生成阶段按 once 兜底，不在这里替用户默认成 template
+    ...(record.reuseMode === 'once' || record.reuseMode === 'template' ? { reuseMode: record.reuseMode } : {}),
     card,
   }
 }
@@ -323,7 +329,7 @@ export async function generateDraftPrompt(
     `关键指令：\n${directives.map(item => `- ${item}`).join('\n')}`,
     extraContext.trim() ? `附件内容：\n${extraContext.trim()}` : '',
     options.feedback?.trim() ? `本次修改意见：\n${options.feedback.trim()}` : '',
-    `请按 ${frameworkKey} 模板输出专业提示词初稿正文。`,
+    `请按「${FRAMEWORK_LABEL[frameworkKey]}」的骨架输出提示词正文：第一行是一级标题，五个二级标题照模板、不带序号；视角用不上就连标题删掉，不要自己加缺料、注意事项这类段。`,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -425,17 +431,20 @@ export async function applyAdvice(
   return { success: true, data: response.content.trim() }
 }
 
-/** 评分维度默认权重；模型漏项时用它们补齐，保证总分口径一致 */
+/**
+ * 评分维度默认权重；模型漏项时用它们补齐，保证总分口径一致。
+ * 权重按「缺了会不会废稿」排，与 reviewRules 的六个维度逐字对应。
+ */
 const REVIEW_DIMENSIONS = [
-  { label: 'D1 目标与完成', max: 20 },
-  { label: 'D2 输入与背景', max: 15 },
-  { label: 'D3 方法与执行', max: 20 },
-  { label: 'D4 取舍与边界', max: 15 },
-  { label: 'D5 表达与验收', max: 20 },
-  { label: 'D6 事实与来源', max: 10 },
+  { label: '任务与完成', max: 25 },
+  { label: '材料与形态', max: 20 },
+  { label: '要求与边界', max: 25 },
+  { label: '输出契约', max: 20 },
+  { label: '视角与取舍', max: 5 },
+  { label: '事实与来源', max: 5 },
 ] as const
 
-/** 维度名比较时忽略空白与全角空格，避免「D1目标」与「D1 目标」互相认不出 */
+/** 维度名比较时忽略空白与全角空格，避免「任务与完成」与「任务 与 完成」互相认不出 */
 function sameDimensionLabel(raw: string, expected: string): boolean {
   const normalize = (text: string) => text.replace(/[\s\u3000]/g, '')
   return normalize(raw) === normalize(expected)

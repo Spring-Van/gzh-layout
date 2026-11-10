@@ -45,8 +45,8 @@
         <button
           v-if="nextLabel"
           class="rounded-md bg-accent-gradient px-2 py-0.5 text-[10px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
-          :disabled="running || reviewBusy || !hasContent(activeStage) || blockedByAnswers"
-          :title="blockedByAnswers ? '先确认上方的口径，或点「用建议默认值继续」' : hasContent(activeStage) ? nextLabel : '当前页签有内容后才能继续生成'"
+          :disabled="running || reviewBusy || !hasContent(activeStage)"
+          :title="hasContent(activeStage) ? nextLabel : '当前页签有内容后才能继续生成'"
           @click="emit('next', activeStage as GenerateStageKey)"
         >
           {{ nextLabel }}
@@ -54,15 +54,8 @@
       </div>
     </div>
 
-    <!-- 需求报告 / 初稿：纯文本编辑；报告上方挂「待确认口径」面板 -->
+    <!-- 需求报告 / 初稿：纯文本编辑 -->
     <div v-if="activeStage === 'report' || activeStage === 'draft'" class="flex min-h-0 flex-1 flex-col">
-      <RequirementAnswers
-        v-if="activeStage === 'report'"
-        :analysis="stages.analysis"
-        :paused="stages.awaitingAnswers"
-        :disabled="running"
-        @apply="handleAnswers"
-      />
       <textarea
         :value="stageText"
         class="min-h-0 flex-1 resize-none bg-app-bg px-4 py-3 font-mono text-[12px] leading-5 text-text-primary placeholder-text-muted focus:outline-none disabled:opacity-60"
@@ -124,16 +117,13 @@
  */
 import { computed, ref, watch } from 'vue'
 import { LoaderCircle } from 'lucide-vue-next'
-import RequirementAnswers from './RequirementAnswers.vue'
 import StageListEditor from './StageListEditor.vue'
 import StageFeedbackDialog from './StageFeedbackDialog.vue'
 import VariableDialog from './VariableDialog.vue'
 import { parseTemplate } from '../services/promptTemplate'
-import { hasUnresolved } from '../services/requirementReport'
 import type {
   GenerateStageKey,
   GenerateStages,
-  RequirementAnalysis,
   ResultStageKey,
 } from '../types'
 
@@ -163,8 +153,6 @@ const emit = defineEmits<{
   regenerate: [key: ResultStageKey]
   next: [key: GenerateStageKey]
   'feedback-regenerate': [key: ResultStageKey, feedback: string]
-  /** 口径已确认：交给父级写回报告，continueRun 时继续往下生成 */
-  'apply-answers': [analysis: RequirementAnalysis, continueRun: boolean]
 }>()
 
 const TABS: Array<{ key: ResultStageKey; label: string }> = [
@@ -239,13 +227,6 @@ function handleFeedbackSubmit(text: string): void {
   feedbackKey.value = null
 }
 
-/** 报告口径未确认时不许直接推进到关键指令，否则疑问会被原样带进下游 */
-const blockedByAnswers = computed(() => props.activeStage === 'report' && props.stages.awaitingAnswers)
-
-function handleAnswers(analysis: RequirementAnalysis, continueRun: boolean): void {
-  emit('apply-answers', analysis, continueRun)
-}
-
 /** 报告 / 初稿的输入同步回共享阶段数据 */
 function updateStageText(event: Event): void {
   const value = (event.target as HTMLTextAreaElement).value
@@ -283,11 +264,6 @@ watch(running, (now, before) => {
   const index = STAGE_KEYS.indexOf(props.activeStage)
   const next = STAGE_KEYS[index + 1]
   if (!next) return
-  /** 报告出完但口径还没定：停在报告页让用户回答，不要自动往下冲 */
-  if (next === 'directives' && hasUnresolved(props.stages.analysis)) {
-    emit('update:activeStage', 'report')
-    return
-  }
   emit('update:activeStage', next)
 })
 </script>

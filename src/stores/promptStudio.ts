@@ -205,6 +205,17 @@ export const usePromptStudioStore = defineStore('promptStudio', () => {
     // 旧数据里的 rules 是历史快照，直接丢弃，避免一直沿用过期默认规则
     const stored = payload.rules
     const customized = Boolean(stored) && payload.rulesVersion === RULES_VERSION
+    // 回落默认前先归档：规则版本每次升级都会改口径，用户手改过的文本丢掉后没有找回路径
+    if (stored && !customized && Object.keys(stored).length) {
+      try {
+        localStorage.setItem(
+          'prompt-studio-rules-archive',
+          JSON.stringify({ version: payload.rulesVersion ?? 0, savedAt: Date.now(), rules: stored }),
+        )
+      } catch {
+        // 存储不可用时跳过归档，不能因为备份失败挡住启动
+      }
+    }
     const merged = { ...DEFAULT_RULES }
     if (customized && stored) {
       for (const key of Object.keys(DEFAULT_RULES) as Array<keyof PromptRuleSettings>) {

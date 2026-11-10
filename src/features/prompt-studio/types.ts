@@ -41,6 +41,8 @@ export interface RequirementAcceptanceCase {
 
 /** 需求卡：R0/R1 的产物，也是生成提示词的唯一输入 */
 export interface RequirementCard {
+  /** 产物一级标题用的交付物名（如「竞品对比简报」），不带序号、不含「提示词」后缀 */
+  title: string
   goal: string
   /** 完成定义：什么状态算完成，必须可观察 */
   doneDefinition: string
@@ -63,6 +65,17 @@ export interface RequirementCard {
   assumptions: string[]
 }
 
+/**
+ * 复用形态：决定产物里要不要留 {{变量}}。
+ *
+ * once：只做这一次，材料内联进正文，全文不出现花括号。
+ * template：材料每次更换，产物做成可复用模板，每份材料有名称行加独占一行的占位符。
+ *
+ * 这是唯一一个「填错就一定废稿」的判断：once 产物残留占位符，用户粘出去发，
+ * 执行者看到空变量只能反问或自己编。拿不准时按 once 处理。
+ */
+export type PromptReuseMode = 'once' | 'template'
+
 /** 需求分析结果：类型判定 + 需求卡合并为一次调用 */
 export interface RequirementAnalysis {
   domain: PromptDomain
@@ -70,6 +83,8 @@ export interface RequirementAnalysis {
   confidence: number
   evidence: string
   frameworkKey: FrameworkKey
+  /** 复用形态；旧快照没有这个字段，读的时候按 once 兜底 */
+  reuseMode?: PromptReuseMode
   card: RequirementCard
 }
 
@@ -94,7 +109,11 @@ export interface GenerateStages {
   advice: string[]
   /** 需求报告的结构化版本，用于确定生成骨架 */
   analysis: RequirementAnalysis | null
-  /** 报告已出但还有未确认口径：流程暂停在此，等用户回答或采用默认值 */
+  /**
+   * 已废弃（2026-11-09）：「报告停住等口径」的暂停机制整体下线——提问收束在引导阶段，
+   * 报告一出生就是终稿，未定口径直接按建议默认值落为假设。新流程恒为 false；
+   * 字段保留只为兼容旧快照，恢复会话时统一清掉。
+   */
   awaitingAnswers: boolean
   status: Record<ResultStageKey, GenerateStageStatus>
 }
@@ -423,6 +442,7 @@ export const VERSION_SOURCE_LABEL: Record<PromptVersionSource, string> = {
 /** 空需求卡，用于解析失败时兜底，避免 UI 拿到 undefined */
 export function emptyRequirementCard(): RequirementCard {
   return {
+    title: '',
     goal: '',
     doneDefinition: '',
     deliverable: '',
