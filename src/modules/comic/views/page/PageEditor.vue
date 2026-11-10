@@ -134,6 +134,7 @@ import {
   getSharedRefImages,
   buildSharedPromptFields,
 } from "@comic/utils/sharedBlocks";
+import { resolveBatchConcurrency } from "@comic/utils/batchGenConcurrency";
 import PageListSidebar from "./PageListSidebar.vue";
 import PagePreview from "./PagePreview.vue";
 import PageContentPanel from "./PageContentPanel.vue";
@@ -1111,8 +1112,7 @@ const handleUpdatePage = (data: Record<string, unknown>) => {
 const handleBatchGenerate = async () => {
   if (!comicData.value) return;
 
-  const model = getRequiredModel();
-  if (!model) return;
+  if (!getRequiredModel()) return;
 
   const pendingPages = pages.value
     .map((page, index) => ({ page, index }))
@@ -1144,7 +1144,6 @@ const handleBatchGenerate = async () => {
   });
 
   try {
-    const isOpenAI = model.apiSource === "openai";
     const taskFactories = pendingPages.map(({ page, index }) => {
       return async () => {
         const prompt = buildPagePrompt(page);
@@ -1153,7 +1152,13 @@ const handleBatchGenerate = async () => {
       };
     });
 
-    const concurrency = isOpenAI ? 15 : taskFactories.length;
+    // 并发数统一读项目级绘图配置（缺省 15，绘图配置抽屉里可调）。
+    // 以前是「OpenAI 网关 15、其它网关全量并发」—— 同一份配置在三处生图行为不一致，
+    // 用户改了「批量并发数」却在短篇没生效，只会被当成 bug。
+    const concurrency = resolveBatchConcurrency(
+      imageConfig.value,
+      taskFactories.length,
+    );
     const { execute } = useConcurrentQueue(concurrency);
     await execute(taskFactories, (completed, total) => {
       taskManager.update(BATCH_TASK_ID, { completed, total });

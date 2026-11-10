@@ -315,6 +315,23 @@ describe('脏数据自愈', () => {
     const report = sweepProjectData(data);
     expect(report.normalizedPromptSlots).toBe(0);
   });
+
+  it('空壳资产（有字段、0 个视觉状态）补一个「全章默认」状态', () => {
+    const data = makeDirtyData();
+    data.panelArtworks![0].genPrompts = [{ id: 'slot-1', text: '', attachShared: true }];
+    data.assets = [asset({ id: 'asset-empty', name: '棺木', type: 'prop', attributes: { 用途: '停灵安放遗体', 材质光泽: '深色实木·哑光' } })];
+    data.chapterAssets = [entry('ca-1', ALIVE, 'asset-empty')];
+
+    // 有 0 状态资产时载入必须触发体检，否则用户永远等不到修复
+    expect(hasSweepWork(data)).toBe(true);
+    const report = sweepProjectData(data);
+
+    expect(report.defaultVariants).toBe(1);
+    const healed = data.assets![0];
+    expect(healed.variants).toHaveLength(1);
+    expect(healed.variants[0]).toMatchObject({ name: '全章·棺木', description: '同资产字段', anchor: '全章默认' });
+    expect(hasSweepWork(data)).toBe(false);
+  });
 });
 
 // 类型自检：确保测试数据形状与项目数据类型一致

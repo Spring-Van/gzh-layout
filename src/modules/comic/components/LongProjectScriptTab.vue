@@ -53,7 +53,7 @@
         v-model="scriptDraft"
         class="custom-scrollbar min-h-0 flex-1 resize-none bg-transparent p-5 font-mono text-xs leading-6 text-text-primary outline-none"
         aria-label="编辑漫画剧本"
-        :placeholder="scriptOnly ? '直接编写本章漫画剧本（场景、人物、动作、对白、剧情目的）…' : '编写漫画剧本…'"
+        :placeholder="scriptOnly ? '直接编写本章漫画剧本（场景信息、剧情演出、动作、情绪、旁白、对白、内心独白、音效、改编备注）…' : '编写漫画剧本…'"
         @blur="commitScriptDraft"
       />
 
@@ -70,7 +70,7 @@
         <div v-else class="flex h-full flex-col items-center justify-center text-center">
           <ScrollText :size="26" class="text-text-muted" />
           <h3 class="mt-3 text-sm font-medium text-text-primary">{{ scriptOnly ? "直接编写本章剧本" : "尚未生成剧本" }}</h3>
-          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">{{ scriptOnly ? "按场景组织剧情、人物、动作、情绪、对白与剧情目的，供分镜生成使用。" : "基于章节原文与原文分析，把这一章改编成按场景组织的漫画剧本（剧情、人物、动作、情绪、对白、剧情目的），供分镜生成使用。" }}</p>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">{{ scriptOnly ? "按场景组织剧情演出、人物行为与情绪，并把旁白、对白、内心独白分别落位，供分镜生成使用。" : "以章节原文为准、原文分析为辅，把这一章改编成按场景组织的漫画剧本（剧情演出、动作、情绪、旁白、对白、内心独白、音效、改编备注），供分镜生成使用。" }}</p>
           <div class="mt-4 flex gap-2">
             <button class="secondary-button h-8 px-3 text-xs" @click="startHandwriting"><Pencil :size="14" />直接编写</button>
           </div>

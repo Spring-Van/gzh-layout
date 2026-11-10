@@ -36,7 +36,7 @@
             <span class="status-dot" :class="dotClass(item)" />
             <span class="min-w-0 truncate text-[11px]" :class="statusTextClass(item)">{{ statusLabel(item) }}</span>
           </span>
-          <span class="truncate text-[11px] text-text-secondary" :title="previewText(item)">{{ cellLabel(item) }}</span>
+          <span class="truncate text-[11px] text-text-secondary" :title="previewText(item)">{{ secondaryLabel(item) }}</span>
         </span>
       </button>
 
@@ -92,9 +92,12 @@ function previewText(item: PanelListItem): string {
   return (content ?? '').trim().split('\n')[0] || '（空白页）'
 }
 
-/** 第二行：本页格数标签（解析页头「· 双格」；旧数据按实际格数推导）。 */
-function cellLabel(item: PanelListItem): string {
-  return resolvePanelCellLabel(item.panel)
+/**
+ * 第二行：页级协议优先显示页标题（`## 分镜 25 · 撕下外皮`）；
+ * 旧数据没有标题，回落格数标签（解析页头「· 双格」或按实际格数推导）。
+ */
+function secondaryLabel(item: PanelListItem): string {
+  return item.panel.title?.trim() || resolvePanelCellLabel(item.panel)
 }
 
 /** 只反映生图维度，四态：生图中 / 生图失败 / 已成图 / 未生图。 */

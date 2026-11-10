@@ -7,7 +7,7 @@
           v-if="panel"
           v-model="draftText"
           class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary caret-cyan-400 outline-none placeholder:text-text-muted focus:outline-none"
-          placeholder="一页一块，一格一段，行序即页序：&#10;第1格&#10;景别：近景&#10;镜头：……&#10;画面：本格画面内容。&#10;人物：角色A&#10;动作：……&#10;表情：……&#10;台词：角色A：“本格台词”&#10;（本编辑框填写格内普通文本；整章模型返回时才使用 ## 分镜 N 页级标题；台词类字段有 台词 / 心声 / 画外 / 旁白，同一格只写一个）"
+          placeholder="一页一块，行序即页序（分格由画面描述环节决定，这里不写格）：&#10;剧情目的：这一页要传达什么。&#10;画面：整页的视觉意图——在哪、谁在什么位置朝哪、光线方向、视觉重心。&#10;旁白：无人称叙述&#10;对白：角色A：“台词”&#10;画外：角色B：“声源不在本页画面里才用画外”&#10;出场资产：A1 角色A（便装）&#10;（旧的多格文本仍可编辑：写了「第1格」即按格级解析；台词类有 对白 / 心声 / 画外 / 旁白，一行一条、按阅读顺序写）"
           @blur="commitDraft"
         />
 
@@ -15,7 +15,7 @@
         <div v-else class="flex h-full flex-col items-center justify-center text-center">
           <ListTree :size="26" class="text-text-muted" />
           <h3 class="mt-3 text-sm font-medium text-text-primary">{{ runStatus === 'running' ? '分镜生成中' : '本章尚未生成分镜' }}</h3>
-          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">在顶部选择模型与模板执行「生成分镜」，按漫画剧本拆出一页页分镜（一页 = 一张漫画图，页内可 1~4 格），生成后在此逐页编辑。</p>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">在顶部选择模型与模板执行「生成分镜」，按漫画剧本拆出一页页分镜（一页 = 一张漫画图；切几格由画面描述环节决定），生成后在此逐页编辑。</p>
         </div>
       </div>
     </div>
@@ -49,7 +49,7 @@
 <script setup lang="ts">
 /**
  * 生图工作台右栏「分镜内容」模式（分镜阶段）：
- * 主体为当前分镜的**单一文本编辑框**，内容即页块文本（`第X格` 标题 + `景别：内容` 等字段行）。
+ * 主体为当前分镜的**单一文本编辑框**，内容即页块文本（页级：`画面：` / `对白：` 等字段行；旧数据：`第X格` 标题 + 字段行）。
  *
  * **文本以原文为准（2026-09-22 改）**：编辑框显示与保存的都是 `panel.blockText`（用户写的原文），
  * 不再把解析结果按字段顺序重排回文本 —— 用户怎么改就怎么存。解析出的 `cells` 只作派生数据

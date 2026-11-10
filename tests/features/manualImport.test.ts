@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseStoryboardResponse, parsePanelBlock, serializePanelBlock, summarizeCells, cellCountLabel, resolvePanelCellLabel } from '../../src/modules/comic/services/storyboardService';
+import { parseStoryboardResponse, parsePanelBlock, parsePageLevelBlock, serializePanelBlock, summarizeCells, cellCountLabel, resolvePanelCellLabel } from '../../src/modules/comic/services/storyboardService';
 import { parseAssetExtractionResponse, countCandidatesAppearances } from '../../src/modules/comic/services/assetExtractionService';
 import { sanitizeExternalAiResult } from '../../src/modules/comic/services/manualImportService';
 
@@ -229,20 +229,22 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(parsePanelBlock(upgraded)).toEqual(cells);
   });
 
-  it('分镜：旧数据（无 cells）序列化为新页块格式，页级对白/旁白拆回格内', () => {
+  it('分镜：旧数据（无 cells）按页级协议序列化，页级对白/旁白各占一行', () => {
     const legacy = {
       id: 'p1', order: 1, content: '两人对峙', shot: '中景',
       dialogue: '角色A：放它走吧', narration: '夜深了', assetBindings: [],
     };
     const text = serializePanelBlock(legacy as any);
     expect(text).toBe([
-      '第1格',
-      '景别：中景',
       '画面：两人对峙',
-      '台词：角色A：“放它走吧”',
+      '对白：角色A：“放它走吧”',
       '旁白：夜深了',
     ].join('\n'));
-    expect(parsePanelBlock(text)).toHaveLength(1);
+    // 页级文本没有格结构，不能再被折成一格
+    expect(parsePanelBlock(text)).toEqual([]);
+    const parsed = parsePageLevelBlock(text, [], '', {});
+    expect(parsed?.content).toBe('两人对峙');
+    expect(parsed?.speech?.map((item) => item.kind)).toEqual(['对白', '旁白']);
   });
 
   it('分镜：完全空白页不给格块（不产生空的格标题）', () => {
@@ -257,12 +259,19 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(resolvePanelCellLabel(declared)).toBe('三格');
     // 旧数据无 cellLabel：按实际格数推导
     expect(resolvePanelCellLabel({ id: 'p2', order: 2, content: 'x', cells: [{ content: 'a' }, { content: 'b' }], assetBindings: [] } as any)).toBe('双格');
-    expect(resolvePanelCellLabel({ id: 'p3', order: 3, content: 'x', assetBindings: [] } as any)).toBe('单格');
+    // 页级协议不产 cells：没有格数建议时不给标签（不能误导成「单格」）
+    expect(resolvePanelCellLabel({ id: 'p3', order: 3, content: 'x', assetBindings: [] } as any)).toBe('');
+    // 页级协议按「格数建议」展示
+    expect(resolvePanelCellLabel({ id: 'p4', order: 4, content: 'x', cellCountHint: 3, assetBindings: [] } as any)).toBe('三格');
   });
 
-  it('分镜：页块文本为空 / 无格标记时兜底，不丢内容', () => {
+  it('分镜：页块文本为空 / 无格标记时按页级处理，不造假的格', () => {
     expect(parsePanelBlock('')).toEqual([]);
-    expect(parsePanelBlock('随便一段没有格标记的文字')).toEqual([{ content: '随便一段没有格标记的文字' }]);
+    // 没有格结构 = 页级文本，不该被折成一格
+    expect(parsePanelBlock('随便一段没有格标记的文字')).toEqual([]);
+    // 没有格结构 = 页级文本，不该被折成一格；整段文字按「画面」兜住，不丢内容
+    expect(parsePageLevelBlock('随便一段没有格标记的文字', [], '', {})?.content).toBe('随便一段没有格标记的文字');
+    expect(parsePageLevelBlock('画面：两人对峙', [], '', {})?.content).toBe('两人对峙');
   });
 
   it('资产：解析中文报告为候选（# 人物 / ## 名称 / 字段 / 视觉状态）', () => {

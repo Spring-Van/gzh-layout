@@ -235,6 +235,23 @@
                   </svg>
                 </div>
               </div>
+
+              <!-- 批量并发数：分镜与资产生图共用这一份（不是某一类资产的属性） -->
+              <div>
+                <label class="block text-xs text-text-secondary mb-2">批量并发数</label>
+                <input
+                  v-model.number="config.concurrency"
+                  type="number"
+                  min="1"
+                  :max="MAX_BATCH_GEN_CONCURRENCY"
+                  step="1"
+                  class="w-full bg-input-bg border border-border-subtle rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-cyan-500/30 transition-colors"
+                  :placeholder="String(DEFAULT_BATCH_GEN_CONCURRENCY)"
+                />
+                <p class="mt-1.5 text-[11px] leading-4 text-text-muted">
+                  批量生图时最多同时发几个请求，默认 {{ DEFAULT_BATCH_GEN_CONCURRENCY }}。网关报 429 限流时调低，接口够快可上调（上限 {{ MAX_BATCH_GEN_CONCURRENCY }}）。
+                </p>
+              </div>
             </template>
 
             <!-- 共用属性 Tab：左右分栏 -->
@@ -606,6 +623,11 @@ import {
   reindexBlockSortOrders,
   normalizeImageGenConfig,
 } from "@comic/utils/sharedBlocks";
+import {
+  clampBatchConcurrency,
+  DEFAULT_BATCH_GEN_CONCURRENCY,
+  MAX_BATCH_GEN_CONCURRENCY,
+} from "@comic/utils/batchGenConcurrency";
 
 const toast = useToast();
 
@@ -768,7 +790,14 @@ watch(
   (open) => {
     if (!open) return;
     const migrated = migrateLegacyImageGenConfig(props.initialConfig);
-    config.value = normalizeImageGenConfig(migrated);
+    const normalized = normalizeImageGenConfig(migrated);
+    // 并发数没配过时把默认值铺进输入框：留空会让人以为「不支持配置」，
+    // 而保存时本来也会收敛成默认值（见 clampBatchConcurrency）
+    config.value = {
+      ...normalized,
+      concurrency:
+        normalized.concurrency ?? DEFAULT_BATCH_GEN_CONCURRENCY,
+    };
     resetRefUsageDraft();
 
     // 校验模型是否仍存在
@@ -1016,7 +1045,12 @@ const autoSaveConfig = async () => {
   // 自动保存也是「读 config 落库」：先把用途草稿合进来，别把用户刚改的文本丢掉
   mergeRefUsageDraft();
   const plainConfig = JSON.parse(
-    JSON.stringify(normalizeImageGenConfig(config.value)),
+    JSON.stringify(
+      normalizeImageGenConfig({
+        ...config.value,
+        concurrency: clampBatchConcurrency(config.value.concurrency),
+      }),
+    ),
   ) as ImageGenConfig;
   try {
     const project = await comicDb.getProject(props.projectId);
@@ -1092,7 +1126,11 @@ const save = () => {
   }
   // 参考图用途草稿写回配置（否则改过的用途文本不会随着这次保存落库）
   mergeRefUsageDraft();
-  const finalConfig = normalizeImageGenConfig(config.value);
+  // 并发数在输入框里可能是空串或越界值（v-model.number 清空会变成 ''），落库前统一收敛
+  const finalConfig = normalizeImageGenConfig({
+    ...config.value,
+    concurrency: clampBatchConcurrency(config.value.concurrency),
+  });
   emit("save", finalConfig);
   close();
 };

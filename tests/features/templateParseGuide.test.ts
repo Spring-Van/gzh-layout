@@ -18,10 +18,26 @@ describe('templateParseGuide · 样例与解析器同源', () => {
     }
   });
 
-  it('分镜样例可解析出 1 页 2 格', () => {
+  it('分镜样例可解析出 1 页（页级协议：无格、说明书不解析）', () => {
     const panels = parseStoryboardResponse(TEMPLATE_PARSE_GUIDES.storyboard!.sample, [], 'c1', {});
     expect(panels).toHaveLength(1);
-    expect(panels[0].cells?.length).toBe(2);
+    const panel = panels[0]!;
+    // 页头「·」后是页标题，不再是格数／结构名
+    expect(panel.title).toBe('雨夜认尸');
+    expect(panel.cells).toBeUndefined();
+    expect(panel.content).toContain('停尸间');
+    expect(panel.narration).toContain('雨还在下');
+    expect(panel.dialogue).toContain('是这个人吗');
+    // 文字按出现顺序保留：旁白 → 对白 → 心声
+    expect(panel.speech?.map(item => item.kind)).toEqual(['旁白', '对白', '心声']);
+    // 说明书字段不落结构化字段，也不能被当成「说话人：台词」
+    expect(panel.dialogue).not.toContain('剧情目的');
+    expect(panel.dialogue).not.toContain('页面容量');
+    // 页级出场资产解析成绑定（样例没给资产库，名字与状态名原样保留）
+    expect(panel.assetBindings.map(binding => `${binding.assetName}（${binding.visualVersionName}）`))
+      .toEqual(['林小雨（黑色大衣）', '法医（白大褂）']);
+    // 默认协议不再产出「格数建议」
+    expect(panel.cellCountHint).toBeUndefined();
   });
 
   it('资产提取样例可解析出人物与场景各一个', () => {

@@ -9,6 +9,7 @@ import type {
 } from '../../src/modules/comic/types';
 import {
   buildExtractionConfirmResult,
+  createAssetFromCandidate,
   findOrphanEntries,
   overrideAssetWithCandidate,
   pruneOrphanEntries,
@@ -625,6 +626,55 @@ describe('非提取产出的状态（origin: manual）在重新提取确认时�
     const overridden = overrideAssetWithCandidate(makeSceneAsset(), candidate, CHAPTER);
 
     expect(overridden.variants.map((item) => item.id)).toEqual(['variant-default', 'variant-camera']);
+  });
+});
+
+/**
+ * 2026-11-09：模型偶尔只写 `## 棺木` 的字段、漏掉 `### 视觉状态：` 块。
+ * 生图的单位是视觉状态 —— 这类残稿在生图工作台里就是「0 个视觉状态 + 右侧整块空白」，
+ * 提示词、出图、分镜绑定全都没有落脚点。确认链路必须保证每条资产至少一个状态。
+ */
+describe('资产至少一个视觉状态（漏写状态块的残稿兜底）', () => {
+  const propCandidate = () => makeCandidate({
+    id: 'cand-prop',
+    type: 'prop',
+    name: '棺木',
+    suggestedAssetId: undefined,
+    decision: 'create',
+    attributes: { 用途: '停灵安放遗体', 轮廓各面: '正面棺盖闭合·侧面深木纹', 材质光泽: '深色实木·哑光·厚重' },
+    states: [],
+  });
+
+  it('createAssetFromCandidate：只有字段没有状态时补一个「全章默认」状态', () => {
+    const created = createAssetFromCandidate(propCandidate(), CHAPTER);
+
+    expect(created.variants).toHaveLength(1);
+    expect(created.variants[0]).toMatchObject({
+      name: '全章·棺木',
+      description: '同资产字段',
+      anchor: '全章默认',
+      firstAppearanceChapterId: CHAPTER,
+    });
+    expect(created.variants[0].tags?.length).toBeGreaterThan(0);
+    expect(created.variants[0].referenceImageIds).toEqual([]);
+  });
+
+  it('确认链路：不会产出「0 个视觉状态」的空壳资产，章节引用直接指向兜底状态', () => {
+    const result = buildExtractionConfirmResult(makeRun([propCandidate()]), CHAPTER, [], []);
+
+    expect(result.assets).toHaveLength(1);
+    expect(result.assets[0].variants).toHaveLength(1);
+    expect(result.chapterAssets).toHaveLength(1);
+    expect(result.chapterAssets[0].variantId).toBe(result.assets[0].variants[0].id);
+  });
+
+  it('已有资产带状态时不被兜底状态污染', () => {
+    const candidate = makeCandidate({ states: [] });
+
+    const overridden = overrideAssetWithCandidate(makeAsset(), candidate, CHAPTER);
+
+    expect(overridden.variants.map((item) => item.id)).toEqual(['variant-a', 'variant-b']);
+    expect(overridden.variants.some((item) => item.name.startsWith('全章·'))).toBe(false);
   });
 });
 

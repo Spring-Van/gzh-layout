@@ -25,14 +25,15 @@
           <section v-if="variables.length">
             <div class="mb-2 flex items-center justify-between gap-3">
               <h3 class="text-xs font-semibold text-text-primary">可用变量（{{ variables.length }}）</h3>
-              <span class="text-[11px] text-text-muted">模板里写 {{ variableTag(variables[0]!.name) }} 才会替换成实际内容</span>
+              <span class="text-[11px] text-text-muted">模板里写这些 tag 才会替换成实际内容</span>
             </div>
-            <ul class="space-y-1.5 rounded-md border border-border-subtle bg-input-bg px-4 py-3">
-              <li v-for="spec in variables" :key="spec.name" class="flex items-start gap-2 text-[11px] leading-5">
-                <code class="shrink-0 rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 font-mono text-cyan-700">{{ variableTag(spec.name) }}</code>
-                <span class="min-w-0 text-text-secondary">{{ spec.desc }}</span>
-              </li>
-            </ul>
+            <div class="flex flex-wrap gap-1.5 rounded-md border border-border-subtle bg-input-bg px-4 py-3">
+              <code
+                v-for="spec in variables"
+                :key="spec.name"
+                class="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 font-mono text-[11px] leading-5 text-cyan-700"
+              >{{ variableTag(spec.name) }}</code>
+            </div>
           </section>
 
           <section>

@@ -1,16 +1,19 @@
 <template>
   <div class="flex h-full flex-col overflow-hidden">
-    <div class="flex shrink-0 items-center justify-between border-b border-border-subtle px-3 py-2.5">
-      <p class="text-xs font-medium text-text-primary">分镜 {{ panel.order }} 成图</p>
-      <div class="flex items-center gap-2">
+    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+      <p class="truncate text-xs font-medium text-text-primary">分镜 {{ panel.order }} 成图</p>
+      <!-- 生图入口统一在右栏「单镜操作」；「图片编辑」贴着成图放这里，看到图就能就手改 -->
+      <div class="flex shrink-0 items-center gap-1.5">
         <span v-if="isGenerating" class="flex items-center gap-1 text-[11px] text-cyan-400"><LoaderCircle :size="12" class="animate-spin" />生成中</span>
+        <span v-else-if="images.length > 1" class="text-[11px] text-text-muted">{{ currentIndex + 1 }}/{{ images.length }}</span>
         <button
-          class="rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-          :disabled="isGenerating || !readyToGenerate"
-          :title="!readyToGenerate ? '请先推导或编辑画面描述' : '使用画面描述 + 资产参考图生图'"
-          @click="$emit('generate')"
+          class="flex items-center gap-1 rounded-md border border-cyan-500/40 px-1.5 py-1 text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:border-border-subtle disabled:text-text-muted disabled:hover:bg-transparent"
+          :disabled="!images.length"
+          :title="images.length ? '打开单图调整：按 AI 要求重画，或在画布上贴纸 / 文字 / 水印' : '先生成一张图再编辑'"
+          @click="$emit('edit-image')"
         >
-          {{ images.length ? '重新生成' : '生成图片' }}
+          <Wand2 :size="12" />
+          图片编辑
         </button>
       </div>
     </div>
@@ -87,7 +90,7 @@
  * 悬停主图出现左右切换箭头，切到哪张立即生效；右下角删除，带确认弹窗。
  */
 import { computed, ref } from 'vue'
-import { ChevronLeft, ChevronRight, ImageIcon, LoaderCircle, Trash2 } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, ImageIcon, LoaderCircle, Trash2, Wand2 } from 'lucide-vue-next'
 import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import ImageContextMenu from '@comic/components/common/ImageContextMenu.vue'
 import { useImageContextMenu } from '@comic/composables/useImageContextMenu'
@@ -98,27 +101,20 @@ const props = defineProps<{
   panel: LongProjectStoryboardPanel
   artwork?: LongProjectPanelArtwork
   isGenerating?: boolean
-  /**
-   * 当前选中的候选提示词条是否已有正文。
-   * 不传则回落到 `artwork.imagePrompt`（第 1 条）—— 传了才与「选中哪条发哪条」一致。
-   */
-  promptReady?: boolean
 }>()
 
 defineEmits<{
-  (e: 'generate'): void
   /** 切换成图：参数为方向（-1 上一张 / 1 下一张），落库由父级处理。 */
   (e: 'switch-image', direction: -1 | 1): void
   /** 删除当前显示的成图（确认弹窗已在本组件内通过）。 */
   (e: 'delete-image'): void
+  /** 打开「单图调整」弹窗（AI 调整 + 自由编辑）。 */
+  (e: 'edit-image'): void
   (e: 'preview', payload: { images: string[]; index: number }): void
 }>()
 
 /** 本镜全部生成图（按生成顺序）。 */
 const images = computed(() => props.artwork?.generatedImageIds ?? [])
-
-/** 能否生图：以当前选中提示词条的正文为准（未传时回落到第 1 条）。 */
-const readyToGenerate = computed(() => props.promptReady ?? Boolean(props.artwork?.imagePrompt?.trim()))
 
 /** 当前显示的下标：以 selectedImageId 定位，悬空（被删/未选）时回落第一张。 */
 const currentIndex = computed(() => {

@@ -1,4 +1,4 @@
-import { findOrphanEntries, pruneOrphanEntries, repairDanglingBindings, repairDanglingChapterAssets } from './assetExtractionConfirm'
+import { buildDefaultVariant, findOrphanEntries, pruneOrphanEntries, repairDanglingBindings, repairDanglingChapterAssets } from './assetExtractionConfirm'
 import { normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
 import type { ComicProject } from '@comic/types'
 
@@ -111,6 +111,8 @@ export interface ProjectSweepReport extends ChapterCleanupReport {
   clearedReferenceOrders: number
   /** 被自愈归一的候选提示词条数（text 为 null 等违规值） */
   normalizedPromptSlots: number
+  /** 被补上「全章默认」视觉状态的空壳资产数 */
+  defaultVariants: number
 }
 
 /**
@@ -181,6 +183,8 @@ export function hasSweepWork(data: LongProjectData): boolean {
   if ((data.assetExtractionRuns ?? []).length !== plan.keepExtractRunIds.size) return true
   if ((data.panelArtworks ?? []).some((artwork) => !plan.livePanelIds.has(artwork.panelId))) return true
   if (hasDanglingChapterAsset(data)) return true
+  // 空壳资产：有字段但没有视觉状态（生图工作台里是「0 个视觉状态」的空白），载入时补一个默认状态
+  if ((data.assets ?? []).some((asset) => !(asset.variants ?? []).length)) return true
   // 类型里已移除的死字段，旧库里可能还留着
   if ('assetPromptRuns' in (data as unknown as Record<string, unknown>)) return true
   if ((data.panelArtworks ?? []).some((artwork) => artwork.referenceImageOrder?.length)) return true
@@ -219,6 +223,7 @@ export function sweepProjectData(data: LongProjectData): ProjectSweepReport {
     assetExtractionRuns: 0, chapterAssets: 0, variants: 0, assets: 0, repairedRuns: 0,
     reassignedChapterAssets: 0, droppedChapterAssets: 0,
     danglingChapters: 0, clearedSourceRunIds: 0, clearedReferenceOrders: 0, normalizedPromptSlots: 0,
+    defaultVariants: 0,
   }
   const plan = planSweep(data)
   // 死字段：`assetPromptRuns` 已从类型移除（全项目零读写），旧库里可能还留着一坨
@@ -278,9 +283,19 @@ export function sweepProjectData(data: LongProjectData): ProjectSweepReport {
   report.panelArtworks += (data.panelArtworks ?? []).length - panelArtworks.length
   report.assetExtractionRuns += (data.assetExtractionRuns ?? []).length - assetExtractionRuns.length
 
+  // ⑤ 空壳资产自愈：有字段、0 个视觉状态（提取时模型漏写 `### 视觉状态：` 块）。
+  // 生图的单位是状态，这类资产在生图工作台里表现为「0 个视觉状态 + 右侧整块空白」，
+  // 既不能生成资产提示词，也不能出图、绑定。补一个「全章默认」状态让资产重新可用。
+  const assets = (data.assets ?? []).map((asset) => {
+    if ((asset.variants ?? []).length) return asset
+    report.defaultVariants += 1
+    return { ...asset, variants: [buildDefaultVariant(asset, asset.sourceChapterIds?.[0] ?? '')], updatedAt: Date.now() }
+  })
+
   data.storyboardRuns = storyboardRuns
   data.panelArtworks = panelArtworks
   data.assetExtractionRuns = assetExtractionRuns
   data.chapterAssets = repairedChapterAssets.chapterAssets
+  data.assets = assets
   return report
 }

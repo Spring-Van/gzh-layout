@@ -19,6 +19,7 @@
         :storyboard-runs="storyboardRuns"
         :chapter-names="chapterNames"
         :asset-gen-config="assetGenConfig"
+        :batch-concurrency="batchConcurrency"
         :painting-style="project?.comicConfig?.paintingStyle"
         :focus-target="focusTarget"
         :mutate-long-project-data="mutateLongProjectData"
@@ -94,12 +95,18 @@
           <button
             class="primary-button h-9 shrink-0 px-3 text-xs"
             :disabled="!assetTabRef?.workbench?.hasGenTargets || assetTabRef?.workbench?.batchBusy"
-            :title="assetTabRef?.workbench?.hasGenTargets ? '串行生成视觉状态参考图' : '没有可生图的视觉状态（需先有提示词且未成图）'"
+            :title="assetTabRef?.workbench?.hasGenTargets ? `并行生成视觉状态参考图（最多 ${batchConcurrency} 路同时进行，可在绘图配置里调整）` : '没有可生图的视觉状态（需先有提示词且未成图）'"
             @click="assetTabRef?.workbench?.runBatchGen()"
           >
             <LoaderCircle v-if="assetTabRef?.workbench?.batchBusy" :size="14" class="animate-spin" />
             批量生图{{ assetTabRef?.workbench?.batchBusy ? ` ${assetTabRef?.workbench?.batchDone}/${assetTabRef?.workbench?.batchTotal}` : '' }}
           </button>
+          <button
+            v-if="assetTabRef?.workbench?.batchBusy"
+            class="secondary-button h-9 shrink-0 px-3 text-xs"
+            title="不再发起新的生图请求，已在跑的几张会跑完"
+            @click="assetTabRef?.workbench?.cancelBatchGen()"
+          >取消</button>
         </template>
       </PanelGenAssetTab>
       <div v-else class="flex h-full items-center justify-center text-sm text-text-secondary">请先选择章节</div>
@@ -115,6 +122,17 @@
       :parse="parseExtractionPreview"
       @confirm="confirmExtractionImport"
       @close="extractImportVisible = false"
+    />
+
+    <!-- 导入覆盖确认：z-[150] 必须高于手动导入弹窗（z-[140]），否则确认框被导入弹窗遮罩盖住点不到。
+         用封装弹窗而非 window.confirm：原生阻塞弹窗关闭后，工作台右栏输入框会失焦打不了字。 -->
+    <ConfirmDialog
+      v-model="importConfirmVisible"
+      z-index-class="z-[150]"
+      title="覆盖已有提取结果"
+      content="本章已有资产提取结果，导入将生成新一版候选，是否继续？"
+      confirm-text="覆盖导入"
+      @confirm="handleExtractionImportConfirm"
     />
 
     <!-- 确认本章资产前的明细弹窗：覆盖严格全删、不做跨章保护，跨章影响必须先看见 -->
@@ -144,6 +162,7 @@ import { useToast } from '@comic/composables/useToast'
 import PromptRunBar from '@comic/components/common/PromptRunBar.vue'
 import ManualResultImportDialog from '@comic/components/common/ManualResultImportDialog.vue'
 import ConfirmExtractionDialog from '@comic/components/ConfirmExtractionDialog.vue'
+import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import PanelGenAssetTab from '@comic/components/panel-gen/PanelGenAssetTab.vue'
 import {
   buildAssetExtractionPrompt,
@@ -154,6 +173,7 @@ import {
 } from '@comic/services/assetExtractionService'
 import { selectDroppedVariants } from '@comic/services/assetExtractionConfirm'
 import { sweepProjectData } from '@comic/services/projectDataCleanup'
+import { DEFAULT_BATCH_GEN_CONCURRENCY } from '@comic/utils/batchGenConcurrency'
 import type {
   ComicProject,
   LongProjectAssetExtractionRun,
@@ -264,6 +284,8 @@ const storyboardRuns = computed(() => project.value?.longProjectData?.storyboard
 /** 章节 id → 名称（引用文案展示用，避免在子组件里再解一遍章节树）。 */
 const chapterNames = computed(() => Object.fromEntries(chapters.value.map((chapter) => [chapter.id, chapter.name])))
 const assetGenConfig = computed(() => project.value?.longProjectData?.assetGenConfig)
+/** 批量生图并发数：与分镜共用项目级绘图配置（缺省 15，抽屉里可调）。 */
+const batchConcurrency = computed(() => project.value?.imageGenConfig?.concurrency ?? DEFAULT_BATCH_GEN_CONCURRENCY)
 
 /** 本章原文分析 / 漫画剧本文档（资产提取的管线上下文）。 */
 const analysisDoc = computed(() => (project.value?.longProjectData?.chapterAnalyses ?? []).find((doc) => doc.chapterId === chapterId.value))
@@ -416,11 +438,32 @@ function parseExtractionPreview(content: string): { title: string; items: string
   }
 }
 
+/** 导入覆盖确认（本章已有提取结果时先弹封装弹窗）。 */
+const importConfirmVisible = ref(false)
+const pendingExtractImport = ref<string | null>(null)
+
 /** 确认导入资产：解析为候选 → 创建 completed run → 复用 AssetExtractionReview 审核确认链路。 */
 async function confirmExtractionImport(content: string) {
   const chapter = currentChapter.value
   if (!chapter || !content.trim() || extractImporting.value) return
-  if (latestExtractRun.value && !window.confirm('本章已有资产提取结果，导入将生成新一版候选，是否继续？')) return
+  if (latestExtractRun.value) {
+    pendingExtractImport.value = content
+    importConfirmVisible.value = true
+    return
+  }
+  await applyExtractionImport(content)
+}
+
+/** 覆盖确认后的真正落库；导入弹窗在这一步才关闭。 */
+function handleExtractionImportConfirm() {
+  const content = pendingExtractImport.value
+  pendingExtractImport.value = null
+  if (content) void applyExtractionImport(content)
+}
+
+async function applyExtractionImport(content: string) {
+  const chapter = currentChapter.value
+  if (!chapter || !content.trim() || extractImporting.value) return
   extractImporting.value = true
   // 先让「导入中…」渲染出来，再跑解析与写库（两者都是同步重活，不然按钮看起来没反应）
   await nextTick()

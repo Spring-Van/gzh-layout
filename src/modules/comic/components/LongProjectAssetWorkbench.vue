@@ -177,6 +177,15 @@
             @pick-images="(v) => openAssetPicker(selectedItem!.asset, v)"
             @preview="(payload) => openPreview(payload)"
           />
+          <!--
+            空壳资产兜底：只有字段、没有视觉状态（提取时模型漏写 `### 视觉状态：` 块）。
+            生图的单位是状态，这里没状态就整块空白 —— 必须给出原因与去处，不能让用户对着白屏猜。
+          -->
+          <div v-else class="flex h-full flex-col items-center justify-center px-6 text-center">
+            <Boxes :size="26" class="mb-3 text-text-muted" />
+            <p class="text-sm text-text-secondary">这条资产还没有视觉状态</p>
+            <p class="mt-1.5 max-w-xs text-xs leading-5 text-text-muted">生图、资产提示词与分镜绑定都以视觉状态为单位。到「信息」页重新确认一次提取即可补上（确认时会自动补一个「全章默认」状态）。</p>
+          </div>
         </div>
       </div>
       <div v-else class="flex min-w-0 flex-1 flex-col items-center justify-center text-center">
@@ -341,6 +350,7 @@ import { getSharedRefImages } from '@comic/utils/sharedBlocks'
 import { buildRefNoteSection } from '@comic/services/assetRefManifest'
 import { ASSET_DESCRIPTION_TITLES, ASSET_LAYOUT_TITLES } from '@comic/services/assetSectionTitles'
 import { buildOverwriteActiveSlotPatch, resolveActiveGenSlot, slotAttachShared } from '@comic/utils/genPromptSlots'
+import { resolveBatchConcurrency } from '@comic/utils/batchGenConcurrency'
 import { buildAssetPromptPrompt, buildSingleAssetPrompt, buildStyleContext, buildTargetList, generateAssetPrompts, rewriteAssetPrompt, type AssetPromptTarget } from '@comic/services/assetPromptService'
 import { AssetPromptParseError, describeParseFailure, parseAssetPromptResponse, type AssetPromptParseDiagnostics } from '@comic/services/assetPromptParser'
 import type { AssetUsageIndex } from '@comic/services/assetUsageService'
@@ -358,6 +368,8 @@ interface Props {
   imageModels: ModelConfig[]
   templates: PromptTemplate[]
   assetGenConfig?: AssetGenConfig
+  /** 批量生图并发数（项目级绘图配置，与分镜生图共用；缺省 15） */
+  batchConcurrency?: number
   paintingStyle?: string
   /** 接力定位目标（从分镜页跳转时携带，选中具体资产/视觉状态）。 */
   focusTarget?: { assetId: string; variantId?: string } | null
@@ -415,6 +427,8 @@ const promptBatchBusy = ref(false)
 const batchBusy = ref(false)
 const batchDone = ref(0)
 const batchTotal = ref(0)
+/** 批量生图取消标记（并行语义：不再取新任务，已在跑的那几张允许跑完）。 */
+let batchGenCancelled = false
 
 // ========== 派生数据 ==========
 
@@ -1221,7 +1235,7 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
       config.quality ?? '',
     )
     if (result.success && result.imageUrl) {
-      emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
+      emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(asset.id, variant.id, result.imageUrl) })
       // 兼容模式下参考图是链接直发网关，网关可能压根没认（静默忽略）→ 提醒用户核对成图
       notifyGenWarning(toast, result.warning)
     } else {
@@ -1236,10 +1250,14 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
 }
 
 /**
- * 批量生图：串行执行（保证风格稳定与 API 稳定性），结果进入各状态的生成预览区。
+ * 批量生图：**并行**执行，结果进入各状态的生成预览区。
  *
- * 三类资产可以配不同的模型与比例 —— 所以**模型与参数在循环内按 `asset.type` 现取**，
+ * 三类资产可以配不同的模型与比例 —— 所以**模型与参数在每张图自己那一轮里按 `asset.type` 现取**，
  * 不能像以前那样在循环外取一次（那会让场景/道具套用人物的模型）。
+ *
+ * 并发数来自项目级绘图配置（与分镜生图共用一份，缺省 15），且不超过待生成数量。
+ * 为什么敢并发：每张图只读自己的 variant、写自己的 patch；落库走 `mutateLongProjectData`
+ * 的串行队列（同轮排队还会合批成一次全量写），不同 variant 之间没有共享可变状态。
  */
 async function runBatchGen() {
   if (batchBusy.value || !hasGenTargets.value) return
@@ -1253,18 +1271,24 @@ async function runBatchGen() {
   }
   batchBusy.value = true
   batchDone.value = 0
-  batchTotal.value = genTargets.value.length
+  batchGenCancelled = false
+  // 必须先快照：genTargets 依赖 generatedImageIds，出图中会实时缩水
+  const queue = [...genTargets.value]
+  batchTotal.value = queue.length
+  const limit = resolveBatchConcurrency({ concurrency: props.batchConcurrency }, queue.length)
   let failed = 0
   let firstError = ''
-  // 兼容模式的参考图提示在批量里每张都一样：只留第一条，循环结束后弹一次（不然刷屏）
+  // 兼容模式的参考图提示在批量里每张都一样：只留第一条，结束弹一次（不然刷屏）
   let firstWarning = ''
-  for (const { asset, variant } of genTargets.value) {
+
+  const runOne = async (target: { asset: LongProjectAsset; variant: LongProjectAssetVariant }) => {
+    const { asset, variant } = target
     const slot = activeGenSlot(variant)
     // 机位图条没选基准图 → 直接算一次失败，别发一个没有空间基准的九宫格请求
     if (isCameraSheetSlot(slot) && !slot.baseImageId) {
       failed += 1
       batchDone.value += 1
-      continue
+      return
     }
     genBusyIds.add(variant.id)
     try {
@@ -1279,7 +1303,8 @@ async function runBatchGen() {
         config.quality ?? '',
       )
       if (result.success && result.imageUrl) {
-        emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(variant, result.imageUrl) })
+        // 结果补丁按**最新**的 variant 拼（并发期间快照可能已过期）
+        emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(asset.id, variant.id, result.imageUrl) })
         firstWarning ||= result.warning ?? ''
       } else {
         failed += 1
@@ -1294,7 +1319,24 @@ async function runBatchGen() {
       batchDone.value += 1
     }
   }
+
+  /** 固定数量的工人抢队列：谁先出图谁接下一个状态，不等最慢的那张。 */
+  const worker = async () => {
+    while (queue.length) {
+      // 取消后不再取新任务；已在跑的那几张允许自然完成（中断只白花一次调用费）
+      if (batchGenCancelled) return
+      const target = queue.shift()
+      if (!target) return
+      await runOne(target)
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => worker()))
+
   batchBusy.value = false
+  if (batchGenCancelled) {
+    toast.info(`已取消批量生图（完成 ${batchDone.value}/${batchTotal.value}）`)
+    return
+  }
   // 风险提示排在结果 toast 之前：先说「图可能没用上参考图」，再说成功几张
   notifyGenWarning(toast, firstWarning)
   // 失败原因可能很长（图床错误带完整响应），截一段够定位就行，别把 toast 撑成两行
@@ -1303,16 +1345,34 @@ async function runBatchGen() {
   toast[failed ? 'error' : 'success'](`批量生图完成：成功 ${batchTotal.value - failed}，失败 ${failed}${detail}，请在各状态预览区查看`)
 }
 
+/** 取消批量生图：不再发新请求，已在跑的那几张允许自然完成。 */
+function cancelBatchGen() {
+  batchGenCancelled = true
+}
+
+/**
+ * 当前最新的某个视觉状态。
+ * 并发生图期间 `genTargets` 里的 variant 是**起始快照**，拼 `generatedImageIds` 必须重新取，
+ * 否则后完成的图会用旧数组覆盖先完成的（丢图）。
+ */
+function latestVariantOf(assetId: string, variantId: string): LongProjectAssetVariant | undefined {
+  const fromWork = props.assets.find((item) => item.id === assetId)?.variants.find((item) => item.id === variantId)
+  if (fromWork) return fromWork
+  return (props.allAssets ?? []).find((item) => item.id === assetId)?.variants.find((item) => item.id === variantId)
+}
+
 /**
  * 生图结果补丁：图**照样存进这个视觉状态**（用户要求，图墙里直接能看到九宫格），
  * 但机位图条产出的图再记一笔来源（`cameraSheetImageIds`），
  * 分镜取图（`resolvePanelRefImage`）据此排除 —— 九宫格绝不能当场景参考图塞进漫画格。
  */
-function buildGenResultPatch(variant: LongProjectAssetVariant, imageUrl: string): Partial<LongProjectAssetVariant> {
+function buildGenResultPatch(assetId: string, variantId: string, imageUrl: string): Partial<LongProjectAssetVariant> {
+  const variant = latestVariantOf(assetId, variantId)
   const patch: Partial<LongProjectAssetVariant> = {
-    generatedImageIds: [...(variant.generatedImageIds ?? []), imageUrl],
+    generatedImageIds: [...(variant?.generatedImageIds ?? []), imageUrl],
   }
-  if (isCameraSheetSlot(activeGenSlot(variant))) {
+  // 机位图条产出的九宫格单独记一笔来源，分镜取图据此排除；取不到最新状态就不记
+  if (variant && isCameraSheetSlot(activeGenSlot(variant))) {
     patch.cameraSheetImageIds = [...(variant.cameraSheetImageIds ?? []), imageUrl]
   }
   return patch
@@ -1585,6 +1645,7 @@ defineExpose({
     nextTick(() => { selectedVariantId.value = variantId })
   },
   runBatchGen,
+  cancelBatchGen,
 })
 </script>
 

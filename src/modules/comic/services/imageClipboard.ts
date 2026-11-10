@@ -18,6 +18,28 @@ export async function copyImageToClipboard(url: string): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
 }
 
+/**
+ * 图片地址 → 同源 blob URL，供 canvas 绘制（单图调整的编辑画布）。
+ *
+ * 为什么不能把地址直接喂给 `<img crossOrigin>` 再 `drawImage`：
+ * - `app-image://` 是本应用私有协议，跨源，canvas 会被标脏，`toDataURL` 直接抛 SecurityError；
+ * - `http(s)` 图床多数不回 ACAO 头，同样会被标脏。
+ * 先取成 Blob 再转 blob URL 就在同源内，导出不再受限制；远端图床取不到时还会回落主进程读。
+ *
+ * 结果按源地址缓存：同一张图反复进编辑模式不必重读（几 MB 的图读一次几十毫秒）。
+ */
+const canvasUrlCache = new Map<string, string>()
+
+export async function toCanvasSafeImageUrl(url: string): Promise<string> {
+  if (!url) throw new Error('缺少图片地址')
+  const cached = canvasUrlCache.get(url)
+  if (cached) return cached
+  const blob = await loadImageBlob(url)
+  const objectUrl = URL.createObjectURL(blob)
+  canvasUrlCache.set(url, objectUrl)
+  return objectUrl
+}
+
 /** 优先渲染进程取图；跨域失败（Failed to fetch）再交给主进程读。 */
 async function loadImageBlob(url: string): Promise<Blob> {
   try {

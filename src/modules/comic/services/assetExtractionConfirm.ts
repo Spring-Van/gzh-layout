@@ -43,20 +43,60 @@ function preservableManualVariants(asset: LongProjectAsset, keptIds: Set<string>
 }
 
 /**
+ * 资产至少要有一个视觉状态。
+ *
+ * 为什么必须有：生图的单位是**视觉状态**，不是资产 —— 资产提示词、出图、分镜绑定、
+ * 章节引用全部落在 `variant` 上。只有字段没有状态的资产，在生图工作台里就是
+ * 「0 个视觉状态 + 右侧整块空白」，既不能生成提示词也不能出图（用户实报）。
+ *
+ * 触发场景：模型输出 `## 棺木` 后直接写字段、漏掉了 `### 视觉状态：` 块。
+ * 这类残稿一律补一个「全章默认」状态，视觉描述写「同资产字段」——
+ * 场景与道具的字段行本身已是完整视觉定义，状态层不需要再写一遍。
+ */
+export function buildDefaultVariant(
+  asset: Pick<LongProjectAsset, 'name' | 'type' | 'attributes'>,
+  chapterId: string,
+): LongProjectAssetVariant {
+  const now = Date.now()
+  const tokens = Object.values(asset.attributes ?? {})
+    .flatMap((value) => String(value).split(/[·｜|、，,]/))
+    .map((token) => token.trim())
+    .filter((token) => token && token.length <= 12)
+  return {
+    id: uuidv4(),
+    name: `全章·${asset.name}`,
+    description: '同资产字段',
+    anchor: '全章默认',
+    firstAppearanceChapterId: chapterId,
+    chapterRange: { startChapterId: chapterId },
+    tags: [...new Set(tokens)].slice(0, 3),
+    imagePrompt: '',
+    referenceImageIds: [],
+    sourceChapterIds: [chapterId],
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+/**
  * 由候选创建章节范围新资产（候选 → 新资产的字段映射）。
  * 提取自长篇主页面确认流程，供资产确认环节复用。
  */
 export function createAssetFromCandidate(candidate: LongProjectAssetExtractionCandidate, chapterId: string): LongProjectAsset {
   const now = Date.now()
+  const variants: LongProjectAssetVariant[] = getCandidateStates(candidate)
+    .filter((state) => state.name.trim())
+    .map((state) => ({
+      id: uuidv4(), name: state.name.trim(), description: state.description, anchor: state.anchor,
+      firstAppearanceChapterId: chapterId, chapterRange: { startChapterId: chapterId }, tags: state.tags, imagePrompt: state.imagePrompt,
+      referenceImageIds: [], sourceChapterIds: [chapterId], createdAt: now, updatedAt: now,
+    }))
   return {
     id: uuidv4(), type: candidate.type, name: candidate.name, content: candidate.content || candidate.description, aliases: uniqueStrings(candidate.aliases),
     description: candidate.description || candidate.content, fixedTraits: [], attributes: candidate.attributes,
     sourceChapterIds: [chapterId], status: 'confirmed', scope: 'chapter',
-    variants: getCandidateStates(candidate).filter((state) => state.name.trim()).map((state) => ({
-      id: uuidv4(), name: state.name.trim(), description: state.description, anchor: state.anchor,
-      firstAppearanceChapterId: chapterId, chapterRange: { startChapterId: chapterId }, tags: state.tags, imagePrompt: state.imagePrompt,
-      referenceImageIds: [], sourceChapterIds: [chapterId], createdAt: now, updatedAt: now,
-    })),
+    // 候选漏了 `### 视觉状态：` 块时兜一个默认状态，否则这条资产在生图工作台里是「0 个状态」的死条
+    variants: variants.length ? variants : [buildDefaultVariant({ name: candidate.name, type: candidate.type, attributes: candidate.attributes }, chapterId)],
     createdAt: now, updatedAt: now,
   }
 }
@@ -149,12 +189,15 @@ function applyCandidatesToAsset(
     sourceChapterIds: uniqueStrings([...acc.sourceChapterIds, chapterId]),
   }), asset)
   const preserved = preservableManualVariants(asset, new Set(variants.map((variant) => variant.id)), new Set(variants.map((variant) => variant.name.trim())))
+  const nextVariants = variants.length ? [...variants, ...preserved] : asset.variants
   return {
     ...merged,
     // 非提取产出的状态（`origin: 'manual'`，如场景「机位图」）追加在重建结果之后：
     // 它们不来自候选，按候选重建就等于无条件删除 —— 那是已经生成过图的空间锚定资料，删掉不可恢复。
     // 候选一个有效状态都没给时保持原口径（不做任何删除），`asset.variants` 本身就含这些 manual 状态。
-    variants: variants.length ? [...variants, ...preserved] : asset.variants,
+    // 最后兜底：连旧状态也没有（新资产 / 候选全被过滤掉）时补一个默认状态，
+    // 否则确认完会留下「有字段、0 个视觉状态」的空壳资产，生图工作台里既不能生成提示词也不能出图。
+    variants: nextVariants.length ? nextVariants : [buildDefaultVariant(merged, chapterId)],
     updatedAt: now,
   }
 }
@@ -335,7 +378,10 @@ export function buildExtractionConfirmResult(
     // 每个视觉状态一条章节引用；无状态资产保留一条无 variant 引用
     const entries = stateOwners.length ? stateOwners : [{ state: null, candidate: candidates[0] }]
     for (const { state, candidate } of entries) {
-      const variant = state ? resolveStateVariant(updated, state) : undefined
+      const variant = state
+        ? resolveStateVariant(updated, state)
+        // 候选没给状态、资产只剩兜底那一个状态时，直接指向它，别写成「引用全部状态」
+        : (updated.variants.length === 1 ? updated.variants[0] : undefined)
       const entryKey = `${updated.id}:${variant?.id ?? ''}`
       if (chapterEntryKeys.has(entryKey)) continue
       chapterEntryKeys.add(entryKey)

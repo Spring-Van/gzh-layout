@@ -99,6 +99,7 @@
       :image-models="imageModels"
       :templates="templates"
       :asset-gen-config="assetGenConfig"
+      :batch-concurrency="batchConcurrency"
       :painting-style="paintingStyle"
       :orphan-count="orphanCount"
       :usage="assetUsage"
@@ -142,6 +143,17 @@
       :content="detachContent"
       confirm-text="确认移出"
       @confirm="confirmDetach"
+    />
+
+    <!-- 孤儿数据清理确认（不可撤销）：用封装弹窗而非 window.confirm，
+         原生阻塞弹窗关闭后工作台的输入框会失焦，表现为点得进去却打不了字 -->
+    <ConfirmDialog
+      v-model="orphanConfirmVisible"
+      title="清理孤儿数据"
+      :content="orphanConfirmContent"
+      confirm-text="确认清理"
+      z-index-class="z-[150]"
+      @confirm="confirmClearOrphans"
     />
   </div>
 </template>
@@ -212,6 +224,8 @@ const props = defineProps<{
   /** 章节 id → 章节名（引用文案展示用）。 */
   chapterNames?: Record<string, string>;
   assetGenConfig?: AssetGenConfig;
+  /** 批量生图并发数（项目级绘图配置，缺省 15）；与分镜生图共用同一份设置。 */
+  batchConcurrency?: number;
   paintingStyle?: string;
   /** 资产接力定位目标（透传给生图工作台，选中具体资产/视觉状态）。 */
   focusTarget?: { assetId: string; variantId?: string } | null;
@@ -419,6 +433,10 @@ function chapterOrderMap(data: NonNullable<ComicProject["longProjectData"]>): Re
 }
 
 /** 清理孤儿数据：删除无人引用的视觉状态与章节资产，随后全项目范围修复悬空绑定。 */
+const orphanConfirmVisible = ref(false);
+const orphanConfirmContent = ref("");
+const pendingOrphanCounts = ref<{ variants: number; assets: number } | null>(null);
+
 async function clearOrphans() {
   const scan = orphanScan.value;
   if (!scan.variants.length && !scan.assets.length) {
@@ -427,14 +445,23 @@ async function clearOrphans() {
   }
   const withImages = scan.variants.filter((item) => item.hasImages).length;
   const lines = [
-    scan.variants.length ? `· 删除 ${scan.variants.length} 个没有任何章节引用的视觉状态${withImages ? `（其中 ${withImages} 个已有参考图/生成图）` : ""}` : "",
-    scan.assets.length ? `· 删除 ${scan.assets.length} 条没有任何章节引用的章节资产` : "",
+    scan.variants.length ? `删除 ${scan.variants.length} 个没有任何章节引用的视觉状态${withImages ? `（其中 ${withImages} 个已有参考图/生成图）` : ""}` : "",
+    scan.assets.length ? `删除 ${scan.assets.length} 条没有任何章节引用的章节资产` : "",
   ].filter(Boolean);
-  if (!window.confirm(`即将清理孤儿数据：\n${lines.join("\n")}\n此操作不可撤销，是否继续？`)) return;
-  const removedVariants = scan.variants.length;
-  const removedAssets = scan.assets.length;
+  pendingOrphanCounts.value = { variants: scan.variants.length, assets: scan.assets.length };
+  orphanConfirmContent.value = `即将清理孤儿数据：${lines.join("；")}。此操作不可撤销，是否继续？`;
+  orphanConfirmVisible.value = true;
+}
+
+/** 弹窗内确认：按队列里的最新数据重算，避免用弹窗打开前的快照误删。 */
+function confirmClearOrphans() {
+  const pending = pendingOrphanCounts.value;
+  pendingOrphanCounts.value = null;
+  if (pending) void runClearOrphans(pending);
+}
+
+async function runClearOrphans(pending: { variants: number; assets: number }) {
   await props.mutateLongProjectData((data) => {
-    // 以队列内的最新数据重算，避免用弹窗打开前的快照误删
     const latest = findOrphanEntries(data.assets ?? [], data.chapterAssets ?? []);
     const chapterOrders = chapterOrderMap(data);
     data.assets = pruneOrphanEntries(data.assets ?? [], latest);
@@ -445,7 +472,7 @@ async function clearOrphans() {
       return repaired === item.panels ? item : { ...item, panels: repaired, updatedAt: Date.now() };
     });
   });
-  toast.success(`已清理 ${removedVariants} 个孤儿状态、${removedAssets} 条孤儿资产`);
+  toast.success(`已清理 ${pending.variants} 个孤儿状态、${pending.assets} 条孤儿资产`);
 }
 
 /** 持久化更新提取 run 的部分字段。 */
