@@ -20,8 +20,10 @@
                 <button
                   v-for="tab in modeTabs"
                   :key="tab.id"
-                  class="rounded-md px-2.5 py-1 text-[11px] transition-colors"
+                  class="rounded-md px-2.5 py-1 text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                   :class="mode === tab.id ? 'bg-cyan-500/15 text-cyan-300' : 'text-text-muted hover:text-text-secondary'"
+                  :disabled="tab.id === 'edit' && !canEditImage"
+                  :title="tab.id === 'edit' && !canEditImage ? '本镜还没有成图，没有可编辑的底图' : ''"
                   @click="switchMode(tab.id)"
                 >{{ tab.label }}</button>
               </div>
@@ -39,7 +41,8 @@
                  AI 的 <img> 与 fabric 画布的 CSS 尺寸取同一个值 —— 切模式时图不会突然变大变小。 -->
             <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black/30 p-4">
               <div ref="boxRef" class="relative flex h-full w-full items-center justify-center">
-                <div v-if="!images.length" class="text-center">
+                <!-- 一张都没有（本镜和上一结果图都空）：只能是空态，两种模式都没有可编辑的底图 -->
+                <div v-if="!hasAnyImage" class="text-center">
                   <ImageIcon :size="28" class="mx-auto mb-2 text-text-muted/50" />
                   <p class="text-xs text-text-secondary">本镜还没有成图</p>
                   <p class="mt-1 text-[11px] text-text-muted">先用「开始生成」出一张图，再来调整</p>
@@ -49,12 +52,13 @@
                   <!-- 工具条**贴着图片左边缘**单独占一列：以前是 absolute left-2，
                        参照的是整个画布区 —— 图一居中，工具条就被甩到最左边、离图很远。
                        现在它是 flex 行里的一员，图在剩下的空间里居中，两者永远相邻。
-                       这一列**两种模式都保留**（编辑模式里空着）：`displaySize` 按它扣过宽度，
-                       保留才能保证切模式时图不突然变大变小。`relative z-20` 让调色板
-                       弹层压在图上面，而不是被后面的舞台盖住。 -->
+                       这一列**两种模式都在**（AI 挂标注工具、自由编辑挂素材工具），
+                       `displaySize` 按它扣过宽度，两边都保留才能保证切模式时图不跳。
+                       `relative z-20` 让调色板弹层压在图上面，而不是被后面的舞台盖住。 -->
                   <div
                     v-if="reserveToolbar"
-                    class="relative z-20 mr-1.5 flex h-full w-8 shrink-0 items-center"
+                    class="relative z-20 mr-1.5 flex h-full w-8 shrink-0 flex-col items-center justify-start"
+                    :style="{ paddingTop: `${stageTopOffset}px` }"
                   >
                     <AnnotateToolbar
                       v-if="toolbarVisible"
@@ -72,6 +76,21 @@
                       @redo="annotateRef?.redo()"
                       @delete-selected="annotateRef?.removeSelected()"
                       @clear="annotateRef?.clearAll()"
+                    />
+                    <!-- 自由编辑：同一列，换成素材工具（文字 / 贴纸）与撤销重做。
+                         两套工具条都占这一列，切模式时画框宽度不变，图不会跳。
+                         按模式常驻而不是等 canvasReady：否则切过去第一帧工具条缺席，闪一下才出现。 -->
+                    <EditToolbar
+                      v-else-if="mode === 'edit'"
+                      :active="editPanel === 'sticker' ? editPanel : null"
+                      :can-undo="historyIndex > 0"
+                      :can-redo="historyIndex < history.length - 1"
+                      :has-selection="hasSelection"
+                      :disabled="!canvasReady || saving"
+                      @pick="runEditTool"
+                      @undo="undo"
+                      @redo="redo"
+                      @delete-selected="removeSelected"
                     />
                   </div>
 
@@ -111,7 +130,7 @@
                       @selection="annotateSelection = $event"
                     />
 
-                    <!-- 底图对比：左「原图（上一结果图）」右「新生成（当前结果图）」，中间一条可拖的分界线。
+                    <!-- 底图对比：左「选中 A」右「选中 B」，中间一条可拖的分界线。
                          两张图都用同一块画框 + object-contain，不二次缩放，边界才不会错位。
                          整层接管指针事件（pointer capture），拖到图外也不掉。 -->
                     <div
@@ -126,18 +145,16 @@
                       <img
                         :src="compareBefore"
                         class="pointer-events-none absolute inset-0 h-full w-full object-contain"
-                        alt="原图"
+                        :alt="compareLeftLabel"
                         draggable="false"
                       />
                       <img
                         :src="compareAfter"
                         class="pointer-events-none absolute inset-0 h-full w-full object-contain"
-                        alt="新生成"
+                        :alt="compareRightLabel"
                         draggable="false"
                         :style="{ clipPath: `inset(0 0 0 ${compareRatio * 100}%)` }"
                       />
-                      <span class="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white/85">原图</span>
-                      <span class="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white/85">新生成</span>
                       <div
                         class="pointer-events-none absolute inset-y-0 w-px bg-white/90"
                         :style="{ left: `${compareRatio * 100}%` }"
@@ -148,42 +165,70 @@
                       </div>
                     </div>
                   </div>
-                </template>
 
-                <!-- 看图切换 + 对比底图：只在 AI 模式出现。
-                     生成中整块收起：它们在 z-20，会浮在生成遮罩上面被误点。 -->
-                <div
-                  v-if="mode === 'ai' && images.length && !generating"
-                  class="absolute right-2 top-2 z-20 flex items-center gap-1"
-                >
+                  <!-- 图片右侧：看图切换 + 对比 + 对比的两张选择器，**垂直排列、紧贴图片右缘**。
+                       为什么不做 absolute right-2：那个参照的是整个画布区，图片一居中控件就被甩到边上
+                       离图很远（和左侧工具条当初同一个坑）。这里是 flex 行里的最后一列，
+                       宽度在 `stageBox` 里已按 `RIGHT_COLUMN` 扣掉，图不会被挤出容器。
+                       切到自由编辑时只留空列（`reserveSideControls` 仍为真）：两模式画框一样大，切模式图不跳。 -->
                   <div
-                    v-if="canSwitchPreview"
-                    class="flex items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5"
+                    v-if="reserveSideControls"
+                    class="ml-1.5 flex h-full w-[92px] shrink-0 flex-col items-stretch justify-start gap-1"
+                    :style="{ paddingTop: `${stageTopOffset}px` }"
                   >
-                    <button
-                      class="rounded-md px-2 py-0.5 text-[10px] transition-colors"
-                      :class="previewTarget === 'current' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'"
-                      @click="previewTarget = 'current'"
-                    >当前结果图</button>
-                    <button
-                      class="rounded-md px-2 py-0.5 text-[10px] transition-colors"
-                      :class="previewTarget === 'previous' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'"
-                      @click="previewTarget = 'previous'"
-                    >上一结果图</button>
+                    <template v-if="mode === 'ai'">
+                      <!-- 看图切换：只在两张图都要发的时候才有意义，竖排两个按钮 -->
+                      <template v-if="canSwitchPreview">
+                        <button
+                          class="rounded-lg border px-2 py-1 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                          :class="previewTarget === 'current' ? 'border-white/25 bg-white/20 text-white' : 'border-white/10 bg-black/60 text-white/60 hover:text-white'"
+                          :disabled="generating"
+                          @click="previewTarget = 'current'"
+                        >当前结果图</button>
+                        <button
+                          class="rounded-lg border px-2 py-1 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                          :class="previewTarget === 'previous' ? 'border-white/25 bg-white/20 text-white' : 'border-white/10 bg-black/60 text-white/60 hover:text-white'"
+                          :disabled="generating"
+                          @click="previewTarget = 'previous'"
+                        >上一结果图</button>
+                      </template>
+
+                      <!-- 对比：纯查看动作，不要求那两个开关打开；只比**本镜的两张成图**，
+                           这一镜只出过一张时没有可比对象，按钮直接不出现。 -->
+                      <button
+                        v-if="canCompare"
+                        class="flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10px] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+                        :class="compareActive
+                          ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                          : 'border-white/10 bg-black/60 text-white/60 hover:text-white'"
+                        :title="compareActive ? '退出对比' : '选两张成图左右对比'"
+                        :disabled="generating"
+                        @click="toggleCompare"
+                      >
+                        <GitCompare :size="12" />对比
+                      </button>
+
+                      <!-- 对比中：选择器挂在对比按钮**下面**（比哪两张完全自由）。
+                           不加「左 / 右 / 拖动中线」这些注释：列里就这两个下拉，位置本身已经说明一切 -->
+                      <div v-if="compareActive" class="mt-0.5 flex flex-col gap-1">
+                        <select
+                          v-model.number="compareLeftIndex"
+                          class="w-full rounded border border-white/20 bg-black/70 px-1 py-1 text-[10px] text-white outline-none"
+                          title="选择左侧显示哪一张成图"
+                        >
+                          <option v-for="(_, index) in images" :key="`left-${index}`" :value="index">第 {{ index + 1 }} 张</option>
+                        </select>
+                        <select
+                          v-model.number="compareRightIndex"
+                          class="w-full rounded border border-white/20 bg-black/70 px-1 py-1 text-[10px] text-white outline-none"
+                          title="选择右侧显示哪一张成图"
+                        >
+                          <option v-for="(_, index) in images" :key="`right-${index}`" :value="index">第 {{ index + 1 }} 张</option>
+                        </select>
+                      </div>
+                    </template>
                   </div>
-                  <!-- 对比是**纯查看**动作：不要求那两个开关打开，否则想比对就得改这次发什么 -->
-                  <button
-                    v-if="canCompare"
-                    class="flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] transition-colors"
-                    :class="compareActive
-                      ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                      : 'border-white/10 bg-black/60 text-white/60 hover:text-white'"
-                    :title="compareActive ? '退出对比，回到当前结果图' : '与底图（上一结果图）左右对比'"
-                    @click="toggleCompare"
-                  >
-                    <GitCompare :size="12" />对比
-                  </button>
-                </div>
+                </template>
 
                 <!-- 生成中：两张模式都盖住，避免用户以为可以继续点 -->
                 <div
@@ -195,10 +240,20 @@
                   <p class="text-[11px] text-white/60">结果会作为新的一张追加，原图保留</p>
                 </div>
 
-                <!-- 当前图切换：多张时才有意义 -->
+                <!-- 本镜还没成图、只有上一结果图可看：明确标「只读」，
+                     否则用户会以为图上还能画、还能改。 -->
                 <div
-                  v-if="images.length > 1"
-                  class="absolute bottom-1 left-1/2 flex max-w-[92%] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-lg bg-black/60 px-2 py-1.5"
+                  v-if="mode === 'ai' && !images.length && previousImage"
+                  class="absolute left-2 top-2 z-20 rounded-lg border border-white/10 bg-black/60 px-2 py-1 text-[10px] text-white/70"
+                >
+                  本镜还没有成图 · 只读查看{{ previousPool.fromOtherPanel ? '上一分镜成图' : '上一结果图' }}
+                </div>
+
+                <!-- 当前图切换：多张时才有意义（对比中由右侧的选择器接管，别叠两层） -->
+                <div
+                  v-if="images.length > 1 && !compareActive"
+                  class="absolute bottom-1 flex max-w-[92%] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-lg bg-black/60 px-2 py-1.5"
+                  :style="stageCenterStyle"
                 >
                   <button
                     v-for="(image, index) in images"
@@ -320,16 +375,22 @@
                         <Plus v-else :size="16" />
                       </button>
                     </div>
+
+                    <!-- 本次生图参数（模型 · 比例 · 分辨率 · 质量）：放在参考图区最底部左侧。
+                         只读展示，省得为了确认模型再开「绘图配置 → 绘画模型」抽屉。 -->
+                    <div v-if="modelSummary" class="mt-2 flex min-w-0 items-center gap-1 text-[10px] leading-4 text-text-muted">
+                      <span class="shrink-0">本次使用</span>
+                      <span class="min-w-0 truncate text-text-secondary" :title="modelSummary">{{ modelSummary }}</span>
+                    </div>
                   </section>
 
                   <!-- 调整要求：从参考图下方一直撑到底部按钮 -->
                   <section class="flex min-h-0 flex-1 flex-col">
-                    <div class="mb-1 flex shrink-0 items-center justify-between">
-                      <span class="text-[11px] font-medium text-text-secondary">调整要求</span>
-                      <div class="flex items-center gap-2">
-                        <span class="text-[10px] text-text-muted">{{ commentCount ? '可留空' : '必填' }}</span>
+                    <div class="mb-1 flex shrink-0 items-center justify-between gap-2">
+                      <span class="shrink-0 text-[11px] font-medium text-text-secondary">调整要求</span>
+                      <div class="flex min-w-0 items-center gap-2">
                         <button
-                          class="text-[10px] text-cyan-500 transition-colors hover:text-cyan-400"
+                          class="shrink-0 text-[10px] text-cyan-500 transition-colors hover:text-cyan-400"
                           title="查看这次会写进提示词的内容（调整要求 + 标注评论）"
                           @click="promptPreviewVisible = true"
                         >查看提示词</button>
@@ -360,30 +421,13 @@
 
                 <!-- ============ 自由编辑 ============ -->
                 <template v-else>
-                  <section>
-                    <div class="mb-1.5 text-[11px] font-medium text-text-secondary">工具</div>
-                    <div class="grid grid-cols-3 gap-1.5">
-                      <button
-                        v-for="tool in editTools"
-                        :key="tool.id"
-                        class="flex items-center justify-center gap-1 rounded-lg border border-border-subtle px-2 py-1.5 text-[11px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
-                        :class="tool.active ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300' : ''"
-                        :disabled="tool.disabled"
-                        :title="tool.title"
-                        @click="tool.run"
-                      >
-                        <component :is="tool.icon" :size="13" />
-                        <span>{{ tool.label }}</span>
-                      </button>
-                    </div>
-                  </section>
-
-                  <!-- 贴纸库 -->
-                  <section v-if="stickerOpen" class="rounded-lg border border-border-subtle bg-surface p-2.5">
+                  <!-- 贴纸库：左侧「贴纸」工具打开。上传过的会存进本地，下次直接点用。 -->
+                  <section v-if="editPanel === 'sticker'" class="rounded-lg border border-border-subtle bg-surface p-2.5">
                     <div class="mb-1.5 flex items-center justify-between">
                       <span class="text-[11px] font-medium text-text-secondary">贴纸</span>
-                      <button class="text-[10px] text-text-muted hover:text-text-primary" @click="stickerOpen = false">收起</button>
+                      <button class="text-[10px] text-text-muted hover:text-text-primary" @click="editPanel = 'none'">收起</button>
                     </div>
+                    <p class="mb-1 text-[10px] text-text-muted">点一下贴到图上，贴上后可以拖动 / 缩放</p>
                     <div class="grid grid-cols-8 gap-1">
                       <button
                         v-for="symbol in builtinStickers"
@@ -393,125 +437,121 @@
                         @click="addSticker(symbol)"
                       >{{ symbol }}</button>
                     </div>
-                    <button
-                      class="mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-border-subtle py-1.5 text-[11px] text-text-muted transition-colors hover:border-border-default hover:text-text-primary"
-                      @click="stickerFileInputRef?.click()"
-                    >
-                      <Upload :size="12" />上传自定义贴纸（PNG / SVG / WebP）
-                    </button>
+
+                    <div class="mt-2.5 flex items-center justify-between gap-2">
+                      <span class="min-w-0 truncate text-[10px] text-text-muted">我的贴纸 {{ stickerLibrary.length }}/{{ stickerLimit }}</span>
+                      <button
+                        class="flex shrink-0 items-center gap-1 rounded-md border border-border-subtle px-1.5 py-0.5 text-[10px] text-text-secondary transition-colors hover:border-cyan-500/40 hover:text-cyan-300"
+                        title="上传 PNG / SVG / WebP，会存进「我的贴纸」下次直接用"
+                        @click="stickerFileInputRef?.click()"
+                      ><Upload :size="11" />上传</button>
+                    </div>
+                    <div v-if="stickerLibrary.length" class="mt-1.5 grid grid-cols-6 gap-1">
+                      <div
+                        v-for="item in stickerLibrary"
+                        :key="item.id"
+                        class="sticker-cell relative aspect-square rounded border border-border-subtle"
+                      >
+                        <button
+                          class="flex h-full w-full items-center justify-center p-1 transition-colors hover:bg-cyan-500/10"
+                          :title="`贴上 ${item.name}`"
+                          @click="addStickerImage(item.dataUrl)"
+                        >
+                          <img :src="item.dataUrl" class="max-h-full max-w-full object-contain" :alt="item.name" />
+                        </button>
+                        <button
+                          class="sticker-del absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-border-subtle bg-surface text-text-muted transition-colors hover:text-red-400"
+                          title="从贴纸库删除（不影响已贴到图上的）"
+                          @click.stop="deleteSavedSticker(item.id)"
+                        ><X :size="9" /></button>
+                      </div>
+                    </div>
+                    <p v-else class="mt-1.5 rounded border border-dashed border-border-subtle px-2 py-3 text-center text-[10px] leading-4 text-text-muted">
+                      还没有自定义贴纸。<br />上传一张会存在这里，下次不用再传。
+                    </p>
                   </section>
 
-                  <!-- 水印 -->
-                  <section v-if="watermarkOpen" class="rounded-lg border border-border-subtle bg-surface p-2.5">
-                    <div class="mb-1.5 flex items-center justify-between">
-                      <span class="text-[11px] font-medium text-text-secondary">水印</span>
-                      <button class="text-[10px] text-text-muted hover:text-text-primary" @click="watermarkOpen = false">收起</button>
-                    </div>
-                    <input
-                      v-model="watermark.text"
-                      class="w-full rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] text-text-primary placeholder:text-text-muted focus:border-cyan-500/50 focus:outline-none"
-                      placeholder="水印文字，如 © 作者名"
-                    />
-                    <div class="mt-2 flex items-center gap-2">
-                      <span class="w-14 shrink-0 text-[10px] text-text-muted">透明度</span>
-                      <input v-model.number="watermark.opacity" type="range" min="0.05" max="1" step="0.05" class="h-1 flex-1 accent-cyan-500" />
-                      <span class="w-8 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(watermark.opacity * 100) }}%</span>
-                    </div>
-                    <div class="mt-1.5 flex items-center gap-2">
-                      <span class="w-14 shrink-0 text-[10px] text-text-muted">角度</span>
-                      <input v-model.number="watermark.angle" type="range" min="-90" max="90" step="5" class="h-1 flex-1 accent-cyan-500" />
-                      <span class="w-8 shrink-0 text-right text-[10px] text-text-muted">{{ watermark.angle }}°</span>
-                    </div>
-                    <div class="mt-2 grid grid-cols-3 gap-1">
-                      <div />
-                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-cyan-500/40" :class="watermark.position === 'top' ? 'border-cyan-500/50 text-cyan-300' : ''" @click="watermark.position = 'top'">上</button>
-                      <div />
-                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-cyan-500/40" :class="watermark.position === 'left' ? 'border-cyan-500/50 text-cyan-300' : ''" @click="watermark.position = 'left'">左</button>
-                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-cyan-500/40" :class="watermark.position === 'center' ? 'border-cyan-500/50 text-cyan-300' : ''" @click="watermark.position = 'center'">中</button>
-                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-cyan-500/40" :class="watermark.position === 'right' ? 'border-cyan-500/50 text-cyan-300' : ''" @click="watermark.position = 'right'">右</button>
-                      <div />
-                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-cyan-500/40" :class="watermark.position === 'bottom' ? 'border-cyan-500/50 text-cyan-300' : ''" @click="watermark.position = 'bottom'">下</button>
-                      <div />
-                    </div>
-                    <label class="mt-2 flex cursor-pointer items-center gap-1.5 text-[11px] text-text-secondary">
-                      <input v-model="watermark.tile" type="checkbox" class="h-3 w-3 rounded border-border-subtle bg-input-bg text-cyan-500 focus:ring-cyan-500/30 focus:ring-offset-0" />
-                      平铺整图
-                    </label>
-                    <button
-                      class="mt-2 w-full rounded-lg border border-cyan-500/40 bg-cyan-500/10 py-1.5 text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-                      :disabled="!watermark.text.trim()"
-                      @click="addWatermark"
-                    >添加水印</button>
-                  </section>
-
-                  <!-- 选中对象属性 -->
-                  <section class="rounded-lg border border-border-subtle bg-surface p-2.5">
+                  <!-- 选中元素属性：刚加的文字、或点图上任意元素都会切到这里 -->
+                  <section v-else-if="hasSelection" class="rounded-lg border border-border-subtle bg-surface p-2.5">
                     <div class="mb-1.5 flex items-center justify-between">
                       <span class="text-[11px] font-medium text-text-secondary">选中元素</span>
-                      <span v-if="hasSelection" class="text-[10px] text-text-muted">{{ selected.isText ? '文字' : '图片 / 图形' }}</span>
+                      <span class="text-[10px] text-text-muted">{{ selected.isText ? '文字' : '图片 / 图形' }}</span>
                     </div>
-                    <p v-if="!hasSelection" class="text-[10px] leading-4 text-text-muted">在画布上点一个元素，即可调整它的样式、透明度和层级。</p>
-                    <template v-else>
-                      <template v-if="selected.isText">
-                        <textarea
-                          :value="selected.text"
-                          rows="2"
-                          class="w-full resize-none rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] text-text-primary focus:border-cyan-500/50 focus:outline-none"
-                          placeholder="文字内容"
-                          @input="applySelected({ text: ($event.target as HTMLTextAreaElement).value })"
-                        />
-                        <div class="mt-1.5 flex items-center gap-2">
-                          <span class="w-10 shrink-0 text-[10px] text-text-muted">字号</span>
-                          <input
-                            :value="selected.fontSize"
-                            type="number"
-                            min="8"
-                            max="400"
-                            class="w-16 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-primary focus:border-cyan-500/50 focus:outline-none"
-                            @input="applySelected({ fontSize: Number(($event.target as HTMLInputElement).value) || 12 })"
-                          />
-                          <span class="ml-auto shrink-0 text-[10px] text-text-muted">颜色</span>
-                          <input
-                            :value="selected.fill"
-                            type="color"
-                            class="h-6 w-8 cursor-pointer rounded border border-border-subtle bg-transparent p-0"
-                            @input="applySelected({ fill: ($event.target as HTMLInputElement).value })"
-                          />
-                        </div>
-                      </template>
+                    <template v-if="selected.isText">
+                      <textarea
+                        :value="selected.text"
+                        rows="2"
+                        class="w-full resize-none rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] text-text-primary focus:border-cyan-500/50 focus:outline-none"
+                        placeholder="文字内容"
+                        @input="applySelected({ text: ($event.target as HTMLTextAreaElement).value })"
+                      />
                       <div class="mt-1.5 flex items-center gap-2">
-                        <span class="w-10 shrink-0 text-[10px] text-text-muted">透明度</span>
+                        <span class="w-10 shrink-0 text-[10px] text-text-muted">字号</span>
                         <input
-                          :value="selected.opacity"
-                          type="range"
-                          min="0.1"
-                          max="1"
-                          step="0.05"
-                          class="h-1 flex-1 accent-cyan-500"
-                          @input="applySelected({ opacity: Number(($event.target as HTMLInputElement).value) })"
+                          :value="selected.fontSize"
+                          type="number"
+                          min="8"
+                          max="400"
+                          class="w-16 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-primary focus:border-cyan-500/50 focus:outline-none"
+                          @input="applySelected({ fontSize: Number(($event.target as HTMLInputElement).value) || 12 })"
                         />
-                        <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.opacity * 100) }}%</span>
-                      </div>
-                      <div class="mt-1.5 flex items-center gap-2">
-                        <span class="w-10 shrink-0 text-[10px] text-text-muted">旋转</span>
+                        <span class="ml-auto shrink-0 text-[10px] text-text-muted">颜色</span>
                         <input
-                          :value="selected.angle"
-                          type="range"
-                          min="-180"
-                          max="180"
-                          step="5"
-                          class="h-1 flex-1 accent-cyan-500"
-                          @input="applySelected({ angle: Number(($event.target as HTMLInputElement).value) })"
+                          :value="selected.fill"
+                          type="color"
+                          class="h-6 w-8 cursor-pointer rounded border border-border-subtle bg-transparent p-0"
+                          @input="applySelected({ fill: ($event.target as HTMLInputElement).value })"
                         />
-                        <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.angle) }}°</span>
-                      </div>
-                      <div class="mt-2 grid grid-cols-4 gap-1">
-                        <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-border-default hover:text-text-primary" title="上移一层" @click="moveLayer('up')"><ArrowUp :size="12" class="mx-auto" /></button>
-                        <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-border-default hover:text-text-primary" title="下移一层" @click="moveLayer('down')"><ArrowDown :size="12" class="mx-auto" /></button>
-                        <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-border-default hover:text-text-primary" title="复制一份" @click="duplicateSelected"><Copy :size="12" class="mx-auto" /></button>
-                        <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary hover:border-red-500/40 hover:text-red-400" title="删除" @click="removeSelected"><Trash2 :size="12" class="mx-auto" /></button>
                       </div>
                     </template>
+                    <div class="mt-1.5 flex items-center gap-2">
+                      <span class="w-10 shrink-0 text-[10px] text-text-muted">透明度</span>
+                      <input
+                        :value="selected.opacity"
+                        type="range"
+                        min="0.1"
+                        max="1"
+                        step="0.05"
+                        class="h-1 flex-1 accent-cyan-500"
+                        @input="applySelected({ opacity: Number(($event.target as HTMLInputElement).value) })"
+                      />
+                      <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.opacity * 100) }}%</span>
+                    </div>
+                    <div class="mt-1.5 flex items-center gap-2">
+                      <span class="w-10 shrink-0 text-[10px] text-text-muted">旋转</span>
+                      <input
+                        :value="selected.angle"
+                        type="range"
+                        min="-180"
+                        max="180"
+                        step="5"
+                        class="h-1 flex-1 accent-cyan-500"
+                        @input="applySelected({ angle: Number(($event.target as HTMLInputElement).value) })"
+                      />
+                      <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.angle) }}°</span>
+                    </div>
+                    <!-- 层级：四个方向都给出（只有「上移/下移」时，画布上只有一个元素就完全没反应，
+                         很容易被当成功能坏了）。用文字而不是图标 —— 上箭头/下箭头指「层级」并不直观。 -->
+                    <div class="mt-2 grid grid-cols-4 gap-1">
+                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary" title="置于最上层" @click="moveLayer('front')">置顶</button>
+                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary" title="上移一层" @click="moveLayer('up')">上移</button>
+                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary" title="下移一层" @click="moveLayer('down')">下移</button>
+                      <button class="rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary" title="置于最下层" @click="moveLayer('back')">置底</button>
+                    </div>
+                    <div class="mt-1 grid grid-cols-2 gap-1">
+                      <button class="flex items-center justify-center gap-1 rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary" @click="duplicateSelected"><Copy :size="11" />复制一份</button>
+                      <button class="flex items-center justify-center gap-1 rounded border border-border-subtle py-1 text-[10px] text-text-secondary transition-colors hover:border-red-500/40 hover:text-red-400" @click="removeSelected"><Trash2 :size="11" />删除</button>
+                    </div>
+                  </section>
+
+                  <!-- 什么都没选：左侧是入口，这里只负责说清楚有哪些 -->
+                  <section v-else class="rounded-lg border border-dashed border-border-subtle bg-surface p-3">
+                    <p class="text-[11px] leading-5 text-text-secondary">从图片左侧选一个工具开始</p>
+                    <ul class="mt-1.5 space-y-1 text-[10px] leading-4 text-text-muted">
+                      <li>· 文字：在图上放一段可编辑文字</li>
+                      <li>· 贴纸：内置符号 + 上传自己的贴纸（会存下来）</li>
+                      <li>· 点图上已有元素，这里会变成它的属性</li>
+                    </ul>
                   </section>
 
                   <p class="text-[10px] leading-4 text-text-muted">画布按原图分辨率导出，缩放只为方便操作；保存会生成新的一张，原图不受影响。</p>
@@ -635,8 +675,8 @@
  */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
-  ArrowDown, ArrowUp, ChevronsLeftRight, Copy, Droplets, GitCompare, ImageIcon,
-  LoaderCircle, Plus, Redo2, Save, Smile, Sparkles, Trash2, Type, Undo2, Upload, X,
+  ChevronsLeftRight, Copy, GitCompare, ImageIcon,
+  LoaderCircle, Plus, Save, Sparkles, Trash2, Upload, X,
 } from 'lucide-vue-next'
 import type { Canvas as FabricCanvas, FabricImage as FabricImageType, FabricObject as FabricObjectType } from 'fabric'
 import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
@@ -654,6 +694,17 @@ import {
 import ImagePager from '@comic/components/panel-gen/ImagePager.vue'
 import PanelAnnotateCanvas from '@comic/components/panel-gen/PanelAnnotateCanvas.vue'
 import AnnotateToolbar from '@comic/components/panel-gen/AnnotateToolbar.vue'
+import EditToolbar, { type EditToolId } from '@comic/components/panel-gen/EditToolbar.vue'
+import {
+  STICKER_LIBRARY_KEY,
+  STICKER_LIBRARY_LIMIT,
+  addStickerToLibrary,
+  nextStickerId,
+  parseStickerLibrary,
+  removeStickerFromLibrary,
+  validateStickerDataUrl,
+  type SavedSticker,
+} from '@comic/utils/panelEditStickers'
 import {
   annotationCommentCount as countAnnotationComments,
   annotationComments as listAnnotationComments,
@@ -680,6 +731,12 @@ const props = defineProps<{
    */
   previousPanelImages?: string[]
   generating?: boolean
+  /**
+   * 这次调整会用到的生图参数（`模型名 · 比例 · 分辨率 · 质量`）。
+   * 只做展示：真正发请求的仍是父级 `config` + 项目「绘图配置 → 绘画模型」那一份，
+   * 这里把结果摊在输入框标题行，省得用户为了确认模型再打开抽屉。
+   */
+  modelSummary?: string
 }>()
 
 const emit = defineEmits<{
@@ -748,9 +805,20 @@ const canSwitchPreview = computed(() =>
   Boolean(previousImage.value) && includeCurrent.value && includePrevious.value,
 )
 
+/**
+ * 有没有任何能看的图：本镜的成图，或上一结果图。
+ * 决定左栏是「空态」还是「画面」—— 本镜还没出图时也要能把上一结果图看全，
+ * 而不是给一块「本镜还没有成图」的空板子。
+ */
+const hasAnyImage = computed(() => Boolean(currentImage.value || previousImage.value))
+/** 有当前成图才能编辑（自由编辑 / 标注 / 对比都以它为前提）。 */
+const canEditImage = computed(() => Boolean(currentImage.value))
+
 /** AI 模式实际显示的那张图（自由编辑永远编辑当前图，不受这个开关影响）。 */
 const previewImage = computed(() => {
   if (mode.value !== 'ai') return currentImage.value
+  // 本镜还没有成图：退到「上一结果图」只读展示（画布/工具条/对比全部按无当前图处理）
+  if (!currentImage.value) return previousImage.value
   if (previewTarget.value === 'previous' && previousImage.value) return previousImage.value
   // 关掉「当前结果图」时左栏跟着显示上一结果图，避免看到的不是要发的东西
   if (!includeCurrent.value && previousImage.value) return previousImage.value
@@ -760,10 +828,13 @@ const displayPreview = computed(() => toFastDisplayImageUrl(previewImage.value ?
 
 // ========== 底图对比（滑动分界线） ==========
 /**
- * 对比是**纯查看**动作：左边原图（上一结果图 = 这轮调整的底图），右边新生成（当前结果图）。
+ * 对比只比**本镜自己的两张成图**：左边 A、右边 B，两张都能在下拉里换。
  *
- * 刻意不挂在 `canSwitchPreview`（那个要两个开关都打开）上 —— 想比对不该被迫改这次发什么图。
- * 只要池子里有更早的一版就能比；没有就整块按钮不出现。
+ * 为什么不再拿「上一结果图」当底图：上一结果图多数时候就是上一个分镜的图，
+ * 跟这一镜的画面根本不是一回事，比出来的差异没有意义；而本镜只出过一张时
+ * 也确实没有可比对象 —— 所以条件收紧成 `images.length > 1`。
+ *
+ * 纯查看动作：不要求「当前/上一」那两个开关打开，也不改这次要发什么图。
  */
 const compareActive = ref(false)
 /** 分界线位置 0~1（相对画框宽度）。 */
@@ -771,16 +842,45 @@ const compareRatio = ref(0.5)
 const compareRef = ref<HTMLElement | null>(null)
 let compareDragging = false
 
-const canCompare = computed(() => Boolean(previousImage.value && currentImage.value))
-const compareBefore = computed(() => toFastDisplayImageUrl(previousImage.value ?? undefined))
-const compareAfter = computed(() => toFastDisplayImageUrl(currentImage.value ?? undefined))
+const canCompare = computed(() => images.value.length > 1)
+/** 左侧 / 右侧分别是第几张成图（索引以 `images` 为准，和缩略图条同序）。 */
+const compareLeftIndex = ref(0)
+const compareRightIndex = ref(1)
+const compareBefore = computed(() => toFastDisplayImageUrl(images.value[compareLeftIndex.value]))
+const compareAfter = computed(() => toFastDisplayImageUrl(images.value[compareRightIndex.value]))
+const compareLeftLabel = computed(() => `第 ${compareLeftIndex.value + 1} 张`)
+const compareRightLabel = computed(() => `第 ${compareRightIndex.value + 1} 张`)
+
+/** 进对比时的默认两张：右侧 = 当前图，左侧 = 它的前一张（没有前一张就取后面的）。 */
+function resetCompareSelection() {
+  const last = images.value.length - 1
+  const right = currentIndex.value >= 0 ? currentIndex.value : last
+  const left = right > 0 ? right - 1 : Math.min(1, last)
+  compareRightIndex.value = Math.max(0, right)
+  compareLeftIndex.value = Math.max(0, left)
+}
 
 function toggleCompare() {
   if (!canCompare.value) return
   compareActive.value = !compareActive.value
-  // 每次进来都从正中开始：上次拖到边上的位置没有复用价值
-  if (compareActive.value) compareRatio.value = 0.5
+  if (compareActive.value) {
+    resetCompareSelection()
+    // 每次进来都从正中开始：上次拖到边上的位置没有复用价值
+    compareRatio.value = 0.5
+  }
 }
+
+/** 左右不许选同一张（比同一张毫无意义）：撞了就自动挪到另一张去。 */
+watch(compareLeftIndex, (value) => {
+  if (value !== compareRightIndex.value) return
+  const other = images.value.findIndex((_, index) => index !== value)
+  if (other >= 0) compareRightIndex.value = other
+})
+watch(compareRightIndex, (value) => {
+  if (value !== compareLeftIndex.value) return
+  const other = images.value.findIndex((_, index) => index !== value)
+  if (other >= 0) compareLeftIndex.value = other
+})
 
 function setCompareRatio(clientX: number) {
   const rect = compareRef.value?.getBoundingClientRect()
@@ -819,15 +919,35 @@ function onComparePointerUp(event: PointerEvent) {
  * 不扣就会把图挤出容器（overflow-hidden 会切掉一边）。
  */
 const TOOLBAR_COLUMN = 38
-/** 有没有图：决定是否为工具条留列（**不分模式**，保证两种模式的画框一样大）。 */
+/** 右侧控制列（看图切换 / 对比 / 对比选择器）：92px 内容 + 6px 间距（`ml-1.5`）。 */
+const SIDE_COLUMN = 98
+/** 有没有图：决定是否为工具条与右侧控制列留位置（**不分模式**，保证两种模式的画框一样大）。 */
 const reserveToolbar = computed(() => Boolean(images.value.length))
+const reserveSideControls = computed(() => Boolean(images.value.length))
 const toolbarVisible = computed(() => mode.value === 'ai' && reserveToolbar.value)
 const stageBox = computed(() => ({
-  w: Math.max(1, boxSize.w - (reserveToolbar.value ? TOOLBAR_COLUMN : 0)),
+  w: Math.max(
+    1,
+    boxSize.w
+      - (reserveToolbar.value ? TOOLBAR_COLUMN : 0)
+      - (reserveSideControls.value ? SIDE_COLUMN : 0),
+  ),
   h: boxSize.h,
 }))
 const displaySize = computed(() => fitDisplaySize(stageBox.value, naturalSize))
 const stageStyle = computed(() => ({ width: `${displaySize.value.w}px`, height: `${displaySize.value.h}px` }))
+/**
+ * 悬浮条（缩略图）要对齐**图片中心**而不是画布区中心：
+ * 左边工具条 38px、右边控制列 98px，两侧不对称，直接用 `left-1/2` 会偏左 30px。
+ */
+const stageCenterStyle = computed(() => ({
+  left: `calc(50% + ${(TOOLBAR_COLUMN - SIDE_COLUMN) / 2}px)`,
+}))
+/**
+ * 两侧按钮列对齐**图片顶部**：图片在画布区里垂直居中，留白在上下各一半。
+ * 列本身撑满高度，所以用 paddingTop 把内容推到图片上边缘 —— 工具栏不再浮在半个屏幕高的位置。
+ */
+const stageTopOffset = computed(() => Math.max(0, Math.round((boxSize.h - displaySize.value.h) / 2)))
 
 // ========== AI 调整状态 ==========
 const includeCurrent = ref(true)
@@ -981,6 +1101,8 @@ const canAdjust = computed(() => {
   return Boolean(instruction.value.trim()) || commentCount.value > 0
 })
 const adjustButtonHint = computed(() => {
+  // 本镜没有成图：调整无从谈起（上一结果图只能看，不能当这一镜的基准）
+  if (!canEditImage.value) return '本镜还没有成图，先用「开始生成」出一张再来调整'
   if (!instruction.value.trim() && !commentCount.value) {
     // 摆了评论标记却没写内容：提示去点标记，比笼统的「请填写」有用
     return pinCount.value
@@ -1093,14 +1215,50 @@ const dirty = ref(false)
 const saving = ref(false)
 const hasSelection = ref(false)
 const selected = reactive({ text: '', fontSize: 0, fill: '#ffffff', opacity: 1, angle: 0, isText: false })
-const stickerOpen = ref(false)
-const watermarkOpen = ref(false)
+
+/**
+ * 右栏显示哪块：左侧工具条点出来的面板。
+ * - `sticker`：素材面板，点工具切换开合
+ * - `object`：选中了画布上的元素（刚加的文字、或点图上任意对象），显示它的属性
+ * - `none`：什么都没选，给一张「左边是入口」的说明
+ *
+ * 只有一个状态而不是几个开关：右侧 372px 一屏只该有一块内容，
+ * 几块同时开着必然要滚半天，用户还得自己判断哪块在管什么。
+ */
+type EditPanel = 'none' | 'sticker' | 'object'
+const editPanel = ref<EditPanel>('none')
 const stickerFileInputRef = ref<HTMLInputElement | null>(null)
 const builtinStickers = ['💥', '✨', '❗', '❤️', '🔥', '💧', '😱', '🎵']
 
-const watermark = reactive({ text: '© 作者名', opacity: 0.35, angle: -30, position: 'bottom' as 'top' | 'center' | 'bottom' | 'left' | 'right', tile: false })
+/** 我的贴纸：上传过的存 localStorage，跨弹窗 / 跨项目复用（素材属于人，不属于某个项目）。 */
+const stickerLibrary = ref<SavedSticker[]>([])
+const stickerLimit = STICKER_LIBRARY_LIMIT
+
+function loadStickerLibrary() {
+  try {
+    stickerLibrary.value = parseStickerLibrary(localStorage.getItem(STICKER_LIBRARY_KEY))
+  } catch {
+    stickerLibrary.value = []
+  }
+}
+
+/** 写回本地：配额满了不静默失败 —— 用户会以为存住了，下次打开却发现没有。 */
+function persistStickerLibrary(list: SavedSticker[]): boolean {
+  try {
+    localStorage.setItem(STICKER_LIBRARY_KEY, JSON.stringify(list))
+    return true
+  } catch {
+    toast.error('贴纸库保存失败：本地存储已满，先删掉几个旧贴纸')
+    return false
+  }
+}
 
 let canvas: FabricCanvas | null = null
+/**
+ * 程序化选中对象（贴纸加完）时不切右栏面板 —— `setActiveObject` 会同步触发
+ * `selection:created`，那个事件默认把面板切到「选中元素」，会把贴纸库顶掉。
+ */
+let suppressPanelSwitch = false
 let bgImage: FabricImageType | null = null
 let canvasSize = { width: 0, height: 0 }
 let loadedSrc = ''
@@ -1174,6 +1332,8 @@ async function initCanvas(src: string) {
     bgImage = image
     canvas.discardActiveObject()
     hasSelection.value = false
+    // 换了底图 = 换了画布内容：右栏那块「选中元素」已经没有对象可指
+    if (editPanel.value === 'object') editPanel.value = 'none'
     canvas.requestRenderAll()
     await nextTick()
     fitCanvas()
@@ -1254,9 +1414,17 @@ function probeNaturalSize(url: string) {
 
 function bindCanvasEvents() {
   if (!canvas) return
-  canvas.on('selection:created', syncSelection)
-  canvas.on('selection:updated', syncSelection)
-  canvas.on('selection:cleared', () => { hasSelection.value = false })
+  // 点图上的元素 = 想看/改它 → 右栏切到属性面板（addObject 期间用 suppressPanelSwitch 屏蔽）
+  const onSelect = () => {
+    syncSelection()
+    if (!suppressPanelSwitch) editPanel.value = 'object'
+  }
+  canvas.on('selection:created', onSelect)
+  canvas.on('selection:updated', onSelect)
+  canvas.on('selection:cleared', () => {
+    hasSelection.value = false
+    if (editPanel.value === 'object') editPanel.value = 'none'
+  })
   canvas.on('object:modified', () => { markDirty() })
 }
 
@@ -1296,6 +1464,8 @@ async function restoreHistory(index: number) {
     canvas.requestRenderAll()
     historyIndex.value = index
     hasSelection.value = false
+    // 撤销后画布上的选中已经没了，"选中元素"面板会剩一块空壳
+    if (editPanel.value === 'object') editPanel.value = 'none'
     dirty.value = true
   } finally {
     suppressHistory = false
@@ -1339,12 +1509,23 @@ function applySelected(patch: Record<string, unknown>) {
   if ('angle' in patch) selected.angle = Number(patch.angle ?? 0)
 }
 
-async function addObject(object: FabricObjectType) {
+/**
+ * 把对象放到画布上并选中。
+ *
+ * `keepPanel`：贴纸是「连着加几个」的动作，右侧面板别跟着跳走；
+ * 文字是「加一个然后改它」，所以默认切到属性面板。
+ * 用 `suppressPanelSwitch` 屏蔽掉 setActiveObject 同步触发的 selection:created ——
+ * 那个事件默认会把面板切到 `object`，会把贴纸库顶掉。
+ */
+async function addObject(object: FabricObjectType, options: { keepPanel?: boolean } = {}) {
   if (!canvas) return
+  suppressPanelSwitch = true
   canvas.add(object)
   canvas.setActiveObject(object)
   canvas.requestRenderAll()
+  suppressPanelSwitch = false
   syncSelection()
+  if (!options.keepPanel) editPanel.value = 'object'
   markDirty()
 }
 
@@ -1379,79 +1560,106 @@ async function addSticker(symbol: string) {
     fontFamily: '"Segoe UI Emoji", "Apple Color Emoji", sans-serif',
     textAlign: 'center',
   })
-  await addObject(sticker)
+  await addObject(sticker, { keepPanel: true })
 }
 
-async function handleStickerUpload(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
+/** 把一张图片（dataURL）贴到画布中央。内置符号与「我的贴纸」共用这条出口。 */
+async function addStickerImage(dataUrl: string) {
   try {
     const { FabricImage } = await loadFabric()
     if (!canvas) return
-    const dataUrl = await fileToBase64(file)
     const image = await FabricImage.fromURL(dataUrl)
     image.scaleToWidth(Math.min(canvasSize.width * 0.22, 400))
     image.set({ left: canvasSize.width / 2, top: canvasSize.height / 2, originX: 'center', originY: 'center' })
-    await addObject(image)
+    await addObject(image, { keepPanel: true })
   } catch {
     toast.error('贴纸加载失败，换个格式试试（PNG / SVG / WebP）')
   }
 }
 
-/** 水印位置：九宫格里挑一个，边距取图宽的 4%。 */
-function watermarkOffset(position: string): { left: number; top: number; originX: 'left' | 'center' | 'right'; originY: 'top' | 'center' | 'bottom' } {
-  const margin = Math.round(canvasSize.width * 0.04)
-  const map: Record<string, { left: number; top: number; originX: 'left' | 'center' | 'right'; originY: 'top' | 'center' | 'bottom' }> = {
-    top: { left: canvasSize.width / 2, top: margin, originX: 'center', originY: 'top' },
-    left: { left: margin, top: canvasSize.height / 2, originX: 'left', originY: 'center' },
-    center: { left: canvasSize.width / 2, top: canvasSize.height / 2, originX: 'center', originY: 'center' },
-    right: { left: canvasSize.width - margin, top: canvasSize.height / 2, originX: 'right', originY: 'center' },
-    bottom: { left: canvasSize.width / 2, top: canvasSize.height - margin, originY: 'bottom', originX: 'center' },
-  }
-  return map[position] ?? map.bottom
-}
-
-async function addWatermark() {
-  const { IText } = await loadFabric()
-  if (!canvas || !watermark.text.trim()) return
-  const fontSize = Math.max(16, Math.round(canvasSize.width * 0.028))
-  const base = {
-    fontSize,
-    fill: '#ffffff',
-    opacity: watermark.opacity,
-    angle: watermark.angle,
-    fontFamily: 'Microsoft YaHei, PingFang SC, sans-serif',
-  }
-  if (watermark.tile) {
-    const marks: FabricObjectType[] = []
-    for (let row = 0; row < 3; row += 1) {
-      for (let col = 0; col < 2; col += 1) {
-        marks.push(new IText(watermark.text.trim(), {
-          ...base,
-          left: canvasSize.width * (0.06 + col * 0.46),
-          top: canvasSize.height * (0.1 + row * 0.32),
-        }))
-      }
-    }
-    canvas.add(...marks)
-    canvas.discardActiveObject()
-    canvas.requestRenderAll()
-    markDirty()
-    toast.success('已平铺水印（一步即可撤回）')
+/**
+ * 上传自定义贴纸：**先存进「我的贴纸」再贴到画布**。
+ * 用户传一张多半是想反复用；只贴一次的话下次还得再找文件。
+ */
+async function handleStickerUpload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  let dataUrl = ''
+  try {
+    dataUrl = await fileToBase64(file)
+  } catch {
+    toast.error('读取文件失败，换个格式试试（PNG / SVG / WebP）')
     return
   }
-  const position = watermarkOffset(watermark.position)
-  const mark = new IText(watermark.text.trim(), { ...base, ...position })
-  await addObject(mark)
+  const invalid = validateStickerDataUrl(dataUrl)
+  if (invalid) {
+    toast.error(invalid)
+    return
+  }
+  const next = addStickerToLibrary(stickerLibrary.value, {
+    id: nextStickerId(),
+    name: file.name.replace(/\.[^.]+$/, '') || '贴纸',
+    dataUrl,
+    createdAt: Date.now(),
+  })
+  // 库里已有同一张图时 addStickerToLibrary 返回原数组：不重复存，但照样贴一张上去
+  if (next !== stickerLibrary.value) {
+    if (!persistStickerLibrary(next)) return
+    stickerLibrary.value = next
+  }
+  await addStickerImage(dataUrl)
+  editPanel.value = 'sticker'
 }
 
-function moveLayer(direction: 'up' | 'down') {
+/** 从贴纸库删一张（只删库存，已贴到图上的对象不受影响 —— 那是画布内容，不是库）。 */
+function deleteSavedSticker(id: string) {
+  const next = removeStickerFromLibrary(stickerLibrary.value, id)
+  if (!persistStickerLibrary(next)) return
+  stickerLibrary.value = next
+}
+
+/** 左侧工具条：文字是一次性动作（点一下就在图上落一段），贴纸是切换右侧面板。 */
+function runEditTool(id: EditToolId) {
+  if (id === 'text') {
+    void addText()
+    return
+  }
+  editPanel.value = editPanel.value === id ? 'none' : id
+}
+
+type LayerDirection = 'front' | 'up' | 'down' | 'back'
+
+/**
+ * 调整层级（置顶 / 上移 / 下移 / 置底）。
+ *
+ * 🔴 之前只调 `bringObjectForward` 且**无任何反馈**：画布上只有一个元素时它返回 false，
+ * 什么都不会发生 —— 用户看到的就是「上移下移不生效」。现在四个方向齐全，
+ * 动不了的时候明确说原因（只有一个元素 / 已经在最上层），不再静默。
+ */
+function moveLayer(direction: LayerDirection) {
   const object = canvas?.getActiveObject()
-  if (!canvas || !object) return
-  if (direction === 'up') canvas.bringObjectForward(object)
-  else canvas.sendObjectBackwards(object)
+  if (!canvas || !object) {
+    toast.warning('先在图上点一下要调整的元素')
+    return
+  }
+  if (canvas.getObjects().length < 2) {
+    toast.warning('画布上只有一个元素，没有可换的层级')
+    return
+  }
+  const moved = direction === 'front'
+    ? canvas.bringObjectToFront(object)
+    : direction === 'back'
+      ? canvas.sendObjectToBack(object)
+      : direction === 'up'
+        ? canvas.bringObjectForward(object)
+        : canvas.sendObjectBackwards(object)
+  if (!moved) {
+    toast.warning(direction === 'front' || direction === 'up' ? '已经在最上层了' : '已经在最下层了')
+    return
+  }
+  // 层级变了必须立刻重绘：选中框跟着对象走，不用重新 setActiveObject
   canvas.requestRenderAll()
   markDirty()
 }
@@ -1471,17 +1679,10 @@ function removeSelected() {
   canvas.discardActiveObject()
   canvas.requestRenderAll()
   hasSelection.value = false
+  // 面板停在「选中元素」上会剩一块空壳
+  if (editPanel.value === 'object') editPanel.value = 'none'
   markDirty()
 }
-
-const editTools = computed(() => [
-  { id: 'text', label: '文字', icon: Type, active: false, disabled: !canvasReady, title: '添加一段可编辑文字', run: addText },
-  { id: 'sticker', label: '贴纸', icon: Smile, active: stickerOpen.value, disabled: !canvasReady, title: '内置符号或上传自定义贴纸', run: () => { stickerOpen.value = !stickerOpen.value } },
-  { id: 'watermark', label: '水印', icon: Droplets, active: watermarkOpen.value, disabled: !canvasReady, title: '添加文字水印（可平铺）', run: () => { watermarkOpen.value = !watermarkOpen.value } },
-  { id: 'undo', label: '撤销', icon: Undo2, active: false, disabled: !canvasReady || historyIndex.value <= 0, title: '撤回上一步', run: undo },
-  { id: 'redo', label: '重做', icon: Redo2, active: false, disabled: !canvasReady || historyIndex.value >= history.length - 1, title: '恢复被撤回的一步', run: redo },
-  { id: 'delete', label: '删除', icon: Trash2, active: false, disabled: !canvasReady || !hasSelection.value, title: '删除选中的元素', run: removeSelected },
-])
 
 function saveAsCopy() {
   if (!canvas) return
@@ -1576,11 +1777,14 @@ function teardownCanvas() {
   historyIndex.value = -1
   canvasReady.value = false
   hasSelection.value = false
+  editPanel.value = 'none'
   dirty.value = false
 }
 
 function switchMode(next: 'ai' | 'edit') {
   if (mode.value === next) return
+  // 没有当前成图就没有可编辑的底图（本镜空、或只剩上一结果图）：不允许进自由编辑
+  if (next === 'edit' && !canEditImage.value) return
   mode.value = next
   // 对比只在 AI 模式有意义（自由编辑是在改当前图）
   compareActive.value = false
@@ -1588,6 +1792,8 @@ function switchMode(next: 'ai' | 'edit') {
   if (next === 'edit') previewTarget.value = 'current'
   // 离开 AI 调整就收回画笔：回来时不该还停在「一碰就画」的状态
   if (next === 'edit') annotateTool.value = 'select'
+  // 每次进编辑都从「没选工具」开始：上一轮的贴纸库留着会让人以为还能接着加
+  if (next === 'edit') editPanel.value = 'none'
   if (next === 'edit') {
     // 已经建过画布：先把 CSS 尺寸按共用画框对齐，切过去的第一帧就是最终大小（不再等 initCanvas）
     if (canvas) fitCanvas()
@@ -1614,8 +1820,9 @@ watch(
     // 池子末尾是最近的一张：默认就选它（和「上一版」的直觉一致）
     previousIndex.value = Math.max(0, previousPool.value.images.length - 1)
     uploads.value = []
-    stickerOpen.value = false
-    watermarkOpen.value = false
+    // 右栏回到「什么都没选」；贴纸库每次打开重新读一遍（另一个窗口可能刚存了新贴纸）
+    editPanel.value = 'none'
+    loadStickerLibrary()
     dirty.value = false
     resetAnnotations()
     // 打开即量容器、探原图尺寸：AI 模式首帧就要按最终尺寸显示，不能等切到编辑才算
@@ -1648,12 +1855,32 @@ watch(
   },
 )
 
-// 池子空了就把开关收回，避免「开着但一张都没发」的显示；对比也跟着退出（没有可比的底图了）
+// 池子空了就把开关收回，避免「开着但一张都没发」的显示
 watch(previousImage, (url) => {
-  if (!url) {
-    includePrevious.value = false
-    compareActive.value = false
-  }
+  if (!url) includePrevious.value = false
+})
+
+/**
+ * 成图增删：对比的两张索引跟着夹回范围；不足两张就没有可比对象，直接退出对比。
+ * （删图 / 切镜 / 生成结果落库都可能让 `images` 变短，索引指着空位会渲染成裂图。）
+ */
+watch(
+  () => images.value.length,
+  (length) => {
+    if (length < 2) {
+      compareActive.value = false
+      return
+    }
+    compareLeftIndex.value = Math.min(compareLeftIndex.value, length - 1)
+    compareRightIndex.value = Math.min(compareRightIndex.value, length - 1)
+  },
+)
+
+// 当前图没了（切到没出过图的镜 / 删掉最后一张）：退回 AI 模式，别停在一个没底图的画布上
+watch(currentImage, (src) => {
+  if (src || mode.value !== 'edit') return
+  mode.value = 'ai'
+  compareActive.value = false
 })
 
 // 画框尺寸一变（容器缩放 / 切模式多出或少掉工具条那一列）：画布跟着改 CSS 尺寸，
@@ -1697,5 +1924,16 @@ html.dark .adjust-dialog {
 }
 html.dark .prompt-dialog {
   background: #0f172a;
+}
+
+/* 贴纸库的删除叉：hover 才显形。
+   不用 Tailwind 的 group-hover —— 项目的 purge 配置里 group 会被摇掉，写 scoped 更保险。 */
+.sticker-del {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.sticker-cell:hover .sticker-del,
+.sticker-del:focus-visible {
+  opacity: 1;
 }
 </style>

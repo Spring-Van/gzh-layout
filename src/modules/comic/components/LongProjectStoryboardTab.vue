@@ -351,6 +351,7 @@
       :prompt-text="currentActiveSlot.text ?? ''"
       :previous-panel-images="previousPanelImages"
       :generating="currentPanelGenerating"
+      :model-summary="imageGenSummary"
       @adjust="runAdjustedGenerate"
       @save-image="saveEditedPanelImage"
       @select-image="selectPanelImage"
@@ -724,6 +725,16 @@ const sharedBlocks = computed(() => project.value?.imageGenConfig?.sharedBlocks 
 /** 项目级「参考图用途描述」模板（按资产类型）；资产自带 refUsage 时在清单层覆盖。 */
 const refUsageByType = computed(() => project.value?.imageGenConfig?.refUsage)
 const imageModelName = computed(() => imageModels.value.find((model) => model.id === config.imageModelId)?.name)
+/**
+ * 单图调整弹窗里展示的「这次用的是谁、什么参数」：模型名 · 比例 · 分辨率 · 质量。
+ * 与 `generatePanelImage` 实际发给 `imageGenerationService` 的四个入参同源，
+ * 只做展示（用户不用再开「绘图配置 → 绘画模型」核对）。质量为空时按「不发该字段」省略。
+ */
+const imageGenSummary = computed(() =>
+  [imageModelName.value || '未选择模型', config.aspectRatio, config.resolution, config.quality]
+    .filter((part) => Boolean(part))
+    .join(' · '),
+)
 
 /** 当前分镜选中的候选提示词条（右栏选中哪条就是哪条；没建过条时回落到 imagePrompt）。 */
 const currentActiveSlot = computed(() => resolveActiveGenSlot(currentArtwork.value))
