@@ -168,13 +168,87 @@ canvas.toObject(['annoId', 'annoKind', 'annoIndex', 'annoComment'])
 3. **删掉「已标注 N 处，会合成到这张图上一起发出…（图1）」整段**：同一句信息在「发送顺序」和参考图 label 里都有了，正文里只是噪音。
 4. **「发送 N 张参考图」从底部上移到「参考图」标题行，并加「发送顺序」标签行**：`sendOrder` 直接由 `buildAdjustExtras` 的数组顺序生成（图1 当前图（含标注） → 图2 上一结果图/上一分镜 → 图3 附加图 N），短名进标签、完整说明进 `title`。底部只留「标注 N 处 / N 字要求」。
 
-## 10. 底图对比（滑动分界线，2026-11-10 第九版）
+## 10. 成图对比（滑动分界线，2026-11-10 第十版）
 
-用户原话：「生成的图片可以切换模式和原图进行底图比较，就是中间一个滑动的线，左右移动看差别」。
+用户原话：「生成的图片可以切换模式和原图进行底图比较，就是中间一个滑动的线，左右移动看差别」；
+第十版收紧口径：「不再跟上一结果图对比，只有本镜两张以上才能比，可下拉选比哪两张」。
 
-- **左 = 原图（`previousImage`，这一轮的底图）｜右 = 新生成（`currentImage`）**，中间一条竖线 + 圆形手柄，`clipPath: inset(0 0 0 ratio*100%)` 裁右侧那张。
-- 🔴 **不挂在 `canSwitchPreview`（那个要求两个开关都打开）**：对比是纯查看动作，不该被迫改这次发什么图。条件只有 `previousImage && currentImage`（`canCompare`），没更早的版本就整块按钮不出现。
-- 拖拽用 **pointer capture**（`setPointerCapture`），拖出图外 / 窗口外都不掉；`touch-none` 防触摸滚动；`compareRatio` 夹 0~1，每次进入从 0.5 开始。
-- 对比时**标注层与工具条一律禁用**（`annotateLayerActive` 加 `!compareActive`）：两张图叠着，画到哪里都说不清。
-- 重置点：打开弹窗、切模式、`previousImage` 变空。两张图都 `object-contain`（同比例时等价于铺满，比例不同也不会被拉扁）。
-- 按钮在右上角控件组里（`GitCompare` 图标 + 「对比」），可与「当前/上一」切换器并存。
+- **只比本镜自己的成图**：`canCompare = images.length > 1`。第九版用 `previousImage` 当底图是错的 ——
+  上一结果图多半是上一个分镜的图，跟这一镜画面不是一回事，比出来的差异没有意义。
+- 左右两张各一个 `<select>`（`compareLeftIndex` / `compareRightIndex`），默认右 = 当前图、左 = 它的前一张
+  （当前是第 1 张时左取第 2 张）；两个索引撞同一张时自动把另一侧挪到别的张。
+- 选择器条放**底部居中**，对比期间把缩略图条收起（`images.length > 1 && !compareActive`），避免两层控件叠着；
+  图上左右角标改成「第 N 张」而不是「原图 / 新生成」。
+- 仍然：`clipPath: inset(0 0 0 ratio*100%)` 裁右图、pointer capture 拖拽、`touch-none`、进入时 ratio 归 0.5、
+  对比期间标注层与工具条禁用（`annotateLayerActive` 加 `!compareActive`）。
+- 重置点：打开弹窗、切模式、`images.length` 掉到 1 以下（watch 里直接退出对比并夹回索引）。
+
+**本镜还没成图时的只读回退**：`previewImage` 在 `!currentImage` 时返回 `previousImage`，
+左栏照常显示上一结果图，左上角挂「本镜还没有成图 · 只读查看上一结果图/上一分镜成图」；
+此时 `canEditImage`（= 有 `currentImage`）为 false → 「自由编辑」页签禁用、`switchMode('edit')` 直接 return、
+标注层与工具条不出现、生成按钮禁用并提示「先用开始生成出一张」。两个图都没有 → 空态（`hasAnyImage`）。
+
+**顺带两处收口**：① 输入框标题行右侧显示 `模型 · 比例 · 分辨率 · 质量`（父级 `imageGenSummary` 传入，
+与 `generatePanelImage` 的四个入参同源；质量为空则省略），不再需要开抽屉核对；
+② 删掉「必填 / 可留空」提示（有评论即可留空这件事在按钮 hint 里已覆盖）。
+
+### 10.1 控件移到图片右侧（第十一版）
+
+用户原话：「对比和切换当前结果图/上一结果图按钮放在图片右侧，垂直排列；选择图片的按钮不放在图片底部，点击对比按钮后出现在对比按钮下面」。
+
+- 右上角那组 absolute 控件撤掉，改成 flex 行里的**右侧一列**（`w-[92px]` + `ml-1.5`，`justify-center`），
+  顺序自上而下：当前结果图 → 上一结果图 → 对比 → （对比中）左 `select` / 右 `select` / 拖动中线。
+  理由和左侧工具条同一个坑：`absolute right-2` 参照整个画布区，图一居中控件就离图很远。
+- **两列都要在 `stageBox` 里扣掉**：`TOOLBAR_COLUMN = 38`、`SIDE_COLUMN = 98`，否则图会被挤出 `overflow-hidden`。
+  列容器按 `images.length` 常驻、内容按 `mode === 'ai'` 显隐 —— 切模式画框不变，图不跳。
+- 列在生成遮罩（stage 内 `absolute inset-0`）之外，所以**必须自己 `:disabled="generating"`**，
+  否则生成中还能点对比/切换（第九版靠「生成中整块 v-if 收起」规避，现在是常驻列）。
+- 缩略图条跟着改 `stageCenterStyle`：`left: calc(50% + (38-98)/2 px)`，按**图片中心**对齐（两侧列不对称，直接用 50% 会偏左 30px）。
+
+### 10.2 两侧列顶对齐 + 对比选择器去注释（第十二版）
+
+- **两列都从图片顶部开始**：列本身 `h-full`，靠 `:style="{ paddingTop: stageTopOffset }"` 推下去——
+  `stageTopOffset = (boxSize.h - displaySize.h) / 2`，正好等于图片在画布区里垂直居中的留白。
+  左侧 `flex-col items-start`（原来是 `items-center` 竖居中），右侧 `justify-start`（原 `justify-center`）。
+- **对比选择器只剩两个裸下拉**：删掉「左 / 右」文字前缀、「拖动中线」提示，以及图上左右角的「第 N 张」标签
+  （`compareLeftLabel/RightLabel` 保留，仅用于 `<img alt>`）。
+- **生图参数小字挪位**：从「调整要求」标题行 → **参考图 section 最底部左侧**（`本次使用 nano-banana-2 · 3:4 · 1K`，
+  10px muted、值 `truncate` + `title`）。标题行只剩「查看提示词」。
+
+### 11. 自由编辑：左工具条 + 右栏面板化（第十三版）
+
+用户原话：「自由编辑我们改为工具栏放在图片左侧，点击后出现对应的东西在图片上，且右侧可编辑；点击文字右侧出现文字设置，水印右侧出现水印设置，贴纸右侧展示默认贴纸和自定义上传贴纸保存（后续可快速使用，也可以删除）」。
+
+- **左侧列复用**：AI 模式挂 `AnnotateToolbar`、编辑模式挂新的 `EditToolbar.vue`，同一个 `w-8` 列（`TOOLBAR_COLUMN=38`）。
+  按模式常驻、不等 `canvasReady`，否则切过去第一帧工具条缺席、闪一下。
+- **右栏一个状态 `editPanel: 'none' | 'sticker' | 'object'`**，取代原来的多个布尔开关。
+  372px 一屏只放一块内容；几块同时开着必然要滚、用户还得判断哪块在管什么。
+- 左侧 `文字` = 一次性动作（`addText` 后右栏切 `object`）；`贴纸` = 切换面板；撤销 / 重做 / 删除直接执行。
+- 🔴 **水印功能已整体删除**（用户口径「只保留文字和贴纸」）：工具条项、右栏面板、`addWatermark` / `watermarkOffset` 全部移除。
+  删除前的结论留档：白字 + 35% 透明 + 无描边压在白底漫画上**完全不可见**（headless Chrome 实测两侧对比），是当时「点了没显示」的真正原因。
+- **画布选中反切面板**：`selection:created` / `selection:updated` → `editPanel='object'`；
+  `selection:cleared` / `removeSelected` / `restoreHistory` / 切图 时若停在 `object` 则收回 `none`（否则剩一块空壳）。
+- 🔴 **`addObject(obj, { keepPanel })`**：`canvas.setActiveObject` 会**同步**触发 `selection:created`，
+  会把贴纸库顶成属性面板。用 `suppressPanelSwitch` 包住这三行；
+  贴纸 `keepPanel: true`（连着加几个是常见动作），
+  文字走默认（加完就是要改它）。
+- **我的贴纸**：`utils/panelEditStickers.ts` 纯函数（解析 / 增 / 删 / 校验 / id）+ `localStorage['comic-adjust-stickers']`。
+  上传 → 先入库再贴图；`dataUrl` 判重；40 张封顶、单张 ≈512KB；配额满时 toast 明说「先删几个旧的」，不静默丢。
+  删除只删库，已贴到画布上的对象不受影响（那是画布内容，不是素材库）。
+- 删除叉用 scoped `.sticker-cell:hover .sticker-del`，不用 Tailwind `group-hover`（本项目 purge 会摇掉 group）。
+
+### 11.1 层级四方向 + 水印删除（第十四版）
+
+用户原话：「文字和水印等上下移动不生效，水印点击了根本没显示」→ 随后「这里删除水印操作，只保留文字和贴纸功能」。
+
+- 🔴 **层级「不生效」的真因**：`bringObjectForward` / `sendObjectBackwards` 在画布只有**一个**对象时返回 `false`，静默无变化；
+  而水印看不见 → 画布上实际只有一个文字 → 两个方向都动不了。
+  现在改成四方向（`front/up/down/back` 对应 `bringObjectToFront` / `bringObjectForward` / `sendObjectBackwards` / `sendObjectToBack`），
+  并用 `toast.warning` 说明原因（没选中对象 / 只有一个元素 / 已在最上层 / 已在最下层）—— 不再静默失败。
+- 层级按钮改用**文字**（置顶/上移/下移/置底），另起一行放「复制一份 / 删除」；`ArrowUp`/`ArrowDown` 图标随之不再引用。
+- 🔴 **水印「点了没显示」的真因**（已实测）：`white + 0.35 opacity + 无描边` 压在白底漫画上**肉眼完全不可见**
+  （headless Chrome 用本地 fabric 渲染 600×800 白底页，左右两版对比：旧参数整块空白，新参数（黑描边 + 55%）才看得见）。
+  另一层：点「水印」工具原来只打开右侧表单、图上不落东西，用户点完只看到几行参数。
+  修复思路（现已被删除，留档）：点工具即插入 + 深色描边 + 面板参数实时同步到刚插入的对象。
+- 水印最终**整块删除**：`EditToolbar` 的第三项、右栏 `editPanel==='watermark'` 面板、`watermark` reactive、`addWatermark` /
+  `watermarkOffset` / `recentWatermarks` 及两个 watch、`EditPanel` 联合类型里的 `'watermark'`。
