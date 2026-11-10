@@ -39,6 +39,11 @@ export default defineConfig({
           if (id.includes('node_modules/@codemirror/') || id.includes('node_modules/codemirror/')) {
             return 'json-editor'
           }
+          // 画布编辑器（fabric）：只有打开「单图调整 → 自由编辑」才用到，
+          // 单独成块才能做到"不打开就不下载"（约 300KB）。
+          if (id.includes('node_modules/fabric/')) {
+            return 'image-editor'
+          }
         },
       },
     },

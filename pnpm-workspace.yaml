@@ -3,6 +3,7 @@
 #    （node_modules/electron/dist + path.txt），置为 false 会导致 pnpm install 后
 #    应用启动直接报 "Electron failed to install correctly"。
 allowBuilds:
+  canvas: false
   electron: true
   esbuild: true
   sharp: true

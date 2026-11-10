@@ -15,6 +15,9 @@ dist
 dist-ssr
 *.local
 
+# 构建校验用的临时输出目录（vite build --outDir .build-check-*）
+.build-check-*/
+
 # Electron build outputs
 /release
 /dist-electron
