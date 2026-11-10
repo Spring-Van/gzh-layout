@@ -39,6 +39,13 @@ export interface ImageGenConfig {
    * 留空 = 用内置默认文案（见 `services/refUsage.ts` 的 `DEFAULT_REF_USAGE`）。
    */
   refUsage?: Partial<Record<LongProjectAssetType, string>>
+  /**
+   * 批量生图并发数（分镜与资产生图**共用这一份**项目级设置，缺省 15）。
+   *
+   * 放在绘图配置里而不是各类资产配置里：并发是「一次批量同时压几个请求」的接口层参数，
+   * 与某一类资产长什么样无关；按类型各配一份会让混合批次不知道听谁的。
+   */
+  concurrency?: number
   /** @deprecated 兼容旧数据 */
   paintingStyle?: string
   /** @deprecated 兼容旧数据 */
@@ -370,6 +377,21 @@ export interface LongProjectStoryboardCell {
   assetBindings?: LongProjectStoryboardAssetBinding[]
 }
 
+/**
+ * 页级台词/旁白条目（**按原文出现顺序**）。
+ *
+ * 页级协议不产 `cells`，而 `dialogue` / `narration` 是两个分桶，
+ * 「旁白 → 对白 → 旁白」这种交错顺序会在分桶时丢失，气泡先后就排错了。
+ * 所以解析时额外按行序落一份有序列表，画面描述层按它决定气泡顺序。
+ */
+export interface LongProjectStoryboardSpeech {
+  kind: '对白' | '画外' | '心声' | '旁白'
+  /** 说话人；旁白为空 */
+  speaker?: string
+  /** 台词/旁白正文（已剥掉引号与【】包装） */
+  text: string
+}
+
 export interface LongProjectStoryboardPanel {
   id: string
   order: number
@@ -383,10 +405,27 @@ export interface LongProjectStoryboardPanel {
   /**
    * 页内分格（页块格式）。旧数据与旧格式缺省，视为「整页 = 单格」。
    * 页级 content/shot/dialogue/narration 仍会同步汇总，保证既有消费方无需改动。
+   *
+   * 新的页级协议**不再生产 cells**：分格（切几格、怎么排）下移到画面描述层，
+   * 这里只保留旧数据的读取兼容。
    */
   cells?: LongProjectStoryboardCell[]
-  /** 页头声明的格数标签（`## 分镜 1 · 双格` 里的「双格」）；旧数据缺省，展示时按 cells 长度推导 */
+  /**
+   * 页头 `·` 后面的页标题（`## 分镜 25 · 撕下外皮` → 「撕下外皮」）。
+   *
+   * 与 `cellLabel` 是两个槽：结构名（双格／悬浮散格）已从分镜协议移除，
+   * 页头这一位现在只放标题；旧数据里若这一位是结构名，仍归 `cellLabel`。
+   */
+  title?: string
+  /**
+   * 旧协议的结构名槽位（单格满版／上下错位双格／悬浮散格…）。
+   * 新数据不再写入；展示与画面层按 `resolvePanelCellLabel` 回落 `cellCountHint`。
+   */
   cellLabel?: string
+  /** 本页建议格数（`格数建议：2`）。只是参考，画面描述层可增减。 */
+  cellCountHint?: number
+  /** 页级台词/旁白，按原文顺序；无台词时缺省 */
+  speech?: LongProjectStoryboardSpeech[]
   /**
    * 页块**原文**（用户/模型写下的那一段文本本身）。
    *

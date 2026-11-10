@@ -46,7 +46,7 @@
         <button
           class="primary-button h-9 shrink-0 px-3 text-xs"
           :disabled="!genTargets.length || batchGenBusy"
-          :title="!genTargets.length ? '没有可生图的分镜（需先有画面描述且未成图）' : `串行生成 ${genTargets.length} 个分镜画面`"
+          :title="!genTargets.length ? '没有可生图的分镜（需先有画面描述且未成图）' : `并行生成 ${genTargets.length} 个分镜画面（最多 ${batchConcurrency} 路同时进行，可在绘图配置里调整）`"
           @click="runBatchGen"
         >
           <LoaderCircle v-if="batchGenBusy" :size="14" class="animate-spin" />
@@ -115,11 +115,10 @@
               :panel="currentPanel"
               :artwork="currentArtwork"
               :is-generating="currentPanelGenerating"
-              :prompt-ready="Boolean(currentActiveSlot.text?.trim())"
-              @generate="generateCurrentFromActiveSlot"
               @switch-image="switchPanelImage"
               @delete-image="deleteCurrentGenImage"
               @preview="openPreview"
+              @edit-image="openImageAdjust"
             />
           </div>
           <div class="h-52 shrink-0 border-t border-border-subtle">
@@ -342,6 +341,33 @@
       @confirm="confirmPromptImport"
       @close="promptImportVisible = false"
     />
+
+    <!-- 单图调整：AI 调整 + 自由编辑。z-[170]，内部确认弹窗 z-[180] -->
+    <PanelImageAdjustModal
+      v-if="currentPanel"
+      v-model:visible="imageAdjustVisible"
+      :panel="currentPanel"
+      :artwork="currentArtwork"
+      :prompt-text="currentActiveSlot.text ?? ''"
+      :previous-panel-images="previousPanelImages"
+      :generating="currentPanelGenerating"
+      @adjust="runAdjustedGenerate"
+      @save-image="saveEditedPanelImage"
+      @select-image="selectPanelImage"
+    />
+
+    <!-- 覆盖类动作确认（重新生成分镜 / 导入分镜覆盖）：z-[150] 必须高于手动导入弹窗（z-[140]），
+         否则确认框被导入弹窗遮罩盖住、按钮点不到。用封装弹窗而非 window.confirm：
+         原生阻塞弹窗关闭后右栏输入框会失焦，表现为「点得进去但打不了字」。 -->
+    <ConfirmDialog
+      v-model="coverConfirmVisible"
+      :title="coverConfirmTitle"
+      :content="coverConfirmContent"
+      :confirm-text="coverConfirmConfirmText"
+      z-index-class="z-[150]"
+      @confirm="handleCoverConfirm"
+      @cancel="handleCoverCancel"
+    />
   </div>
 </template>
 
@@ -387,7 +413,7 @@ import { buildPanelRefManifest, groupManifestByType } from '@comic/services/pane
 import { resolveActiveGenSlot, slotAttachShared, slotUseAssetRefs } from '@comic/utils/genPromptSlots'
 import { auditPanelAssetBindings, bindingIdentityKey, buildAssetNameIndex, buildPanelBindingFixes, formatPanelBindingAuditIssues, reapplyVariantContinuation, summarizePanelBindingHealth, summarizePanelsBindingHealth, type PanelBindingFix } from '@comic/services/promptAssetService'
 import { auditPanelRefReadiness, formatPanelRefReadinessIssues, summarizePanelsRefReadiness } from '@comic/services/panelRefReadiness'
-import { bindingsFromValue, buildStoryboardPrompt, buildVariantCodeMap, cellCountLabel, parseStoryboardResponse, patchBlockTextAssetLines, polishPanelBlock, serializeBindings, serializePanelBlock, summarizeCellBindings, summarizeCells, type ChapterAssetContext } from '@comic/services/storyboardService'
+import { bindingsFromValue, buildStoryboardPrompt, buildVariantCodeMap, cellCountLabel, parsePageLevelBlock, parseStoryboardResponse, patchBlockTextAssetLines, polishPanelBlock, serializeBindings, summarizeCellBindings, summarizeCells, type ChapterAssetContext } from '@comic/services/storyboardService'
 import { useStoryboardRun } from '@comic/composables/useStoryboardRun'
 import { useStoryboardOps } from '@comic/composables/useStoryboardOps'
 import PanelListSidebar from '@comic/components/panel-gen/PanelListSidebar.vue'
@@ -397,6 +423,7 @@ import PanelContentEditor, { type PanelEditPayload } from '@comic/components/pan
 import TabPanel from '@comic/components/common/TabPanel.vue'
 import PanelPromptPanel, { type PanelRefConfig, type TypedRefGroup } from '@comic/components/panel-gen/PanelPromptPanel.vue'
 import PanelPromptGenerateModal from '@comic/components/panel-gen/PanelPromptGenerateModal.vue'
+import PanelImageAdjustModal from '@comic/components/panel-gen/PanelImageAdjustModal.vue'
 import StoryboardContextMenu, { type StoryboardMenuAction } from '@comic/components/StoryboardContextMenu.vue'
 import StoryboardMergeDialog from '@comic/components/StoryboardMergeDialog.vue'
 import StoryboardSplitDialog from '@comic/components/StoryboardSplitDialog.vue'
@@ -404,6 +431,8 @@ import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import AssetImagePreviewModal from '@comic/components/AssetImagePreviewModal.vue'
 import ImageConfigDrawer from '@comic/components/ImageConfigDrawer.vue'
 import { migrateLegacyImageGenConfig } from '@comic/utils/sharedBlocks'
+import { resolveBatchConcurrency } from '@comic/utils/batchGenConcurrency'
+import { buildAdjustDescription, buildAdjustExtras, type PanelAdjustPayload } from '@comic/utils/panelImageAdjust'
 import { notifyGenWarning } from '@/shared/ui/genWarningNotice'
 import type { PanelListItem } from '@comic/components/panel-gen/PanelListSidebar.vue'
 import type {
@@ -707,6 +736,9 @@ const genTargets = computed(() =>
     return Boolean(resolveActiveGenSlot(artwork).text?.trim()) && !artwork?.selectedImageId && artwork?.genStatus !== 'running'
   }),
 )
+
+/** 批量生图的并发数（项目级绘图配置，缺省 15，不超过待生成镜数）。 */
+const batchConcurrency = computed(() => resolveBatchConcurrency(imageGenConfig.value, genTargets.value.length))
 
 /** 当前分镜参考图清单（唯一图号来源，生图 / 分组 / 提示词 / 中栏图N角标四处同源）。 */
 function refManifestOf(panel: LongProjectStoryboardPanel) {
@@ -1108,13 +1140,53 @@ function notifyDroppedPrompts(count: number) {
 }
 
 /**
+ * 覆盖类动作的确认状态（重新生成分镜、导入分镜覆盖）。
+ * **禁止用 window.confirm**：Electron 下它是渲染进程的阻塞式原生弹窗，关掉之后右栏的分镜/绘图输入框会失焦，
+ * 表现为「点得进去但打不了字」。统一走封装的 ConfirmDialog，与原文分析/剧本覆盖导入同一条口径。
+ */
+const coverConfirmVisible = ref(false)
+const coverConfirmTitle = ref('覆盖已有内容')
+const coverConfirmConfirmText = ref('继续')
+const coverConfirmContent = ref('')
+let coverConfirmAction: (() => void) | null = null
+
+function askCoverConfirm(options: { title: string; content: string; confirmText: string }, action: () => void) {
+  coverConfirmTitle.value = options.title
+  coverConfirmContent.value = options.content
+  coverConfirmConfirmText.value = options.confirmText
+  coverConfirmAction = action
+  coverConfirmVisible.value = true
+}
+
+function handleCoverConfirm() {
+  const action = coverConfirmAction
+  coverConfirmAction = null
+  action?.()
+}
+
+/** 取消必须清掉待执行动作，否则下一次确认会执行上一次残留的操作。 */
+function handleCoverCancel() {
+  coverConfirmAction = null
+}
+
+/**
  * 资产变更提示条上的「重新生成分镜」：与顶栏「分镜」按钮走**同一条链路**
  * （同一个提示词构建函数 + 同一个执行函数），只是省去先点顶栏那一步。
- * 生成会覆盖现有分镜与画面描述，所以先 confirm。
+ * 生成会覆盖现有分镜与画面描述，所以先确认。
  */
 async function rerunStoryboardAfterAssetChange() {
   if (opsLocked.value) return
-  if (panels.value.length && !window.confirm('将按当前资产与剧本重新生成本章分镜，现有分镜与已推导的画面描述会被替换，是否继续？')) return
+  if (panels.value.length) {
+    askCoverConfirm(
+      {
+        title: '重新生成分镜',
+        content: '将按当前资产与剧本重新生成本章分镜，现有分镜与已推导的画面描述会被替换，是否继续？',
+        confirmText: '重新生成',
+      },
+      () => { void runStoryboardFromEditor(buildStoryboardRunPrompt()) },
+    )
+    return
+  }
   await runStoryboardFromEditor(buildStoryboardRunPrompt())
 }
 
@@ -1155,12 +1227,27 @@ function parseStoryboardPreview(content: string): { title: string; items: string
   }
 }
 
-/** 确认导入分镜：覆盖已有分镜前提示（已推导描述与成图将自动对位迁移）。 */
+/** 确认导入分镜：覆盖已有分镜前先弹确认（已推导描述与成图会按对位迁移）。 */
 const storyboardImportBusy = ref(false)
 
 async function confirmStoryboardImport(content: string) {
   if (!currentChapter.value) return
-  if (panels.value.length && !window.confirm('本章已有分镜，导入将生成新一版分镜并自动对位迁移已推导描述与成图，是否继续？')) return
+  if (panels.value.length) {
+    askCoverConfirm(
+      {
+        title: '覆盖已有分镜',
+        content: '本章已有分镜，导入将生成新一版分镜并自动对位迁移已推导描述与成图，是否继续？',
+        confirmText: '覆盖导入',
+      },
+      () => { void applyStoryboardImport(content) },
+    )
+    return
+  }
+  await applyStoryboardImport(content)
+}
+
+/** 真正落库（确认弹窗点「覆盖导入」后执行）；导入弹窗在这一步才关闭。 */
+async function applyStoryboardImport(content: string) {
   // 先点亮「导入中…」再让出一帧，随后才进入解析 + 绑定 + 迁移落库的同步重活
   //（分镜多时这几步会阻塞主线程数秒，不先渲染 loading 用户会以为点了没反应）
   storyboardImportBusy.value = true
@@ -1307,9 +1394,9 @@ async function polishCurrentPanel(text: string) {
   if (!blockText) { toast.info('这一页还是空的，先写点内容再优化'); return }
   polishBusyIds.add(panel.id)
   try {
-    const cells = await polishPanelBlock({ model: toRaw(model), blockText, scriptContext: scriptDoc.value?.content ?? '' })
-    // AI 优化本就以「规整这一页」为目的，这里用规整结果重排原文（用户手改的原文不参与此路径）
-    savePanelEdit({ panelId: panel.id, text: serializePanelBlock({ ...toRaw(panel), cells }), cells })
+    const result = await polishPanelBlock({ model: toRaw(model), blockText, scriptContext: scriptDoc.value?.content ?? '' })
+    // 优化结果直接落回原文：页级页出页级字段、旧的多格页出格字段，不再用旧结构反拼
+    savePanelEdit({ panelId: panel.id, text: result.text, cells: result.cells })
     toast.success('已按分镜协议优化本页')
   } catch (error) {
     console.error('[分镜优化] 失败:', error)
@@ -1329,6 +1416,69 @@ function savePanelEdit(payload: PanelEditPayload) {
   if (!run || !chapter) return
   const target = run.panels.find((panel) => panel.id === payload.panelId)
   if (!target) return
+  /** 落库收尾：写 panels（含「出场资产」行回写）+ 画面变化时给已有描述标 stale。 */
+  const persist = (nextPanels: typeof run.panels, contentChanged: boolean) => {
+    // 同步扫描可能又改了绑定 → 把这一页的「出场资产」行按最终绑定回写一次，让文本与数据立即一致
+    const syncedPanels = nextPanels.map((panel) =>
+      panel.id === payload.panelId
+        ? { ...panel, blockText: patchBlockTextAssetLines(panel.blockText ?? payload.text, panel) }
+        : panel,
+    )
+    void props.mutateLongProjectData((data) => {
+      data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
+        item.id === run.id ? { ...item, panels: syncedPanels, updatedAt: Date.now() } : item,
+      )
+      if (contentChanged && (data.panelArtworks ?? []).some((item) => item.panelId === payload.panelId && item.imagePrompt?.trim())) {
+        data.panelArtworks = (data.panelArtworks ?? []).map((item) =>
+          item.panelId === payload.panelId ? { ...item, promptStatus: reevaluatePromptStatus(item, true), updatedAt: Date.now() } : item,
+        )
+      }
+    })
+  }
+
+  // 页级协议：文本里没有格标题 → 只写页级字段，绝不折回 cells
+  if (!payload.cells.length) {
+    const pageLevel = parsePageLevelBlock(payload.text, assets.value, chapter.id, chapterOrders.value)
+    // 解析不出有效页块（空文本 / 只写了说明书）：只更新原文，字段一律保持不动
+    if (!pageLevel) {
+      persist(run.panels.map((panel) => (panel.id === payload.panelId ? { ...panel, blockText: payload.text } : panel)), false)
+      return
+    }
+    // 绑定基线：manual（手选，优先）+ 文本声明；auto-text 交给 autoSyncBindings 按文本重算
+    const manualBindings = (target.assetBindings ?? []).filter((binding) => binding.matchSource === 'manual')
+    const manualKeys = new Set(manualBindings.map(bindingIdentityKey))
+    const mergedBindings = [
+      ...manualBindings,
+      ...(pageLevel.assetBindings ?? []).filter((binding) => !manualKeys.has(bindingIdentityKey(binding))),
+    ]
+    const contentChanged = pageLevel.content !== target.content
+    const nextPanels = autoSyncBindings(
+      run.panels.map((panel) =>
+        panel.id === payload.panelId
+          ? {
+              ...panel,
+              // 页级协议不再产 cells / 结构名，格数只留建议值
+              cells: undefined,
+              cellLabel: undefined,
+              cellCountHint: pageLevel.cellCountHint,
+              // 页级文本不写景别时保留原值，避免手改一次就把旧数据的整页景别丢掉
+              shot: pageLevel.shot ?? target.shot,
+              content: pageLevel.content,
+              dialogue: pageLevel.dialogue,
+              narration: pageLevel.narration,
+              speech: pageLevel.speech,
+              assetBindings: mergedBindings,
+              // 原文逐字保存：解析结果只作派生数据，不回写成文本
+              blockText: payload.text,
+            }
+          : panel,
+      ),
+      chapter.id,
+    )
+    persist(nextPanels, contentChanged)
+    return
+  }
+
   const summary = summarizeCells(payload.cells)
   // 格级「出场资产」声明重解析：编辑器解析时未关联项目资产，保存时按声明绑定回项目资产与状态
   const cells = payload.cells.map((cell) => {
@@ -1367,22 +1517,7 @@ function savePanelEdit(payload: PanelEditPayload) {
     ),
     chapter.id,
   )
-  // 同步扫描可能又改了绑定 → 把这一页的「出场资产」行按最终绑定回写一次，让文本与数据立即一致
-  const syncedPanels = nextPanels.map((panel) =>
-    panel.id === payload.panelId
-      ? { ...panel, blockText: patchBlockTextAssetLines(panel.blockText ?? payload.text, panel) }
-      : panel,
-  )
-  void props.mutateLongProjectData((data) => {
-    data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
-      item.id === run.id ? { ...item, panels: syncedPanels, updatedAt: Date.now() } : item,
-    )
-    if (contentChanged && (data.panelArtworks ?? []).some((item) => item.panelId === payload.panelId && item.imagePrompt?.trim())) {
-      data.panelArtworks = (data.panelArtworks ?? []).map((item) =>
-        item.panelId === payload.panelId ? { ...item, promptStatus: reevaluatePromptStatus(item, true), updatedAt: Date.now() } : item,
-      )
-    }
-  })
+  persist(nextPanels, contentChanged)
 }
 
 /** 分镜数量变化（生成/合并/拆分/撤销）后钳制选中索引，避免越界。 */
@@ -1784,7 +1919,8 @@ async function generatePanelImage(
   panel: LongProjectStoryboardPanel,
   // 用运行时结构而非完整清单：按某条提示词裁剪过的是 RuntimeRefManifest（少 key / image 两个字段）。
   // `description` 是本次要发的候选条正文；不传才回落到 `imagePrompt`（第 1 条）。
-  options: { manifest?: RuntimeRefManifest; extras?: Array<{ image: string; label: string }>; attachShared?: boolean; description?: string } = {},
+  // `skipAudits` 给单图调整用：那次请求**故意不带**项目参考图，绑定审计与缺图体检都不适用。
+  options: { manifest?: RuntimeRefManifest; extras?: Array<{ image: string; label: string }>; attachShared?: boolean; description?: string; skipAudits?: boolean } = {},
 ): Promise<boolean> {
   // 先点亮「生图中」再进入补绑 / 体检 / 拼提示词等同步重活：这些活儿在分镜多时要跑好几秒，
   // 放在设置 running 之后会让 loading 迟迟不出现（用户感觉点了没反应）。
@@ -1814,25 +1950,29 @@ async function generatePanelImage(
     }
   }
   const artwork = artworkMap.value.get(panel.id)
-  const scanPrompt = bindingScanPrompt(artwork)
-  // 实际要发的正文优先：候选条正文不等于 imagePrompt（imagePrompt 只承载第 1 条）。
-  const scanText = options.description ?? scanPrompt
-  const bindingIssues = auditPanelAssetBindings(
-    scanText ? { ...effectivePanel, imagePrompt: scanText } : effectivePanel,
-    assetNameIndex.value,
-  )
-  if (bindingIssues.length) {
-    const labels = formatPanelBindingAuditIssues(bindingIssues).join('、')
-    toast.warning(`本镜资产绑定需要确认：${labels}。中栏资产区可逐项处理`)
-    endPanelGeneration(panel.id, prevStatus)
-    return false
-  }
-  // 缺参考图：**只提示、不拦截**。资产图常排在分镜图之后生成，硬拦会把「资产图排队中」这种
-  // 正常中间态锁死（参见 PromptRunBar 硬锁的历史教训）；但必须让用户知道这一镜会少发哪几张图，
-  // 否则出图后才发现「这个角色跟别的不一样」，返工成本更高。
-  const refIssues = auditPanelRefReadiness(effectivePanel, assets.value)
-  if (refIssues.length) {
-    toast.warning(`本镜缺参考图：${formatPanelRefReadinessIssues(refIssues).join('、')}。这些图不会被发出，模型会自由发挥，建议先去资产工作台生成`)
+  // 单图调整刻意**不发**项目参考图（只有当前图 / 上一结果图 / 自传图），
+  // 所以绑定审计与缺图体检都不适用 —— 它们会拿画面描述里的资产名去要求"必须有对应参考图"。
+  if (!options.skipAudits) {
+    const scanPrompt = bindingScanPrompt(artwork)
+    // 实际要发的正文优先：候选条正文不等于 imagePrompt（imagePrompt 只承载第 1 条）。
+    const scanText = options.description ?? scanPrompt
+    const bindingIssues = auditPanelAssetBindings(
+      scanText ? { ...effectivePanel, imagePrompt: scanText } : effectivePanel,
+      assetNameIndex.value,
+    )
+    if (bindingIssues.length) {
+      const labels = formatPanelBindingAuditIssues(bindingIssues).join('、')
+      toast.warning(`本镜资产绑定需要确认：${labels}。中栏资产区可逐项处理`)
+      endPanelGeneration(panel.id, prevStatus)
+      return false
+    }
+    // 缺参考图：**只提示、不拦截**。资产图常排在分镜图之后生成，硬拦会把「资产图排队中」这种
+    // 正常中间态锁死（参见 PromptRunBar 硬锁的历史教训）；但必须让用户知道这一镜会少发哪几张图，
+    // 否则出图后才发现「这个角色跟别的不一样」，返工成本更高。
+    const refIssues = auditPanelRefReadiness(effectivePanel, assets.value)
+    if (refIssues.length) {
+      toast.warning(`本镜缺参考图：${formatPanelRefReadinessIssues(refIssues).join('、')}。这些图不会被发出，模型会自由发挥，建议先去资产工作台生成`)
+    }
   }
   const description = (options.description ?? artwork?.imagePrompt)?.trim()
   if (!description) {
@@ -1911,17 +2051,30 @@ async function generatePanelImage(
   return false
 }
 
-/** 批量生图：串行执行（风格稳定与 API 稳定性），结果进入各分镜候选区。 */
+/**
+ * 批量生图：**并行**执行，结果进入各分镜候选区。
+ *
+ * 并发数取 `config.concurrency`（缺省 4，上限为目标数）。为什么敢并发：
+ * - 参考图清单、拼提示词、补绑都是**按镜纯计算**，镜与镜之间没有共享可变状态；
+ * - 落库走 `mutateLongProjectData` 的串行队列，且每镜写的是各自 `panelId` 的 artwork，
+ *   同一轮事件循环里排队的多条 mutate 还会合批成一次全量写盘（不会产生写覆盖）；
+ * - 「生图中」的权威状态是渲染层的 `runningPanelIds`（按 panelId），并行互不干扰。
+ *
+ * 取消语义：**不再发新请求**，已经在跑的那几张允许自然完成（中断只会白花一次调用费）。
+ */
 async function runBatchGen() {
   if (batchGenBusy.value || !genTargets.value.length) return
   batchGenBusy.value = true
   batchGenCancelled = false
   batchGenDone.value = 0
-  batchGenTotal.value = genTargets.value.length
+  // 必须先快照：genTargets 依赖 genStatus / selectedImageId，出图中会实时缩水。
+  const queue = [...genTargets.value]
+  batchGenTotal.value = queue.length
   saveConfig()
+  // 并发数：项目级绘图配置里的 `concurrency`（缺省 15），且不超过待生成镜数；设 1 可退回串行
+  const limit = resolveBatchConcurrency(imageGenConfig.value, queue.length)
   let failed = 0
-  for (const panel of genTargets.value) {
-    if (batchGenCancelled) break
+  const runOne = async (panel: LongProjectStoryboardPanel) => {
     // 每镜各用**它自己记住的那条**提示词（开关与正文），不在批量弹窗里再统一选一次。
     const slot = resolveActiveGenSlot(artworkMap.value.get(panel.id))
     const manifest = slotRefManifest(refManifestOf(panel), {
@@ -1936,6 +2089,16 @@ async function runBatchGen() {
     if (!ok) failed += 1
     batchGenDone.value += 1
   }
+  /** 固定数量的工人从队列里抢活：谁先出图谁接下一镜，不用等最慢的那张。 */
+  const worker = async () => {
+    while (queue.length) {
+      if (batchGenCancelled) return
+      const panel = queue.shift()
+      if (!panel) return
+      await runOne(panel)
+    }
+  }
+  await Promise.all(Array.from({ length: limit }, () => worker()))
   batchGenBusy.value = false
   if (batchGenCancelled) toast.info(`已取消批量生图（完成 ${batchGenDone.value}/${batchGenTotal.value}）`)
   else toast[failed ? 'warning' : 'success'](`批量生图完成：成功 ${batchGenDone.value - failed}，失败 ${failed}`)
@@ -1943,6 +2106,116 @@ async function runBatchGen() {
 
 function cancelBatchGen() {
   batchGenCancelled = true
+}
+
+// ========== 单图调整弹窗（AI 调整 / 自由编辑） ==========
+
+const imageAdjustVisible = ref(false)
+
+/**
+ * 上一个分镜的全部成图：本镜只有一张图时，「上一结果图」用它填候选池。
+ * 按 run 里的顺序取前一个（不按 order 算，避免跳号/临时目录导致差一格）。
+ *
+ * 把**它当前选中的那张排到最后**：弹窗默认选池子末尾，这样默认仍是「上一个分镜的当前成图」，
+ * 但用户能往左翻到它更早的版本。
+ */
+const previousPanelImages = computed(() => {
+  const panel = currentPanel.value
+  const panels = currentRun.value?.panels ?? []
+  const index = panel ? panels.findIndex((item) => item.id === panel.id) : -1
+  if (index <= 0) return []
+  const art = artworkMap.value.get(panels[index - 1].id)
+  const list = [...(art?.generatedImageIds ?? [])]
+  const selected = art?.selectedImageId
+  if (!selected || !list.includes(selected)) return list
+  return [...list.filter((url) => url !== selected), selected]
+})
+
+/** 打开弹窗：没有成图时先提示，弹窗里没有可调整的基准是空壳。 */
+function openImageAdjust() {
+  if (!currentPanel.value) return
+  if (!(currentArtwork.value?.generatedImageIds?.length ?? 0)) {
+    toast.warning('本镜还没有成图，先生成一张再调整')
+    return
+  }
+  imageAdjustVisible.value = true
+}
+
+/** 弹窗里切图：与中栏左右切图同一套「覆盖 + 攒批落库」机制，不逐次写库。 */
+function selectPanelImage(url: string) {
+  const panel = currentPanel.value
+  if (!panel || !url) return
+  selectedImageOverlay.set(panel.id, url)
+  pendingSelectedImages.set(panel.id, url)
+  scheduleSelectedImageFlush()
+}
+
+/**
+ * AI 调整：把「调整要求」拼在提示词条正文之后发一次图生图。
+ *
+ * - 附加参考图（当前图 / 上一版 / 本次上传）只作用于这一次请求，**不写回提示词条**；
+ * - 审计文本用提示词条正文而不是拼了要求的正文 —— 要求里常出现资产名（"把苏梨的衣服改成白色"），
+ *   拿它去做绑定扫描会误报「漏绑」并直接拦掉生成。
+ */
+async function runAdjustedGenerate(payload: PanelAdjustPayload) {
+  const panel = currentPanel.value
+  if (!panel) return
+  // 评论段（【标注评论】）作为第三段拼在「【本次调整要求】」之后 —— 它不在输入框里，
+  // 由弹窗单独传过来（输入框里只是只读标记，用户改不了）。
+  // payload.currentImage 已经是合成好的「原图 + 标注」副本，这里不需要知道标注的存在。
+  const description = buildAdjustDescription(payload.baseDescription, payload.instruction, payload.annotationNote ?? '')
+  if (!description) {
+    toast.warning('请先填写调整要求')
+    return
+  }
+  // 发哪两张由弹窗决定：用户在参考图行左右翻到哪张，就是哪张（含本镜更早的版本 / 上一分镜的图）
+  const extras = buildAdjustExtras({
+    current: payload.currentImage,
+    previous: payload.previousImage,
+    previousIsOtherPanel: payload.previousIsOtherPanel,
+    uploads: payload.uploads,
+    // 说明段可以不发，但合成图上的框线依然存在 —— 参考图说明必须继续警告别画进成图
+    annotated: Boolean(payload.annotated),
+  })
+  // 调整只发这几张：**不带**项目里的资产图与共用属性图（清单给空、attachShared 关掉），
+  // 所以生图前的绑定审计 / 缺图体检也一并跳过 —— 那两项针对的是被刻意排除的那批图。
+  await generatePanelImage(panel, {
+    manifest: { images: [], entries: [] },
+    extras,
+    attachShared: false,
+    description,
+    skipAudits: true,
+  })
+}
+
+/**
+ * 自由编辑「保存为副本」：编辑结果作为**新的一张**追加并选中，原图保留。
+ * 与生图结果同一条落库路径（内存先生效、再写库、失败回滚）。
+ */
+async function saveEditedPanelImage(dataUrl: string) {
+  const panel = currentPanel.value
+  if (!panel || !dataUrl) return
+  const latest = artworkMap.value.get(panel.id)
+  const patch: Partial<LongProjectPanelArtwork> = {
+    generatedImageIds: [...(latest?.generatedImageIds ?? []), dataUrl],
+    selectedImageId: dataUrl,
+    genStatus: 'done',
+  }
+  // 新图就是选中图：清掉切图覆盖，否则它会用更高优先级把新图盖回旧的
+  selectedImageOverlay.delete(panel.id)
+  pendingSelectedImages.delete(panel.id)
+  patchArtworkInMemory(panel.id, patch)
+  try {
+    await upsertArtwork(panel.id, patch)
+    toast.success('已保存为副本，原图保留')
+  } catch (error) {
+    patchArtworkInMemory(panel.id, {
+      generatedImageIds: latest?.generatedImageIds,
+      selectedImageId: latest?.selectedImageId,
+    })
+    console.error('[单图调整] 保存失败:', error)
+    toast.error('编辑结果保存失败，请重试')
+  }
 }
 
 /** 右栏「单独生成」：按当前选中条的正文与开关发送，正文来自候选条本身。 */
@@ -1965,22 +2238,6 @@ async function runSingleGenerate(prompt: string, refConfig: PanelRefConfig) {
     extras,
     attachShared: refConfig.attachShared,
     description: prompt,
-  })
-}
-
-/** 预览区「生成」：与右栏单镜生成同一口径 —— 用当前选中那条的正文与开关。 */
-async function generateCurrentFromActiveSlot() {
-  const panel = currentPanel.value
-  if (!panel) return
-  const slot = resolveActiveGenSlot(artworkMap.value.get(panel.id))
-  const manifest = slotRefManifest(refManifestOf(panel), {
-    attachShared: slotAttachShared(slot),
-    useAssetRefs: slotUseAssetRefs(slot),
-  })
-  await generatePanelImage(panel, {
-    manifest,
-    attachShared: slotAttachShared(slot),
-    description: slot.text,
   })
 }
 

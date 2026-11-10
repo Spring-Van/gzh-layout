@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import type { LongProjectAsset, LongProjectAssetVariant, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel, ModelConfig, PromptTemplate } from '@comic/types'
+import type { LongProjectAsset, LongProjectAssetVariant, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptTemplate } from '@comic/types'
 import { llmService } from './llmService'
 import { bindingIdentityKey, mergeBindingsByIdentity } from './promptAssetService'
 import { defaultTemplateContent, outputFormatSpec, renderPromptTemplate } from './promptTemplateRegistry'
@@ -62,7 +62,7 @@ export function buildVariantCodeMap(chapterAssets: ChapterAssetContext[]): Map<s
 /**
  * 本章资产清单 → 提示词文本：每行 `- 资产名（人物/场景/道具）：A1 状态A（锚点一句话）｜A2 状态B（…）`。
  * 状态一句话 = 剧情锚点优先，否则视觉描述截断（约 30 字）；无状态时标「无视觉状态」。
- * 编号由 `buildVariantCodeMap` 统一分配，供分镜模型逐格声明「出场资产」时照抄（编号 + 资产名 + 状态名）。
+ * 编号由 `buildVariantCodeMap` 统一分配，供分镜模型按页声明「出场资产」时照抄（编号 + 资产名 + 状态名）。
  */
 export function renderChapterAssetsText(chapterAssets: ChapterAssetContext[]): string | undefined {
   if (!chapterAssets.length) return undefined
@@ -88,7 +88,8 @@ export function renderChapterAssetsText(chapterAssets: ChapterAssetContext[]): s
 /**
  * 组装"分镜生成"提示词：漫画剧本（主输入）+ 本章资产（视觉状态绑定依据）+ 原文分析 / 章节原文（辅助核对）。
  * 变量：{{漫画剧本}} / {{本章资产}} / {{原文分析}} / {{章节原文}}；无剧本时调用方已用章节原文兜底填入剧本槽位。
- * 新管线（2026-09-18）资产提取先于分镜：本章资产清单注入提示词，模型逐格声明「出场资产」实现状态级绑定；
+ * 新管线（2026-09-18）资产提取先于分镜：本章资产清单注入提示词，模型按页声明「出场资产」实现状态级绑定
+ *（旧格级协议的 {{本章资产}} 与格级声明仍兼容）；
  * 存量模板没写 {{本章资产}} 时自动退化（不注入，绑定回退 auto-text 通道）。
  * 未选/未配模板时用内置默认模板（与推荐模板同源，自带全部变量）。
  */
@@ -264,10 +265,48 @@ export function serializeBindings(bindings: LongProjectStoryboardAssetBinding[])
     .join('、')
 }
 
-/** 页头：`## 分镜 1` / `## 分镜 2 · 双格` / `## 第 3 页 · 单格` */
-const PAGE_HEADER_RE = /^#{1,6}\s*(?:分镜\s*\d*|第\s*\d+\s*页)/
-/** 页头右侧的格数标签：`## 分镜 2 · 双格` → 「双格」 */
+/**
+ * 页头：`## 分镜 1` / `## 分镜 2 · 双格` / `## 第 3 页 · 单格`，
+ * 以及外部 AI 常见的裸页头 `P25` / `P25｜撕下外皮`（P + 数字开头，不会与景别/台词混）。
+ */
+const PAGE_HEADER_RE = /^(?:#{1,6}\s*(?:分镜\s*\d*|第\s*\d+\s*页)|P\s*\d+\b)/
+/** 页头右侧的标签：`## 分镜 2 · 双格` → 「双格」 / `## 分镜 25 · 撕下外皮` → 「撕下外皮」 */
 const PAGE_LABEL_RE = /[·・]\s*([^·・]+?)\s*$/
+/** 裸页头的标题：`P25｜撕下外皮` → 「撕下外皮」 */
+const PIPE_PAGE_LABEL_RE = /^P\s*\d+\s*[｜|]\s*(.+)$/
+/**
+ * 页头标签是不是**旧协议的结构名**：是则归 `cellLabel`，否则归 `title`（页标题）。
+ *
+ * 新页级协议已把分格下移到画面描述层，页头这一位只放标题；
+ * 但存量数据里这一位全是 `PANEL_STRUCTURE_NAMES` 的结构名，必须继续认出来，
+ * 否则左栏与画面层会把「上下错位双格」当标题、结构语义整段丢失。
+ */
+const STRUCTURE_LABEL_RE = /^(?:[一二三四五六七八九十两双单\d]{1,2}\s*格|连打|单格满版|满版出血|上下错位双格|左右双格|上下双格|一主两辅|三格递进|跨栏主格|错落浮格|左右分栏|不规则主从格|悬浮散格|浮格连排|多格连打)$/
+/**
+ * 页级**说明书**字段：只进 `blockText`，不进结构化字段。
+ *
+ * 下游由画面描述层读原文消费（这页要传达什么、密还是疏、怎么收尾）。
+ * 解析器若不特殊处理，这些行会被 `SPEAKER_RE` 当成「说话人：台词」，
+ * 说话人叫「剧情目的」，正文糊成台词——所以命中后整段跳过（含嵌套子行）。
+ * 原文仍完整保存在 `blockText`，一个字不丢。
+ */
+export const PAGE_META_FIELD_KEYS = new Set([
+  '剧情目的', '剧情范围', '剧情内容', '页面容量', '页面容量评估', '页面结尾',
+  '本页剧情目的', '本页剧情范围', '本页剧情内容', '本页文字内容', '页面承载判断',
+])
+/** 字段名别名：外部/历史写法 → 协议字段名 */
+const FIELD_ALIASES: Record<string, string> = {
+  本页涉及资产: '出场资产',
+  涉及资产: '出场资产',
+  本页画面: '画面',
+  本页资产: '出场资产',
+}
+/** 协议认识的字段名（含格级字段，格级语义见字段行分支） */
+const KNOWN_FIELD_KEYS = new Set([
+  '画面', '内容', '景别', '镜头', '运镜', '对白', '台词', '心声', '独白', '画外', '旁白',
+  '人物', '出场角色', '动作', '表情', '音效', '光效', '备注', '绘画提示词', '出场资产',
+  '格数建议',
+])
 /** 格标题：兼容旧 Markdown `### 第1格` 与新普通文本 `第1格`。 */
 const MD_CELL_TITLE_RE = /^#{1,6}\s*第\s*([0-9一二三四五六七八九十]+)\s*格\s*[:：]?\s*(.*)$/
 const PLAIN_CELL_TITLE_RE = /^第\s*([0-9一二三四五六七八九十]+)\s*格\s*[:：]?\s*(.*)$/
@@ -365,10 +404,18 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
   /** 无格结构时的对白/旁白（旧字段行） */
   const looseDialogue: string[] = []
   const looseNarration: string[] = []
-  /** 上一个成功匹配的字段名，用于旧格式续行拼接 */
-  let lastField: 'content' | 'dialogue' | 'narration' | 'imagePrompt' | null = null
-  /** 页头声明的格数标签（`## 分镜 1 · 双格` → 「双格」） */
+  /** 页级台词/旁白的有序清单（保住「旁白 → 对白 → 旁白」的交错顺序，供气泡排序） */
+  const speech: LongProjectStoryboardSpeech[] = []
+  /** 上一个成功匹配的字段名，用于旧格式续行拼接（assets = 「出场资产：」后逐行列资产） */
+  let lastField: 'content' | 'dialogue' | 'narration' | 'imagePrompt' | 'assets' | null = null
+  /** 页头标签（`## 分镜 1 · 双格` → 「双格」/ `## 分镜 25 · 撕下外皮` → 「撕下外皮」） */
   let pendingLabel: string | undefined
+  /** 是否处于说明书块内（命中 `PAGE_META_FIELD_KEYS` 后整段跳过，直到下个字段/页头） */
+  let metaSkip = false
+  /** 说明书「剧情内容」正文：本页没有「画面」字段时作为兜底画面 */
+  let metaContent = ''
+  /** 空的「剧情内容：」后面紧跟的那一行（跨行写法）要收进 metaContent */
+  let metaCapture: string | null = null
   /** 最近写入的格字段（v4 模型换行续写时并回同一字段） */
   let lastCellKey: CellTextField | 'dialogue' | 'narration' | null = null
 
@@ -378,8 +425,12 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     current = { id: uuidv4(), order: panels.length + 1, content: '', assetBindings: [] }
     cells = []
     pendingLabel = undefined
+    metaSkip = false
+    metaContent = ''
+    metaCapture = null
     looseDialogue.length = 0
     looseNarration.length = 0
+    speech.length = 0
     lastField = null
     lastCellKey = null
   }
@@ -387,10 +438,15 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
   /** 收尾当前页：把格汇总回页级字段，保证既有消费方（生图推导 / 概览 / 资产计数）无需改动。 */
   const flush = () => {
     if (!current) return
+    const label = pendingLabel?.trim()
+    if (label) {
+      // 结构名（旧协议）归 cellLabel；其余一律当页标题（新页级协议）
+      if (STRUCTURE_LABEL_RE.test(label)) current.cellLabel = label
+      else current.title = label
+    }
     if (cells.length) {
       current.cells = cells.map((cell) => ({ ...cell }))
-      // 格数标签：优先用页头声明的（「解析标题后面的 双格」），缺省按实际格数推导
-      current.cellLabel = pendingLabel?.trim() || cellCountLabel(cells.length)
+      if (!current.cellLabel) current.cellLabel = cellCountLabel(cells.length)
       const summary = summarizeCells(cells)
       if (summary.content) current.content = summary.content
       if (summary.shot) current.shot = summary.shot
@@ -399,17 +455,22 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
       // 格级出场资产 → 页级绑定（同资产取首个格的声明）；格级有声明时优先于旧字段行的页级赋值
       const cellBindings = summarizeCellBindings(cells)
       if (cellBindings.length) current.assetBindings = cellBindings
-    } else if (pendingLabel?.trim()) {
-      current.cellLabel = pendingLabel.trim()
     }
     if (looseDialogue.length) current.dialogue = [current.dialogue, ...looseDialogue].filter(Boolean).join('\n')
     if (looseNarration.length) current.narration = [current.narration, ...looseNarration].filter(Boolean).join('\n')
+    if (speech.length) current.speech = speech.map((item) => ({ ...item }))
+    // 没有「画面」字段时用说明书里的「剧情内容」兜底（外部粘贴格式常常只写剧情内容）
+    if (!current.content?.trim() && metaContent) current.content = metaContent
     if (current.content?.trim() || cells.length) panels.push(current)
     current = undefined
     cells = []
     pendingLabel = undefined
+    metaSkip = false
+    metaContent = ''
+    metaCapture = null
     looseDialogue.length = 0
     looseNarration.length = 0
+    speech.length = 0
     lastField = null
     lastCellKey = null
   }
@@ -436,7 +497,11 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     const cell = lastCell()
     const body = stripLineWrap(text)
     if (cell) { cell.speaker = speaker; cell.delivery = delivery; cell.dialogue = body; lastCellKey = 'dialogue' }
-    else looseDialogue.push(`${speaker ?? ''}${delivery ? `（${delivery}）` : ''}${speaker ? '：' : ''}${body}`)
+    else {
+      looseDialogue.push(`${speaker ?? ''}${delivery ? `（${delivery}）` : ''}${speaker ? '：' : ''}${body}`)
+      // 页级：同步落一份有序条目，供画面描述层排气泡（分桶会丢交错顺序）
+      speech.push({ kind: delivery ?? '对白', speaker, text: body })
+    }
     lastField = 'dialogue'
   }
 
@@ -460,7 +525,10 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     const cell = lastCell()
     const body = stripLineWrap(text)
     if (cell) { cell.narration = body; lastCellKey = 'narration' }
-    else looseNarration.push(body)
+    else {
+      looseNarration.push(body)
+      speech.push({ kind: '旁白', text: body })
+    }
     lastField = 'narration'
   }
 
@@ -502,7 +570,7 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     if (PAGE_HEADER_RE.test(line)) {
       assignBlockText(); flush(); startPage()
       pageStartLine = lineCursor + 1
-      pendingLabel = line.match(PAGE_LABEL_RE)?.[1]
+      pendingLabel = line.match(PAGE_LABEL_RE)?.[1] ?? line.match(PIPE_PAGE_LABEL_RE)?.[1]
       continue
     }
     // 无页头但结构明确（① / 【】/ 「」/ ‖ / ｜）→ 自动开页，兼容外部纯文本导入
@@ -510,6 +578,21 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
       if (!STRUCTURAL_RE.test(line)) continue
       startPage()
       pageStartLine = lineCursor
+    }
+
+    // 说明书块：命中元信息字段后整段跳过（含嵌套子行），直到下个页头／格标题／协议字段
+    const probe = line.match(FIELD_RE) ?? line.match(PLAIN_FIELD_RE)
+    const probeKey = probe ? FIELD_ALIASES[probe[1].trim()] ?? probe[1].trim() : ''
+    if (metaSkip) {
+      const breaksOut = Boolean(probeKey) && (KNOWN_FIELD_KEYS.has(probeKey) || PAGE_META_FIELD_KEYS.has(probeKey))
+      const structural = MD_CELL_TITLE_RE.test(line) || PLAIN_CELL_TITLE_RE.test(line) || CELL_TITLE_RE.test(line)
+      if (!breaksOut && !structural) {
+        // 说明书续行：紧跟在空的「剧情内容：」后面那一行，留作「画面」兜底（外部文本常这么写）
+        if (metaCapture && !metaContent) metaContent = line
+        continue
+      }
+      metaSkip = false
+      metaCapture = null
     }
 
     // 0) 格标题：新格式为普通文本 `第1格`，同时兼容历史 `### 第1格`
@@ -533,25 +616,41 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     }
 
     // 2) 字段行：新格式 `画面：…`，同时兼容旧格式 `- 画面：…`
-    const field = line.match(FIELD_RE) ?? line.match(PLAIN_FIELD_RE)
+    const field = probe
     if (field) {
-      const key = field[1].trim()
+      const key = probeKey
       const value = field[2].trim()
-      const knownField = new Set(['画面', '内容', '景别', '镜头', '运镜', '对白', '台词', '心声', '独白', '画外', '旁白', '人物', '出场角色', '动作', '表情', '音效', '光效', '备注', '绘画提示词', '出场资产'])
-      if (!knownField.has(key) && !line.match(FIELD_RE)) {
+      // 说明书字段：只留在 blockText，不进结构化字段（否则会被当成「说话人：台词」）
+      if (PAGE_META_FIELD_KEYS.has(field[1].trim())) {
+        const metaKey = field[1].trim()
+        // 「剧情内容」是这页的叙事正文：没有「画面」时拿它兜底，总比整页解析失败强
+        const isContentMeta = metaKey === '剧情内容' || metaKey === '本页剧情内容'
+        if (isContentMeta && value && !metaContent) metaContent = value
+        metaCapture = isContentMeta && !value ? metaKey : null
+        metaSkip = true
+        lastField = null
+        lastCellKey = null
+        continue
+      }
+      if (!KNOWN_FIELD_KEYS.has(key) && !line.match(FIELD_RE)) {
         // 普通文本中的「说话人：台词」等非字段行交给后面的台词解析。
       } else {
       // 字段行在格内（`### 第X格` / `【第X格】` 之后）走 v5/v4 语义：镜头=运镜、台词拆说话人、出场资产进格；
-      // 无格（页级）保持旧字段行语义：镜头=景别、台词整段、出场资产页级绑定。
+      // 无格（页级）保持旧字段行语义：镜头=景别、出场资产页级绑定；台词一律拆说话人。
       const cell = lastCell()
       if (key === '画面' || key === '内容') pushContent(value)
       else if (key === '景别') { if (cell) { cell.shot = value; lastCellKey = 'shot' } else if (current) current.shot = value; lastField = null }
       else if (key === '镜头') { if (cell) pushCellField('camera', value); else if (current) { current.shot = value; lastField = null } }
       else if (key === '运镜') pushCellField('camera', value)
-      else if (key === '对白' || key === '台词') { if (cell) pushSpeech(undefined, value); else pushDialogue(undefined, undefined, value) }
+      else if (key === '对白' || key === '台词') pushSpeech(undefined, value)
       else if (key === '心声' || key === '独白') pushSpeech('心声', value)
       else if (key === '画外') pushSpeech('画外', value)
       else if (key === '旁白') pushNarration(value)
+      else if (key === '格数建议') {
+        const hint = Number.parseInt(value, 10)
+        if (current && Number.isFinite(hint) && hint > 0) current.cellCountHint = Math.min(8, hint)
+        lastField = null
+      }
       else if (key === '人物' || key === '出场角色') pushCellField('cast', value)
       else if (key === '动作') pushCellField('action', value)
       else if (key === '表情') pushCellField('expression', value)
@@ -559,7 +658,14 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
       else if (key === '光效') pushCellField('lighting', value)
       else if (key === '备注') pushCellField('note', value)
       else if (key === '绘画提示词') { if (current) current.imagePrompt = value; lastField = 'imagePrompt' }
-      else if (key === '出场资产') { if (cell) pushCellAssets(value); else if (current) current.assetBindings = bindingsFromValue(value, assets, chapterId, chapterOrders, variantCodes); lastField = null }
+      else if (key === '出场资产') {
+        if (cell) { pushCellAssets(value); lastField = null }
+        else if (current) {
+          current.assetBindings = mergeBindingsByIdentity([...(current.assetBindings ?? []), ...bindingsFromValue(value, assets, chapterId, chapterOrders, variantCodes)])
+          // 允许「出场资产：」后面逐行列资产（外部 AI 常见写法），交给续行分支继续累加
+          lastField = 'assets'
+        }
+      }
       else lastField = null
         continue
       }
@@ -644,6 +750,11 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
     }
 
     // 9) 续行：并回上一个字段（v4 格字段优先，其次旧格式页级字段，最后并入最近一格的画面）
+    // 「出场资产：」后面逐行列资产：每行按一条声明累加，不要并进画面
+    if (lastField === 'assets' && !cells.length && current) {
+      current.assetBindings = mergeBindingsByIdentity([...(current.assetBindings ?? []), ...bindingsFromValue(line, assets, chapterId, chapterOrders, variantCodes)])
+      continue
+    }
     const cell = lastCell()
     if (cell && lastCellKey) {
       cell[lastCellKey] = `${cell[lastCellKey] ?? ''}${line}`
@@ -692,9 +803,13 @@ export function cellCountLabel(count: number): string {
   return CELL_COUNT_LABELS[count] ?? `${count} 格`
 }
 
-/** 页头格数标签：优先用解析出的原文（如「双格」），旧数据缺省按实际格数推导。 */
+/** 页头格数标签：优先用解析出的原文（如「双格」）；页级协议无格时回落「格数建议」。 */
 export function resolvePanelCellLabel(panel: LongProjectStoryboardPanel): string {
-  return panel.cellLabel?.trim() || cellCountLabel(panel.cells?.length ?? 1)
+  const declared = panel.cellLabel?.trim()
+  if (declared) return declared
+  if (panel.cells?.length) return cellCountLabel(panel.cells.length)
+  // 页级协议不产 cells：没给建议格数就留空（不要回落成「单格」，那是误导）
+  return panel.cellCountHint ? cellCountLabel(panel.cellCountHint) : ''
 }
 
 /**
@@ -753,11 +868,57 @@ function panelToCells(panel: LongProjectStoryboardPanel): LongProjectStoryboardC
   return cells
 }
 
+/** 文本按行拆成非空行（保留原顺序）。 */
+function splitTextLines(value?: string): string[] {
+  return (value ?? '').split('\n').map((line) => line.trim()).filter(Boolean)
+}
+
+/** 页级行 `说话人（画外）：台词` → 有序台词条目。 */
+function parseSpeechLine(line: string): LongProjectStoryboardSpeech {
+  const said = line.match(SPEAKER_RE)
+  if (said) return { kind: (said[2] as '心声' | '画外') ?? '对白', speaker: said[1].trim(), text: stripLineWrap(said[3]) }
+  return { kind: '对白', text: stripLineWrap(line) }
+}
+
+/**
+ * 页级协议的一页 → 页块文本（无「第X格」，只有页级字段）。
+ *
+ * 说明书字段（剧情目的…）不属于 `panel` 字段，只存在于 `blockText`；
+ * 这条路径只在 `blockText` 缺失时兜底生一份草稿，所以不复制说明书。
+ */
+function serializePageLevelBlock(panel: LongProjectStoryboardPanel): string {
+  const lines: string[] = []
+  const push = (label: string, value?: string) => {
+    const text = (value ?? '').trim()
+    if (text) lines.push(`${label}：${text}`)
+  }
+  push('画面', panel.content)
+  const speech: LongProjectStoryboardSpeech[] = panel.speech?.length
+    ? panel.speech
+    : [
+        ...splitTextLines(panel.dialogue).map(parseSpeechLine),
+        ...splitTextLines(panel.narration).map((text) => ({ kind: '旁白' as const, text })),
+      ]
+  for (const item of speech) {
+    const body = item.text.trim()
+    if (!body) continue
+    if (item.kind === '旁白') push('旁白', body)
+    else push(item.kind, `${item.speaker?.trim() ? `${item.speaker.trim()}：` : ''}“${body}”`)
+  }
+  push('出场资产', serializeBindings(panel.assetBindings ?? []))
+  if (panel.cellCountHint) push('格数建议', String(panel.cellCountHint))
+  return lines.join('\n')
+}
+
 /**
  * 一页 → 页块文本：只有页头使用 Markdown；格标题和字段使用普通文本。
  * 与 LLM 输出、可复制格式完全一致，可在单一输入框里直接编辑；空字段整行省略。
+ *
+ * 页级协议（无 cells）走 `serializePageLevelBlock`：不能再造出「第1格」，
+ * 否则用户一编辑保存，页级分镜就被折回旧的多格结构。
  */
 export function serializePanelBlock(panel: LongProjectStoryboardPanel): string {
+  if (!panel.cells?.length) return serializePageLevelBlock(panel)
   const cells = panelToCells(panel)
   // 完全空白的新页不给任何格块，避免出现空的格标题
   if (!cells.some((cell) => cellHasContent(cell))) return ''
@@ -894,17 +1055,55 @@ export function formatCellsForPrompt(cells: LongProjectStoryboardCell[]): string
 }
 
 /**
+ * 文本里是否声明了格结构：格标题（`第1格` / `### 第1格` / `【第1格】`）或格行标记（`①` / `1.` / `1、`）。
+ *
+ * 这是「格级文本」与「页级文本」的分水岭：命中则走 cells 路径，否则按页级协议处理。
+ */
+function hasCellStructure(text: string): boolean {
+  return text.split('\n').some((line) => {
+    const trimmed = line.trim()
+    return MD_CELL_TITLE_RE.test(trimmed) || PLAIN_CELL_TITLE_RE.test(trimmed) || CELL_TITLE_RE.test(trimmed) || CELL_MARK_RE.test(trimmed)
+  })
+}
+
+/**
  * 页块文本 → 格列表：复用 LLM 输出的同一套解析规则（页头 + 格行 + 台词行）。
- * 空文本返回空数组；无任何格标记时整段兜底为首格画面，避免内容丢失。
+ *
+ * 没有格结构时返回空数组——那是**页级协议**的文本，不该被折叠成一个假格；
+ * 调用方改用 `parsePageLevelBlock` 取页级字段。
  */
 export function parsePanelBlock(text: string): LongProjectStoryboardCell[] {
   const trimmed = text.trim()
-  if (!trimmed) return []
+  if (!trimmed || !hasCellStructure(trimmed)) return []
   try {
-    const parsed = parseStoryboardResponse(`## 分镜 1\n${trimmed}`, [], '', {}).flatMap((panel) => panel.cells ?? [])
-    return parsed.length ? parsed : [{ content: trimmed }]
+    return parseStoryboardResponse(`## 分镜 1\n${trimmed}`, [], '', {}).flatMap((panel) => panel.cells ?? [])
   } catch {
+    // 有格结构却解析失败：宁可整段当一格，也不要把用户刚编辑的内容丢掉
     return [{ content: trimmed }]
+  }
+}
+
+/**
+ * 页级页块文本 → 页级字段（编辑保存用）：画面 / 旁白 / 对白 / 画外 / 心声 / 出场资产 / 格数建议，
+ * 说明书字段（剧情目的…）已留在 `blockText`。
+ *
+ * 返回 `null` 的情形：空文本、文本里其实写了格标题（交给 `parsePanelBlock`）、
+ * 或解析不出有效页块（至少要有「画面」）。调用方拿到 `null` 时应保留原有字段，只更新原文。
+ */
+export function parsePageLevelBlock(
+  text: string,
+  assets: LongProjectAsset[],
+  chapterId: string,
+  chapterOrders: Record<string, number>,
+  variantCodes?: Map<string, VariantCodeEntry>,
+): LongProjectStoryboardPanel | null {
+  const trimmed = text.trim()
+  if (!trimmed || hasCellStructure(trimmed)) return null
+  try {
+    const [panel] = parseStoryboardResponse(`## 分镜 1\n${trimmed}`, assets, chapterId, chapterOrders, variantCodes)
+    return panel ?? null
+  } catch {
+    return null
   }
 }
 
@@ -922,10 +1121,16 @@ export async function generateStoryboard(options: { model: ModelConfig; template
 }
 
 /**
- * 单页分镜「AI 优化」提示词：只做格式与节奏校正（补镜头、拆台词、补说话人），
- * 不改动剧情事实与台词文字；输出仍走分镜输出协议，保证能被 parsePanelBlock 解析回格列表。
+ * 单页分镜「AI 优化」提示词：只做格式与信息完整度校正（补画面、理清台词类、校正资产与格数建议），
+ * 不改动剧情事实与台词文字。输出仍走分镜输出协议：
+ * 页级文本（没有格标题）输出页级字段，旧的多格文本仍按格级字段校正。
  */
 export function buildPanelPolishPrompt(blockText: string, scriptContext?: string): string {
+  return hasCellStructure(blockText) ? buildCellPolishPrompt(blockText, scriptContext) : buildPageLevelPolishPrompt(blockText, scriptContext)
+}
+
+/** 旧数据（含「第X格」）的格级校正，保持既有行为。 */
+function buildCellPolishPrompt(blockText: string, scriptContext?: string): string {
   return `你是条漫分镜校对员。请对下面这一页分镜做「格式与节奏」的校正，输出优化后的这一页分镜。
 
 【只允许做这些校正】
@@ -951,11 +1156,39 @@ ${scriptContext?.trim() || '（本章尚未生成剧本）'}
 ${blockText.trim()}`
 }
 
-/** 单页分镜 AI 优化执行：一次 LLM 调用，返回解析后的格列表。 */
-export async function polishPanelBlock(options: { model: ModelConfig; blockText: string; scriptContext?: string }): Promise<LongProjectStoryboardCell[]> {
+/** 页级协议（无「第X格」）的校正：只动页级字段，不引入分格。 */
+function buildPageLevelPolishPrompt(blockText: string, scriptContext?: string): string {
+  return `你是条漫分镜校对员。请对下面这一页分镜做「格式与信息完整度」的校正，输出修正后的这一页分镜。
+
+【只允许做这些校正】
+- 补齐或修正「画面」：写成整页的视觉事实（在哪、什么时候、谁在什么位置朝哪个方向、光从哪来、这一页的视觉重心是什么），60~120 字，一行写完；**不得改成逐格描述**。
+- 台词类拆清楚：把 对白 / 画外 / 心声 / 旁白 分到正确的行，补全说话人，正文用中文引号；旁白不带说话人与引号。
+- 画外判据：声源不在本页画面内才写画外；死者的虚影、幻觉里的人物只要形体出现在画面内，一律写对白。
+- 「出场资产」原样保留编号与状态；原文缺状态时才按上下文补状态名，不得编造清单外的资产或编号。
+- 分镜说明书五行（剧情目的 / 剧情范围 / 剧情内容 / 页面容量 / 页面结尾）原样保留；原本缺的可以补一句，已写好的不得改写。
+
+【必须遵守】
+- 剧情、画面事实、台词文字与说话人一律不得改动、增删或润色；不要补写剧本里没有的情节。
+- 不写「第X格」，不写景别、镜头、人物、动作、表情、音效、光效、备注、分栏、主格、出血、气泡位置。
+- 只输出这一页分镜文本，不要输出其它页；不要解释、不要代码块、不要输出 ## 分镜 N 页头行。
+
+【输出格式】
+${outputFormatSpec('storyboard')}
+
+【所属章节漫画剧本（仅供核对本页说话人与剧情，不要据此增删本页内容）】
+${scriptContext?.trim() || '（本章尚未生成剧本）'}
+
+【当前这一页分镜】
+${blockText.trim()}`
+}
+
+/** 单页分镜 AI 优化执行：一次 LLM 调用，返回校正后的原文与解析结果。 */
+export async function polishPanelBlock(options: { model: ModelConfig; blockText: string; scriptContext?: string }): Promise<{ text: string; cells: LongProjectStoryboardCell[] }> {
   const result = await llmService.call({ modelConfig: options.model, userMessage: buildPanelPolishPrompt(options.blockText, options.scriptContext) })
   if (!result.success || !result.content) throw new Error(result.error || '模型没有返回内容')
-  const cells = parsePanelBlock(result.content)
-  if (!cells.length) throw new Error('模型返回内容无法解析为分镜页块，请重试')
-  return cells
+  const text = result.content.trim()
+  const cells = parsePanelBlock(text)
+  // 页级输出没有格标题，cells 为空是正常情形；至少要能解析出一个页块（有「画面」）
+  if (!cells.length && !parsePageLevelBlock(text, [], '', {})) throw new Error('模型返回内容无法解析为分镜页块，请重试')
+  return { text, cells }
 }

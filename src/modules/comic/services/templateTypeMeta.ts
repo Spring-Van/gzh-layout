@@ -58,7 +58,7 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     label: '漫画剧本模板',
     shortLabel: '漫画剧本',
     module: 'long-story',
-    hint: '基于章节原文与分析结果，改编为漫画剧本。',
+    hint: '以章节原文为准、原文分析为辅，按场景改编为九模块漫画剧本：剧情演出＋旁白／对白／内心独白分流。',
   },
   {
     type: 'extract',

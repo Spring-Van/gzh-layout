@@ -265,7 +265,7 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
     // 拟声词随「音效」进入画面描述，供其画成图上的艺术字
     expect(prompt).toContain('音效：“啪——”灯管熄灭');
     expect(prompt).toContain('第2格');
-    // 无 cells 的旧数据不出现分格详情，保持既有行为；页面结构回落单格
+    // 页级分镜（无 cells）：不再给页面结构，改给页级信息 + 建议格数
     const legacy = buildPanelPromptPrompt({
       templateContent: '{{当前分镜}}',
       panel: { id: 'p2', order: 2, content: '两人对峙', assetBindings: [] } as any,
@@ -273,6 +273,32 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
       prevEntries: [],
     });
     expect(legacy).not.toContain('分格详情：');
-    expect(legacy).toContain('页面结构：单格（本页 1 格）');
+    expect(legacy).not.toContain('页面结构：');
+    expect(legacy).toContain('建议格数：未指定');
+    // 页级字段要真的进提示词：标题、建议格数、文字（按顺序）、说明书、资产状态（不给图号）
+    const pageLevel = buildPanelPromptPrompt({
+      templateContent: '{{当前分镜}}',
+      panel: {
+        id: 'p3', order: 3, content: '灵堂内两人对峙', title: '撕下外皮', cellCountHint: 2,
+        assetBindings: [{ assetName: '角色A', visualVersionName: '黑色大衣', matchSource: 'model' }],
+        speech: [
+          { kind: '旁白', text: '她认出那道疤的时候，雨还在下。' },
+          { kind: '对白', speaker: '角色A', text: '是这个人吗？' },
+        ],
+        blockText: '剧情目的：确认身份。\n画面：灵堂内两人对峙\n旁白：她认出那道疤的时候，雨还在下。\n页面结尾：停在牙齿打颤上。',
+      } as any,
+      chapterOutline: '',
+      prevEntries: [],
+    });
+    expect(pageLevel).toContain('页面标题：撕下外皮');
+    expect(pageLevel).toContain('建议格数：2 格');
+    expect(pageLevel).toContain('出场资产：角色A（黑色大衣）');
+    expect(pageLevel).not.toContain('图1');
+    expect(pageLevel).toContain('1. 旁白：她认出那道疤的时候，雨还在下。');
+    expect(pageLevel).toContain('2. 对白：角色A：“是这个人吗？”');
+    expect(pageLevel).toContain('剧情目的：确认身份。');
+    expect(pageLevel).toContain('页面结尾：停在牙齿打颤上。');
+    // 结构化字段不能同时出现在说明书里（否则同一句会被模型写两遍）
+    expect(pageLevel.split('画面：灵堂内两人对峙').length).toBe(2);
   });
 });

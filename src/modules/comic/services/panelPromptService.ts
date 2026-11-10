@@ -1,10 +1,10 @@
 import { llmService } from './llmService'
 import { renderPromptTemplate } from './promptTemplateRegistry'
 import { buildStyleContext } from './assetPromptService'
-import { cellCountLabel, formatCellsForPrompt } from './storyboardService'
+import { cellCountLabel, formatCellsForPrompt, serializeBindings } from './storyboardService'
 import { buildBlockText, computeBlockImageNumbers, getBlocksByPosition } from '@comic/utils/sharedBlocks'
 import { renderRefUsage, DEFAULT_REF_USAGE } from './refUsage'
-import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, ModelConfig, PromptInsertPosition, SharedPromptBlock } from '@comic/types'
+import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptInsertPosition, SharedPromptBlock } from '@comic/types'
 
 /**
  * 本环节**没有内置默认模板**：画面描述的拼法由用户自己的模板决定
@@ -348,16 +348,115 @@ export function buildFinalPromptSections(
   }
 }
 
+/** 说明书字段（页面容量／剧情目的这类）：只有这些行进「分镜说明书」，避免与结构化字段重复。 */
+const MANUAL_BLOCK_KEYS = new Set([
+  '剧情目的', '剧情范围', '剧情内容', '页面容量', '页面容量评估', '页面结尾',
+  '本页剧情目的', '本页剧情范围', '本页剧情内容',
+])
+
+/** 去掉台词正文两端可能残留的引号（旧数据 / 手工编辑可能带）。 */
+function stripQuotes(text: string): string {
+  return text.replace(/^[“"‘'「『]+/, '').replace(/[”"’'」』]+$/, '').trim()
+}
+
+/** 页级台词的有序清单：新数据直接读 `speech`；旧数据从 dialogue / narration 拆回来。 */
+function pageSpeechLines(panel: LongProjectStoryboardPanel): LongProjectStoryboardSpeech[] {
+  if (panel.speech?.length) return panel.speech
+  const items: LongProjectStoryboardSpeech[] = []
+  for (const raw of (panel.dialogue ?? '').split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    const said = line.match(/^(.{1,12}?)(?:（(心声|画外)）)?\s*[：:]\s*([\s\S]*)$/)
+    if (said) {
+      items.push({ kind: (said[2] as '心声' | '画外') ?? '对白', speaker: said[1].trim(), text: stripQuotes(said[3]) })
+    } else {
+      items.push({ kind: '对白', text: stripQuotes(line) })
+    }
+  }
+  for (const raw of (panel.narration ?? '').split('\n')) {
+    const line = raw.trim()
+    if (line) items.push({ kind: '旁白', text: stripQuotes(line) })
+  }
+  return items
+}
+
+/** 一条台词/旁白 → 提示词里的写法（说话人不能省，正文用中文引号包住）。 */
+function formatSpeechForPrompt(item: LongProjectStoryboardSpeech): string {
+  const body = stripQuotes(item.text)
+  if (item.kind === '旁白') return `旁白：${body}`
+  const who = item.speaker?.trim() ? `${item.speaker.trim()}：` : ''
+  return `${item.kind}：${who}“${body}”`
+}
+
+/** 从 blockText 里只挑说明书行（结构化字段已单独给出，不能再重复一遍）。 */
+function manualBlockLines(blockText: string | undefined): string[] {
+  if (!blockText?.trim()) return []
+  const out: string[] = []
+  let keep = false
+  for (const raw of blockText.split('\n')) {
+    const line = raw.trim()
+    if (!line) { keep = false; continue }
+    const matched = line.match(/^[-*]?\s*([^：:]{1,12})[：:]\s*([\s\S]*)$/)
+    if (matched) {
+      keep = MANUAL_BLOCK_KEYS.has(matched[1].trim())
+      if (keep) out.push(line)
+      continue
+    }
+    if (keep) out.push(line)
+  }
+  return out
+}
+
+/**
+ * 页级分镜的信息文本（无 cells 的新协议）。
+ *
+ * 分格已下移到画面描述层，所以这里**不再给格数与结构**，改成给足三样东西：
+ * ① 整页视觉锚点（画面 + 出场资产的状态）；② 本页全部文字（按原文顺序，一条不漏）；
+ * ③ 分镜说明书（剧情目的／范围／内容／容量／结尾）。
+ *
+ * 注意：**绝不写图号**。参考图清单与图号由 `composeFinalPrompt` 在生图前按当前图片顺序现算，
+ * 写进这里会让增删图后的编号对不上。
+ */
+function buildPageLevelInfoText(panel: LongProjectStoryboardPanel): string {
+  const head: string[] = [`分镜序号：${panel.order}`]
+  if (panel.title?.trim()) head.push(`页面标题：${panel.title.trim()}`)
+  head.push(
+    panel.cellCountHint
+      ? `建议格数：${panel.cellCountHint} 格（参考值——按本页信息量可增可减，最终格数与版面结构由你决定）`
+      : '建议格数：未指定（由你按本页信息量决定）',
+  )
+  if (panel.shot?.trim()) head.push(`页面景别：${panel.shot.trim()}`)
+  head.push(`画面：${panel.content}`)
+  const assets = serializeBindings(panel.assetBindings ?? [])
+  if (assets) head.push(`出场资产：${assets}`)
+
+  const speech = pageSpeechLines(panel)
+  const speechBlock = speech.length
+    ? `\n\n【本页文字】（按阅读顺序，全部要落到某一格上：一条不少、一字不改、不许合并成一条）\n${speech
+      .map((item, index) => `${index + 1}. ${formatSpeechForPrompt(item)}`)
+      .join('\n')}`
+    : '\n\n【本页文字】\n无（本页没有任何台词与旁白，不要凭空加）'
+
+  const manual = manualBlockLines(panel.blockText)
+  const manualBlock = manual.length
+    ? `\n\n【分镜说明书】（这页要传达什么、内容密还是疏、怎么收尾；这是给你判断的，不要画成文字气泡）\n${manual.join('\n')}`
+    : ''
+
+  return `${head.join('\n')}${speechBlock}${manualBlock}`
+}
+
 /** 单镜信息文本（逐镜与全章两种模式共用同一拼法）。 */
 export function buildPanelInfoText(panel: LongProjectStoryboardPanel): string {
-  // 多格页：把每格的 景别/镜头/画面/人物/出场资产/动作/表情/音效/光效/台词类 一并交给模型，
-  // 避免只看到汇总后的「画面」而丢细节（台词类供画面描述层安排气泡与旁白框）
+  // 新页级协议不产 cells：分格交给画面描述层，走页级说明书拼法
   const cellCount = panel.cells?.length ?? 0
-  const cellDetail = cellCount ? formatCellsForPrompt(panel.cells!) : ''
+  if (!cellCount) return buildPageLevelInfoText(panel)
+  // 旧数据（有 cells）：把每格的 景别/镜头/画面/人物/出场资产/动作/表情/音效/光效/台词类 一并交给模型，
+  // 避免只看到汇总后的「画面」而丢细节（台词类供画面描述层安排气泡与旁白框）
+  const cellDetail = formatCellsForPrompt(panel.cells!)
   // 页面结构必须显式给出：画面描述层要依据分镜声明的格数标签决定分格结构与主格位置，
-  // 只靠「分格详情里有几格」推断会丢掉页头声明的结构意图（旧数据无 cells 视为整页单格）。
-  const structure = `${panel.cellLabel?.trim() || cellCountLabel(cellCount || 1)}（本页 ${cellCount || 1} 格）`
-  return `分镜序号：${panel.order}
+  // 只靠「分格详情里有几格」推断会丢掉页头声明的结构意图。
+  const structure = `${panel.cellLabel?.trim() || cellCountLabel(cellCount)}（本页 ${cellCount} 格）`
+  return `分镜序号：${panel.order}${panel.title?.trim() ? `\n页面标题：${panel.title.trim()}` : ''}
 页面结构：${structure}
 镜头：${panel.shot || '未指定'}
 画面内容：${panel.content}${cellDetail ? `\n分格详情：\n${cellDetail}` : ''}${panel.imagePrompt ? `\n分镜参考描述：${panel.imagePrompt}` : ''}`

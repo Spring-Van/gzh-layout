@@ -67,108 +67,28 @@
         </button>
       </div>
 
-      <!-- 参考图上传（本条独立、不限张）。
-           资产图与共用属性图不在这里重复列出 —— 中栏已按人物/场景/道具展示并带「图N」角标，
-           「查看提示词」里能看到完整拼接结果。 -->
-      <div class="mt-2 shrink-0">
-        <button
-          class="mb-1.5 flex items-center gap-1.5 text-[11px] text-text-secondary transition-colors hover:text-text-primary"
-          @click="showRefConfig = !showRefConfig"
-        >
-          <ChevronRight :size="12" class="transition-transform" :class="showRefConfig ? 'rotate-90' : ''" />
-          参考图上传
-          <span class="text-text-muted">({{ activeUploads.length }}张)</span>
-        </button>
-
-        <Transition name="collapse">
-          <div v-if="showRefConfig" class="space-y-2 rounded-lg border border-border-subtle bg-surface p-2.5">
-            <label class="flex select-none items-center gap-1.5 text-[11px]" :class="generatedImage ? 'cursor-pointer text-text-primary' : 'cursor-not-allowed text-text-muted'">
-              <input v-model="refConfig.useGeneratedImage" type="checkbox" :disabled="!generatedImage" class="h-3 w-3 rounded border-border-subtle bg-input-bg text-cyan-500 focus:ring-cyan-500/30 focus:ring-offset-0" />
-              <span>追加上一版结果图</span>
-            </label>
-
-            <!-- 自定义上传参考图 -->
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <label class="text-[10px] text-text-muted">存储方式</label>
-                <div class="flex items-center rounded-lg border border-border-subtle bg-surface p-[2px]">
-                  <button
-                    class="rounded px-2 py-0.5 text-[10px] transition-[color,background-color,border-color,box-shadow]"
-                    :class="customStorageMode === 'cloud' ? 'bg-elevated text-text-primary shadow-sm' : 'text-text-muted hover:text-text-primary'"
-                    @click="customStorageMode = 'cloud'"
-                  >云端</button>
-                  <button
-                    class="rounded px-2 py-0.5 text-[10px] transition-[color,background-color,border-color,box-shadow]"
-                    :class="customStorageMode === 'local' ? 'bg-elevated text-text-primary shadow-sm' : 'text-text-muted hover:text-text-primary'"
-                    @click="customStorageMode = 'local'"
-                  >本地</button>
-                </div>
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <div
-                v-for="(url, idx) in activeUploads"
-                :key="idx"
-                class="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-border-subtle"
-              >
-                <img :src="toFastDisplayImageUrl(url)" class="h-full w-full object-cover" loading="lazy" decoding="async" alt="本条参考图" />
-                <!-- 图号：接在这一条实际会发的图之后，随开关实时变。 -->
-                <span
-                  class="absolute bottom-0 left-0 rounded-tr bg-black/60 px-1 text-[10px] font-medium text-cyan-300"
-                  :title="`这条发送时作为第 ${uploadNumber(idx)} 张参考图`"
-                >图{{ uploadNumber(idx) }}</span>
-                <div class="absolute inset-0 flex items-center justify-center gap-2 bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
-                  <button
-                    class="flex h-6 w-6 items-center justify-center rounded-full bg-white/20 text-white transition-colors hover:bg-white/30"
-                    title="查看大图"
-                    @click="openCustomPreview(idx)"
-                  ><Eye :size="14" /></button>
-                  <button
-                    class="flex h-6 w-6 items-center justify-center rounded-full bg-red-500/60 text-white transition-colors hover:bg-red-500/80"
-                    title="删除"
-                    @click="removeCustomImage(idx)"
-                  ><X :size="14" /></button>
-                </div>
-              </div>
-              <button
-                class="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-border-subtle text-text-muted transition-colors hover:border-border-default hover:text-text-primary"
-                :class="{ 'pointer-events-none opacity-50': isUploading }"
-                :title="customStorageMode === 'local' ? '上传参考图（本地 base64）' : '上传参考图（云端临时，3天后自动删除）'"
-                @click="triggerCustomUpload"
-              >
-                <LoaderCircle v-if="isUploading" :size="18" class="animate-spin" />
-                <Plus v-else :size="18" />
-              </button>
-            </div>
-          </div>
-        </Transition>
+      <!-- 旧版「参考图上传」留下的附加图：入口已移到单图调整弹窗，但存量数据仍会随生图发出，
+           所以必须让它可见、可清 —— 否则用户会遇到「每次生图都多带几张看不见的图」。 -->
+      <div v-if="activeUploads.length" class="mt-1.5 flex shrink-0 items-center gap-1.5 text-[10px] text-text-muted">
+        <span>本条另有 {{ activeUploads.length }} 张历史附加参考图会随生图发送</span>
+        <button class="underline decoration-dotted underline-offset-2 hover:text-text-primary" @click="clearLegacyUploads">清除</button>
       </div>
+
     </div>
 
     <!-- 底部单镜操作（与短篇「单页操作」一致） -->
     <div class="shrink-0 border-t border-border-subtle p-3">
       <div class="rounded-xl border border-border-subtle bg-surface p-3 shadow-sm shadow-black/10">
-        <div class="mb-2">
+        <div class="mb-2 flex items-center justify-between gap-2">
           <span class="text-[11px] font-medium text-text-secondary">单镜操作</span>
-        </div>
-        <div class="flex items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
             <p class="min-w-0 truncate text-[10px] text-text-muted">分镜 {{ panel.order }} · {{ promptText.length.toLocaleString() }} 字符</p>
             <span v-if="isManuallyEdited" class="flex shrink-0 items-center gap-1 text-[10px] text-amber-300">
               <Pencil :size="11" />已手动修改
             </span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <!-- 复制运行时完整提示词，图号与当前参考图设置一致。 -->
-            <button
-              class="flex items-center gap-1.5 rounded-lg border border-border-subtle px-2.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary"
-              title="复制完整提示词（前置共用属性 + 动态图号定义 + 画面描述 + 后置共用属性）"
-              @click="copyFinalPrompt"
-            >
-              <Check v-if="copied" :size="13" class="text-emerald-400" />
-              <Copy v-else :size="13" />
-              {{ copied ? '已复制' : '复制' }}
-            </button>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-1.5">
             <!-- AI 推导按钮 -->
             <button
               class="flex items-center gap-1.5 rounded-lg border border-purple-500/30 px-3 py-1.5 text-[11px] text-purple-400 transition-colors hover:bg-purple-500/10 disabled:cursor-not-allowed disabled:opacity-40"
@@ -188,7 +108,7 @@
               <FileText :size="13" />
               查看提示词
             </button>
-            <!-- 单独生成按钮 -->
+            <!-- 生图主按钮：无图叫「开始生成」，有图叫「重新生成」 -->
             <button
               class="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-amber-500 to-orange-600 px-3 py-1.5 text-[11px] font-medium text-white shadow-lg shadow-amber-500/20 transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="!promptText.trim() || generating"
@@ -197,20 +117,13 @@
             >
               <LoaderCircle v-if="generating" :size="14" class="animate-spin" />
               <Eye v-else :size="14" />
-              单独生成
+              {{ hasGenerated ? '重新生成' : '开始生成' }}
             </button>
-          </div>
         </div>
       </div>
     </div>
 
-    <!-- 隐藏的文件上传输入 -->
-    <input ref="customFileInputRef" type="file" accept="image/*" multiple class="hidden" @change="handleCustomUpload" />
-
-    <!-- 图片预览弹窗 -->
-    <ImagePreviewModal v-model="showPreview" :images="previewImages" :image-index="previewIndex" alt="自定义参考图" />
-
-    <!-- 最终生图提示词查看弹窗：与「单独生成 / 复制」完全同源（composeFinalPrompt 实时拼装） -->
+    <!-- 最终生图提示词查看弹窗：与「开始生成」完全同源（composeFinalPrompt 实时拼装） -->
     <Teleport to="body">
       <Transition name="fade">
         <div
@@ -228,7 +141,7 @@
             </div>
             <pre class="custom-scrollbar min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-relaxed text-text-primary">{{ finalPrompt }}</pre>
             <div class="flex shrink-0 items-center justify-between gap-3 border-t border-border-subtle px-5 py-3">
-              <p class="text-[10px] text-text-muted">共 {{ finalPrompt.length.toLocaleString() }} 字符 · 与「单独生成」发送内容一致</p>
+              <p class="text-[10px] text-text-muted">共 {{ finalPrompt.length.toLocaleString() }} 字符 · 与「开始生成」发送内容一致</p>
               <div class="flex items-center gap-2">
                 <button
                   class="flex items-center gap-1.5 rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-text-secondary transition-colors hover:border-border-default hover:text-text-primary"
@@ -253,10 +166,10 @@
 
 <script setup lang="ts">
 /**
- * 分镜生图工作台右栏（提示词模式）：**多条可切换的提示词** + 折叠的参考图上传 + 底部「单镜操作」
- * （AI 推导 / 单独生成）。提示词防抖自动保存。
+ * 分镜生图工作台右栏（提示词模式）：**多条可切换的提示词** + 底部「单镜操作」
+ * （AI 推导 / 查看提示词 / 开始生成）。提示词防抖自动保存。
  *
- * **选中哪条就发哪条**：每条自带正文、两个取图开关与本条上传图（不限张）。
+ * **选中哪条就发哪条**：每条自带正文与两个取图开关。
  * 开关决定这条实际发哪些图，图号随之重编（见 `slotRefManifest`）——
  * 关掉「拼接共用属性」后共用属性图不进这次请求，剩下的图从「图1」重新编号。
  *
@@ -266,18 +179,17 @@
  *
  * 2026-09-22 简化：去掉了上下两块只读预览与文本框内的资产名高亮 —— 编辑区只留纯描述文本；
  * 2026-09-23：右栏不再重复列出资产图与上移/下移（中栏已按类型展示并带「图N」角标）。
+ * 2026-11-09：**删掉参考图上传折叠区与「复制」按钮** —— 上传图改为「单图调整」弹窗里的
+ * 一次性附加图（只服务那一次调整，不写回本条），复制仍可在「查看提示词」弹窗里做。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { AlertTriangle, Check, ChevronRight, Copy, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-vue-next'
+import { AlertTriangle, Check, Copy, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-vue-next'
 import { v4 as uuidv4 } from 'uuid'
 import type { GenPromptSlot, LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardPanel, SharedPromptBlock } from '@comic/types'
-import ImagePreviewModal from '@comic/components/ImagePreviewModal.vue'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
-import { processImage, uploadImage, type ImageStorageMode } from '@comic/services/uploadService'
 import { composeFinalPrompt, slotRefManifest } from '@comic/services/panelPromptService'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
 import type { PanelRefManifest } from '@comic/services/panelRefManifest'
-import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { useToast } from '@comic/composables/useToast'
 import { auditPanelAssetBindings, buildAssetNameIndex, formatPanelBindingAuditIssues } from '@comic/services/promptAssetService'
 
@@ -348,7 +260,6 @@ function makeSlot(text: string): GenPromptSlot {
  */
 const slots = ref<GenPromptSlot[]>([])
 const activeId = ref('')
-const showRefConfig = ref(false)
 
 /**
  * 库里这份候选条（已归一，并修复「`imagePrompt` ≡ 第 1 条正文」不变式）。
@@ -389,6 +300,9 @@ const promptText = computed(() => activeSlot.value?.text ?? '')
 /** 本条上传的参考图（不限张）；资产图不在这里列，中栏已展示。 */
 const activeUploads = computed(() => activeSlot.value?.uploadedRefs ?? [])
 
+/** 本镜是否已有成图：决定生图按钮文案（开始生成 / 重新生成）。 */
+const hasGenerated = computed(() => (props.artwork?.generatedImageIds?.length ?? 0) > 0)
+
 /** 这一条实际会发出的参考图清单：按开关裁剪后重新编号。 */
 const slotManifest = computed(() => slotRefManifest(props.refManifest, {
   attachShared: activeSlot.value?.attachShared,
@@ -405,13 +319,6 @@ const bindingAuditLabels = computed(() => {
   )
   return formatPanelBindingAuditIssues(issues)
 })
-
-const isUploading = ref(false)
-const customStorageMode = ref<ImageStorageMode>('local')
-const customFileInputRef = ref<HTMLInputElement | null>(null)
-const showPreview = ref(false)
-const previewImages = ref<string[]>([])
-const previewIndex = ref(0)
 
 /** 最终提示词查看弹窗 */
 const showPromptModal = ref(false)
@@ -532,16 +439,6 @@ const isManuallyEdited = computed(() =>
   || (activeSlotIndex.value === 0 && (slots.value[0]?.text ?? '').trim() !== (props.artwork?.imagePrompt ?? '').trim()),
 )
 
-/** 本条上传图的起始图号：接在这一条实际会发的图之后（含「上一版结果图」占位）。 */
-const extraBase = computed(() =>
-  slotManifest.value.images.length + (refConfig.useGeneratedImage && props.generatedImage ? 1 : 0),
-)
-
-/** 本条第 index 张上传图的图号（1 起）。 */
-function uploadNumber(index: number): number {
-  return extraBase.value + index + 1
-}
-
 /** 当前追加参考图：上一版结果图（可选）+ 本条上传图；图号接在这一条的清单之后。 */
 const extraReferences = computed(() => {
   const entries: Array<{ image: string; label: string }> = []
@@ -593,48 +490,12 @@ const selectedRefCount = computed(() => {
   return count
 })
 
-/** 触发自定义参考图上传 */
-function triggerCustomUpload() {
-  if (isUploading.value) return
-  customFileInputRef.value?.click()
-}
-
-/** 处理自定义参考图上传（按存储模式走本地 base64 或云端临时） */
-async function handleCustomUpload(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = input.files
-  if (!files?.length) return
-  isUploading.value = true
-  const mode = customStorageMode.value
-  const results = await Promise.all(
-    Array.from(files).map(async (file) => {
-      const result = mode === 'local' ? await processImage(file, 'local') : await uploadImage(file, { expiration: 'P3D' })
-      return result.success && result.url ? result.url : null
-    }),
-  )
-  isUploading.value = false
-  input.value = ''
-  const urls = results.filter(Boolean) as string[]
-  if (urls.length) {
-    const slot = activeSlot.value
-    if (!slot.uploadedRefs) slot.uploadedRefs = []
-    slot.uploadedRefs.push(...urls)
-    persistSlots()
-    toast.success(`成功上传 ${urls.length} 张参考图`)
-  } else {
-    toast.error('参考图上传失败，请重试')
-  }
-}
-
-function removeCustomImage(idx: number) {
-  activeSlot.value?.uploadedRefs?.splice(idx, 1)
+/** 清掉旧版上传参考图（入口已下线，只是给存量数据一个出口）。 */
+function clearLegacyUploads() {
+  if (!activeSlot.value) return
+  activeSlot.value.uploadedRefs = []
   persistSlots()
-}
-
-function openCustomPreview(idx: number) {
-  previewImages.value = [...activeUploads.value]
-  previewIndex.value = idx
-  showPreview.value = true
+  toast.success('已清除本条的附加参考图')
 }
 
 /** 单独生成：把当前这条的正文与开关一起发出去（父组件按同一套开关裁剪清单）。 */

@@ -156,7 +156,7 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(outputFormatSpec(type).length).toBeGreaterThan(0);
       expect(outputFormatSpec(type), `${type} 应明确要求 Markdown 返回`).toContain('Markdown');
     }
-    expect(outputFormatSpec('storyboard')).toContain('仅页级标题使用 Markdown');
+    expect(outputFormatSpec('storyboard')).toContain('仅页头使用 Markdown');
     expect(outputFormatSpec('style')).toBe('');
     expect(OUTPUT_FORMAT_SPECS.story).toBeUndefined();
   });
@@ -230,113 +230,61 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(format).not.toContain('旁白叙述直接写进「剧情」，不进「对白」');
   });
 
-  // 2026-10-05：对齐上游 novel-to-manga 技能暴露的三类缺口
-  //（世界观画面硬规则 / 代称角色待确认 / 伏笔与关键道具）
-  it('原文分析模板：补齐画面硬约束、代称角色待确认、伏笔与关键道具三类小节', () => {
+  // 2026-11-09：用户反馈分析报告列了太多实体（含"苏梨私人物品：沙发/散放衬衣/发夹…"），
+  // 提取环节照着清单填空而不再读原文。分析层收窄成纯剧情三节。
+  it('原文分析模板：只输出剧情三节，不列人物、场景、道具清单', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('会跨格跨页约束画面的视觉规则');
-    expect(content).toContain('身份尚未被原文点名');
-    expect(content).toContain('埋设或回收');
-    expect(content).toContain('重要性（主要／次要／群演）');
-    expect(content).toContain('外貌锚点');
-    expect(content).toContain('光线时段（日／夜／黄昏／特定时刻及主光源方向）');
-    expect(content).toContain('单独标注「存疑」');
-    // 格式段的小节清单必须与正文同步（改规则两处都要改）
+    expect(content).toContain('本环节只看剧情，不看画面');
+    expect(content).toContain('不列人物／场景／道具清单');
+    expect(content).toContain('章节概述：3~5 句话');
+    expect(content).toContain('事件与时间线：按发生顺序逐条列出本章事件');
+    expect(content).toContain('剧情重点：按戏剧功能归纳本章');
+    // 旧的实体与视觉小节必须全部下线，否则提取环节又会照着清单填空
+    for (const stale of [
+      '- 人物：', '- 场景：', '- 道具：', '- 关键对白：', '- 可入画的视觉信息：',
+      '- 画面硬约束：', '- 原文未交代：', '- 原著必须保留：', '复用预期', '固定视觉形象',
+    ]) {
+      expect(content, `旧的实体/视觉小节残留：${stale}`).not.toContain(stale);
+    }
+    // 格式段必须同步成三节，并显式禁止实体清单
     const format = outputFormatSpec('analysis');
-    expect(format).toContain('## 画面硬约束');
-    expect(format).toContain('## 待确认角色');
+    expect(format).toContain('## 章节概述');
+    expect(format).toContain('## 事件与时间线');
     expect(format).toContain('## 剧情重点');
-    expect(format).toContain('没有内容的小节整节省略');
+    expect(format).toContain('不要输出 ## 人物');
+    expect(format).toContain('实体识别归资产提取');
   });
 
-  // 2026-11-07：用户质疑「逐章分析写不出全书世界观」——结论是措辞诱导，
-  // 节必须收窄成「本章看得见的硬约束」，并把「只看得到本章」写进边界。
-  it('原文分析模板：画面硬约束只收本章可验证的，全书世界观不归本环节', () => {
+  it('原文分析模板：剧情重点五类齐全，且落到具体位置', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('只写**本章原文里看得见**的约束');
-    expect(content).toContain('全书的世界观设定不归这个环节管');
-    // 上下文边界：模型默认以为自己在通读全书，不写这句就会拿常识补位
+    for (const point of ['冲突', '高潮', '反转', '悬念', '伏笔']) {
+      expect(content, `剧情重点缺项：${point}`).toContain(point);
+    }
+    expect(content).toContain('必须落到具体动作或台词上');
+    expect(content).toContain('每条标出位置（第几段或哪句台词）');
+    // 上限是为了防止它退化成第二份剧情摘要
+    expect(content).toContain('只列真正不可丢的，控制在 8~12 条');
+    // 供剧本决定开场怎么切的两点事实保留
+    expect(content).toContain('该处在原文中的先后位置');
+    expect(content).toContain('是否已换装、是否已跨时期');
+  });
+
+  it('原文分析模板：只看本章、不补写、存疑单标', () => {
+    const content = RECOMMENDED_TEMPLATES.analysis!.content;
     expect(content).toContain('你只拿得到**本章原文**');
-    expect(content).toContain('没有前序章节、没有后文、没有全书设定集与人物小传');
+    expect(content).toContain('没有前序章节、没有后文');
     expect(content).toContain('只靠「这类故事通常会有」推出来的内容，一律不得当作事实');
-    // 旧的「世界观设定与硬规则」措辞必须彻底消失，否则模型又会去编全书设定
-    expect(content).not.toContain('世界观设定与硬规则');
+    expect(content).toContain('不写漫画剧本、不写分镜');
+    expect(content).toContain('单标「存疑」');
+    expect(content).toContain('出处标注只要求在「伏笔」与标了「存疑」的条目上');
+    expect(content).toContain('全篇总长控制在原文篇幅的三成以内');
     expect(outputFormatSpec('analysis')).not.toContain('## 世界观与画面硬规则');
   });
 
-  // 2026-11-07：用户重新规划分析维度（8 项 + A 必须保留 / B 原文未交代）
-  it('原文分析模板：覆盖章节概述 / 剧情事件 / 情绪轨迹 / 关键对白 / 可入画视觉信息', () => {
-    const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('章节概述：3~5 句话');
-    expect(content).toContain('悬而未决的问题');
-    expect(content).toContain('按发生顺序逐条列出本章事件');
-    expect(content).toContain('时间跳转、地点切换、回忆插入时单独标注');
-    // 情绪要从静态形容词升级为「轨迹 + 触发 + 外化」，供剧本做心理外化
-    expect(content).toContain('起点情绪 →（触发：事件）→ 变化后情绪');
-    expect(content).toContain('原文没写就标「未写」');
-    // 对白逐字，与剧本模板的「对白一字不改」对齐
-    expect(content).toContain('**台词一字不改、不补语气词、不改标点**');
-    // 视觉元素要能直接拍，比喻单独标需转译
-    expect(content).toContain('按动作／表情／物品／环境四类分列');
-    expect(content).toContain('（需转译）');
-  });
-
-  it('原文分析模板：原文未交代 = 待补清单，不是自由发挥的许可', () => {
-    const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    // 四类缺口 + 不替下游定值
-    expect(content).toContain('① 人物外观');
-    expect(content).toContain('② 空间细节');
-    expect(content).toContain('③ 动作细节');
-    expect(content).toContain('不要替下游填具体值');
-    // 关键边界：缺口不得被当成原著事实，也不得反写成必须保留
-    expect(content).toContain('待补清单，不是自由发挥的许可');
-    expect(content).toContain('不得反过来写进「原著必须保留」');
-    // 「不许补写」与「必须列缺口」的冲突要在模板里预先拆解
-    expect(content).toContain('两件事都要做');
-    // 必写小节（缺口为空也要显式写「无」，否则下游以为漏了）
-    const format = outputFormatSpec('analysis');
-    expect(format).toContain('## 原文未交代');
-    expect(format).toContain('必写');
-  });
-
-  it('原文分析模板：原著必须保留只列不可删的，且每条要写清删了会怎样', () => {
-    const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('① 影响后续剧情的事件');
-    expect(content).toContain('② 人物关系的变化');
-    expect(content).toContain('⑤ 重要对白（逐字）');
-    expect(content).toContain('删了会怎样');
-    // 上限是为了防止它退化成第二份剧情摘要
-    expect(content).toContain('只列不可删的，控制在 8~12 条');
-    expect(content).toContain('否则它就是第二份剧情摘要');
-  });
-
-  it('原文分析模板：只拆解不创作，出处标注收窄到三处', () => {
-    const content = RECOMMENDED_TEMPLATES.analysis!.content;
-    expect(content).toContain('不写漫画剧本、不写分镜、不设计人物形象、不生成绘画提示词');
-    // 整段分析会拼进剧本/分镜/资产提取三个环节，通篇标出处纯粹撑体积
-    expect(content).toContain('出处标注只要求在三个地方');
-    expect(content).toContain('控制在原文篇幅的一半以内');
-  });
-
-  it('原文分析模板：正文小节顺序与格式段清单完全一致', () => {
+  it('原文分析模板：正文小节与格式段清单一致（仅三节）', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
     const format = outputFormatSpec('analysis');
-    const sections = [
-      '章节概述',
-      '事件与时间线',
-      '人物',
-      '待确认角色',
-      '人物关系',
-      '人物情绪',
-      '场景',
-      '道具',
-      '关键对白',
-      '可入画的视觉信息',
-      '画面硬约束',
-      '原文未交代',
-      '剧情重点',
-      '原著必须保留',
-    ];
+    const sections = ['章节概述', '事件与时间线', '剧情重点'];
     // 正文里每个小节都得有定义（「- 小节名：」开头）
     for (const section of sections) {
       expect(content, `正文缺少小节定义：${section}`).toContain(`- ${section}：`);
@@ -392,8 +340,11 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 中段：每 3~5 场一个爆点
     expect(content).toContain('每 3~5 场安排一次明确的信息爆点');
 
-    // 字段契约：钩子进字段表，且只在首尾两场出现（防退化成每场都挂一句的固定尾段）
-    expect(format).toContain('场景 / 钩子 / 剧情');
+    // 字段契约：钩子进场景信息模块，且只在首尾两场出现（防退化成每场都挂一句的固定尾段）
+    expect(format).toContain('### 1 场景信息');
+    expect(format).toContain('### 5 旁白设计');
+    expect(format).toContain('### 7 内心独白');
+    expect(format).toContain('- 场景：地点｜时间');
     expect(format).toContain('钩子：**只有第 1 场与最后一场写，其余场景整行省略**');
     expect(format).toContain('开场·前置');
     expect(format).toContain('取自第 N 场');
@@ -404,64 +355,153 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(content).toContain('只有第 1 场与最后一场写');
   });
 
-  it('分镜模板：旁白有来源/用量/字数/分配规则，音效要求写出可画的拟声词', () => {
+  // 2026-11-07：剧本重设计——两份输入有优先级、五类文字各归其位、九模块
+  it('剧本模板：输入优先级（原文最高，冲突以原文为准）', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    expect(content).toContain('【输入与优先级】');
+    expect(content).toContain('章节原文优先级最高');
+    expect(content).toContain('分析报告与原文冲突时，一律以原文为准');
+    expect(content).toContain('改编备注」里写明按原文改回了什么');
+    // 分析报告只作剧情辅助：不再给实体清单，人物场景道具要自己从原文读
+    expect(content).toContain('不含人物、场景、道具清单');
+    expect(content).toContain('人物、场景、道具一律以原文为准');
+    // 未生成分析时不得凭空编造
+    expect(content).toContain('不要凭空编造分析结论');
+    // 两份输入都必须在模板里落成变量
+    expect(content).toContain('{{章节原文}}');
+    expect(content).toContain('{{原文分析}}');
+  });
+
+  it('剧本模板：原文文字五种去向，旁白／对白／内心独白三栏分离', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+    const format = outputFormatSpec('script');
+
+    expect(content).toContain('【原文的文字有五种，去向各不相同】');
+    for (const kind of ['叙述性旁白', '人物对白', '内心独白', '心理描写', '声音描述']) {
+      expect(content, `正文缺少文字类型：${kind}`).toContain(kind);
+    }
+    // 两条最容易混的分辨线
+    expect(content).toContain('心理描写 ≠ 内心独白');
+    expect(content).toContain('叙述性旁白 ≠ 人物说话');
+    expect(content).toContain('旁白 / 对白 / 内心独白三栏分开写');
+    // 三栏在格式段各有独立字段，不许合并成一个「文字」字段
+    expect(format).toContain('### 5 旁白设计');
+    expect(format).toContain('### 6 人物对白');
+    expect(format).toContain('### 7 内心独白');
+    expect(format).toContain('- 内心独白：角色名：“心里的话”');
+  });
+
+  it('剧本模板：原文信息完整性八条规则，且旁白对白只允许截取不允许改写', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    expect(content).toContain('【原文信息完整性规则】');
+    expect(content).toContain('必须完整读原文');
+    expect(content).toContain('逐条判断它要不要以旁白框呈现');
+    expect(content).toContain('不允许把所有叙述一律转成画面');
+    expect(content).toContain('不得因为视觉化改编而消失');
+    expect(content).toContain('只允许截取原话的连续片段（段内逐字不动）');
+    expect(content).toContain('不得删词、改写、概括、合并两句、换掉说法');
+    expect(content).toContain('画面说不清的信息');
+    expect(content).toContain('优先保留为旁白或内心独白');
+    expect(content).toContain('不得擅自编造原著没有的剧情事实');
+  });
+
+  it('剧本模板：九个模块顺序固定，剧情衔接与改编备注各自落位', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+    const format = outputFormatSpec('script');
+
+    const modules = ['场景信息', '剧情演出', '人物行为', '人物情绪', '旁白设计', '人物对白', '内心独白', '音效设计', '改编备注'];
+    for (const [index, name] of modules.entries()) {
+      const title = `### ${index + 1} ${name}`;
+      expect(content, `正文缺少模块：${title}`).toContain(`${index + 1}. **${name}**`);
+      expect(format, `格式段缺少模块：${title}`).toContain(title);
+    }
+    // 恒写模块 vs 可省略模块
+    expect(format).toContain('1 / 2 / 5 / 6 恒写');
+    expect(format).toContain('- 旁白：无');
+    expect(format).toContain('- 对白：无');
+    // 场景之间要有衔接行，供分镜补跨场旁白
+    expect(format).toContain('- 衔接：');
+    expect(content).toContain('让分镜知道跨场处该补哪一句旁白');
+    // 本环节不写镜头语言，格式段与正文都要有这条边界
+    expect(format).toContain('不写景别、机位、镜头角度、构图');
+    expect(content).toContain('不定每一格的景别、机位、镜头角度与构图');
+  });
+
+  it('剧本模板：末尾不再输出文字呈现清单，自检只在脑内完成', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+    const format = outputFormatSpec('script');
+
+    // 清单表已下线：正文与格式段都不得再出现表格输出要求
+    expect(content).not.toContain('文字呈现清单');
+    expect(content).not.toContain('| 编号 | 场景 |');
+    expect(format).not.toContain('文字呈现清单');
+    // 但「按原文逐条核对」的自检职责不能一起丢，只是改为脑内
+    expect(content).toContain('【全章自检】');
+    expect(content).toContain('不要写进输出');
+    expect(format).toContain('不要追加总结、自检清单、表格或任何尾句');
+    // 改编备注仍是处理方式的唯一落点（原先由清单表承担的追溯职责）
+    expect(content).toContain('必须在「改编备注」里记录处理方式');
+    // 分镜不再需要「不要从清单表取词」这条防御
+    const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
+    expect(storyboard).not.toContain('文字呈现清单');
+    expect(storyboard).toContain('「- 内心独白：」行对应本环节的「心声」');
+  });
+
+  it('分镜模板：旁白有来源/用量/字数/分配规则，台词四选一与画外判据写清', () => {
     const content = RECOMMENDED_TEMPLATES.storyboard!.content;
     expect(content).toContain('【旁白怎么写】');
     expect(content).toContain('逐字继承剧本的「旁白」行');
-    expect(content).toContain('一格最多一条');
-    expect(content).toContain('每格 ≤ 20 字');
+    expect(content).toContain('旁白不带说话人、不加引号');
+    expect(content).toContain('每条 ≤ 30 字');
     expect(content).toContain('短旁白页');
-    expect(content).toContain('拟声词用引号单独写出');
+    // 画外判据从「人在不在画面里」讲清：虚影/幻觉只要形体在画面内就归对白
+    expect(content).toContain('画外的判据只有一条：声源在不在这一页的画面里');
+    expect(content).toContain('只要他的形体出现在画面里，就写对白');
   });
 
-  it('分镜格式说明：只有页头使用 Markdown，格内使用普通文本', () => {
+  it('分镜格式说明：只有页头使用 Markdown，页内只写字段行', () => {
     const spec = outputFormatSpec('storyboard');
     expect(spec).toContain('## 分镜 N');
-    expect(spec).toContain('第X格');
     expect(spec).toContain('字段名：内容');
     expect(spec).not.toContain('### 第X格');
     expect(spec).not.toContain('- 字段名：内容');
   });
 
-  it('分镜格式说明：列出 14 个字段（含出场资产），台词类字段四选一且带说话人', () => {
+  it('分镜格式说明：只列页级字段，台词类四选一且带说话人', () => {
     const spec = outputFormatSpec('storyboard');
-    expect(spec).toContain('景别 / 镜头 / 画面 / 人物 / 出场资产 / 动作 / 表情 / 台词 / 心声 / 画外 / 旁白 / 音效 / 光效 / 备注');
+    for (const field of ['画面', '旁白', '对白', '画外', '心声', '出场资产']) {
+      expect(spec, `分镜格式段缺少页级字段：${field}`).toContain(field);
+    }
+    // 「格数建议」已从默认协议移除：分格完全交给画面描述环节
+    expect(spec).not.toContain('格数建议');
+    expect(RECOMMENDED_TEMPLATES.storyboard!.content).not.toContain('格数建议');
     expect(spec).toContain('说话人：“台词”');
     expect(spec).toContain('旁白不带说话人');
     // 【】不再用于台词包装（旧 v3 协议已废弃）
     expect(spec).not.toContain('说话人：【台词】');
   });
 
-  // 上游 novel-to-manga 对照补齐（2026-10-05）：格形语言 / 页级字数 / 跨页轴线
-  it('分镜模板：格形结构与页级字数上限，跨页延续首格重复定位', () => {
+  // 2026-05 用户定调：分镜只到「页」，切格下移给画面描述层
+  it('分镜模板：页级协议不再声明结构与格数，结构词表移交画面描述层', () => {
     const content = RECOMMENDED_TEMPLATES.storyboard!.content;
     const spec = outputFormatSpec('storyboard');
-    // 页头枚举与 panel-prompt 的分格结构词表对齐（修掉「分镜阶段选不出不规则主从格」的口径断层）
-    // 2026-10-05 扩表：4 格不再一律「不规则主从格」，补 跨栏主格 / 左右分栏，2 格补 上下错位双格，3 格补 一主两辅
-    // 2026-10-05 二次扩表：用户否决「条带连打」（等占比窄条沿同一条页边平铺），换成悬浮类结构名
-    for (const label of ['单格满版', '满版出血', '上下错位双格', '左右双格', '上下双格', '一主两辅', '三格递进', '跨栏主格', '错落浮格', '左右分栏', '不规则主从格', '悬浮散格', '浮格连排', '多格连打']) {
-      expect(content, `分镜正文缺少页头结构名：${label}`).toContain(label);
-      expect(spec, `分镜格式段缺少页头结构名：${label}`).toContain(label);
+    // 结构名与分格排布整体下移：分镜不再选结构名、不再写格
+    for (const label of ['单格满版', '悬浮散格', '多格连打', '上下错位双格']) {
+      expect(content, `分镜正文不该再出现结构名：${label}`).not.toContain(label);
+      expect(spec, `分镜格式段不该再出现结构名：${label}`).not.toContain(label);
     }
-    // 被否决的旧结构名必须归零（否则模型仍会选它、排出等宽窄条阵列）
-    expect(content).not.toContain('条带连打');
-    expect(spec).not.toContain('条带连打');
-    // 悬浮散格规则与结构名词表同一份常量，分镜正文与格式段都要带上
-    expect(content).toContain(PANEL_FLOAT_RULES);
-    expect(content).toContain('不得排成等宽等高、沿同一条页边平铺的窄条阵列');
-    expect(spec).toContain('不得排成等宽等高、沿同一条页边平铺的窄条阵列');
-    expect(content).toContain('格形本身在叙事');
-    expect(content).toContain('斜切格只用于冲击且整页最多一处');
-    // 页级字数：单格 ≤ 20 / 单格满版 ≤ 30 / 每页台词+旁白合计 ≤ 60
-    expect(content).toContain('每格 ≤ 20 字');
-    expect(content).toContain('每页「台词 + 旁白」合计 ≤ 60 字');
+    expect(content).not.toContain('第1格');
+    expect(spec).not.toContain('景别 取 远景');
+    // 页级字数上限（正文与格式段两处同改）
+    expect(content).toContain('一页「台词 + 旁白」合计 ≤ 60 字');
     expect(spec).toContain('每页「台词 + 旁白」合计不超过 60 字');
-    // 跨页轴线（原先只有页内两条）
-    expect(content).toContain('跨页延续');
-    expect(content).toContain('本页第一格必须重复定位信息');
-    // 页尾钩子刻意不写进分镜：备注会被 cellScanText 扫描，钩子提到角色名会误报「未绑定」
-    expect(content).not.toContain('页尾钩子');
-    expect(spec).not.toContain('页尾钩子');
+    // 页标题语义：不是格数、不是结构名
+    expect(content).toContain('不是格数、不是结构名');
+    expect(spec).toContain('不是格数、不是结构名');
+    // 没有格，就没有「本页第一格重复定位」这条
+    expect(content).not.toContain('本页第一格必须重复定位信息');
   });
 
   // 上游 novel-to-manga 对照补齐（2026-10-05）：动态版式 + 文字铁律 + 反 AI 味 + 页尾钩子
@@ -546,13 +586,76 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(recommended).toContain('不要写「- 描述：」这段散文');
     // 结构与状态口径保留
     expect(recommended).toContain('一个真实对象只建一个资产');
-    expect(recommended).toContain('单个人物通常 ≤3 个状态');
-    expect(recommended).toContain('场景与道具各只输出一个视觉状态');
+    expect(recommended).toContain('状态数量上限：人物 ≤4；场景、道具一般 1 个');
     expect(recommended).toContain('少年时期·回忆校服');
     // 旧散文口径必须归零
     for (const stale of ['9 维外貌', '9 个维度', '逐维写全', '共享空间地图', '6 维物理描述', '脑补原则：全维度填充']) {
       expect(recommended, `旧散文口径残留：${stale}`).not.toContain(stale);
     }
+  });
+
+  // 2026-11-09：只有人物拆多个视觉状态；场景与道具靠画面描述表达昼夜/开合等变化，
+  // 只有不可逆的改建与形态改变才多建一个状态（多一个状态就多一张要出的图）
+  it('视觉状态：只给人物多状态，场景与道具默认一个状态', () => {
+    const recommended = RECOMMENDED_TEMPLATES.extract?.content ?? '';
+    const spec = outputFormatSpec('extract');
+    // 前提：资产层只给人物多状态
+    expect(recommended).toContain('只有人物在资产层拆多个视觉状态');
+    // 人物：时期（含回忆/闪回/未来）、换装、身体剧变
+    expect(recommended).toContain('本章与回忆、闪回、未来片段里年龄感明显不同');
+    expect(recommended).toContain('重伤战损');
+    expect(recommended).toContain('变装伪装');
+    expect(recommended).toContain('非人形态');
+    // 场景默认不拆：昼夜天气靠画面描述
+    expect(recommended).toContain('场景默认不拆');
+    expect(recommended).toContain('白天／夜晚／黄昏、晴天／雨雪雾');
+    expect(recommended).toContain('画面描述里写「深夜，只开一盏台灯」就画得对');
+    // 只有不可逆改建才另建
+    expect(recommended).toContain('空间本身被不可逆地改建');
+    expect(recommended).toContain('被烧毁、被砸塌、重建翻新');
+    // 道具默认不拆：开合亮灭靠画面描述
+    expect(recommended).toContain('道具默认不拆');
+    expect(recommended).toContain('开合、亮灭、在谁手里');
+    expect(recommended).toContain('物件形态被永久改变');
+    expect(recommended).toContain('断裂、碎裂缺损、烧焦');
+    // 防拆过头 + 默认状态锚点（storyboardService 靠「全章默认」找默认状态）
+    expect(recommended).toContain('反向约束：多拆一个状态就多一张要出的图');
+    expect(recommended).toContain('场景与道具正常就只有这一个');
+    // 场景/道具一般写「同资产字段」，人物写全 14 键
+    expect(recommended).toContain('场景与道具通常只有「全章默认」一个状态、直接写「同资产字段」');
+    // 格式段同步（改规则三处同改）
+    expect(spec).toContain('只有人物需要多个视觉状态');
+    expect(spec).toContain('全章默认');
+    // 上一版「三类资产都拆」的口径必须归零
+    expect(recommended).not.toContain('三类资产都要主动找状态');
+    expect(recommended).not.toContain('场景必拆');
+    expect(recommended).not.toContain('道具必拆');
+    expect(spec).not.toContain('人物、场景、道具都可以有多个视觉状态');
+  });
+
+  // 2026-11-09：提取筛选从「剧情重要性」改为「复用预期」——钥匙与台灯是反例
+  it('资产筛选：实体由提取环节自己从原文识别，不照抄分析清单', () => {
+    const analysis = RECOMMENDED_TEMPLATES.analysis?.content ?? '';
+    const extract = RECOMMENDED_TEMPLATES.extract?.content ?? '';
+    // 分析层不再产出任何实体清单与复用标注
+    expect(analysis).not.toContain('复用预期');
+    expect(analysis).not.toContain('固定视觉形象');
+    // 提取层明确宣布自己识别，并点名分析里没有清单（这是用户报的根因）
+    expect(extract).toContain('不含任何实体清单');
+    expect(extract).toContain('由你自己从【章节原文】和【漫画剧本】里识别');
+    expect(extract).toContain('分析没列到的不等于原文没有');
+    // 三条判据取代「看分析标的复用预期」
+    expect(extract).toContain('会不会被认出来');
+    expect(extract).toContain('会不会再次出现');
+    expect(extract).toContain('会不会脱离人物单独出图');
+    // 两个反例 + 不建的实体根本不输出（解析器只认 # 与 ##）
+    expect(extract).toContain('一把钥匙');
+    expect(extract).toContain('书桌上的旧台灯');
+    expect(extract).toContain('**根本不输出**');
+    // 重要性语义与解析值域对齐
+    expect(extract).toContain('主要＝必建');
+    expect(extract).toContain('次要＝按需');
+    expect(outputFormatSpec('extract')).toContain('不建的实体');
   });
 
   // 2026-10-23：人物特征字段化——辨识度靠取值约束，不靠堆维度数量
@@ -689,46 +792,30 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
   });
 
   // 2026-10-05 三轮收敛：格数上限放宽到 8 + 叙事页/连打页双模式 + 信息取舍（分镜层）
-  it('分镜模板：8 格硬上限、叙事页/连打页双模式与信息取舍规则', () => {
+  it('分镜模板：页容量上限、页级节奏与信息取舍规则', () => {
     const content = RECOMMENDED_TEMPLATES.storyboard!.content;
     const spec = outputFormatSpec('storyboard');
-    // 硬上限必须写死，否则与「一格里只放一个角色的台词」自相矛盾
-    expect(content).toContain('8 格是硬上限');
-    expect(content).toContain('超过 8 个信息单元就拆页');
-    expect(content).toContain('先把「反应格 + POV 格」拆到新的一页');
-    expect(content).toContain('格数分配');
+    // 格数建议已移除：节奏改由「页」承担，分格完全交给画面描述层
+    expect(content).not.toContain('建议格数');
+    expect(spec).not.toContain('格数建议');
+    expect(content).toContain('节奏在「页」这一层调');
+    expect(content).toContain('单独占一页');
+    // 页容量与节奏
+    expect(content).toContain('一页的「台词 + 旁白」合计 ≤ 60 字');
     expect(content).toContain('信息爆点');
-    // 正文与格式段两处同改
-    expect(spec).toContain('8 格为硬上限');
-    expect(spec).toContain('超出必须拆页');
-    // 双模式：叙事页 1~4 / 连打页 5~8，且连打页不得塞对话
-    expect(content).toContain('叙事页');
-    expect(content).toContain('连打页不得塞入对话往返');
-    expect(spec).toContain('5~8 格为连打页');
-    // 信息取舍：心理→特写/旁白、环境→压缩、伏笔动作单独成格
+    expect(content).toContain('呼吸页');
+    // 信息取舍：格级措辞已改页级
     expect(content).toContain('【信息取舍】');
-    expect(content).toContain('转成表情特写格');
-    expect(content).toContain('压缩成 1~2 个场景格');
-    expect(content).toContain('伏笔的「埋」与「收」动作必须各占一格');
+    expect(content).toContain('伏笔的「埋」与「收」必须各占一页');
   });
 
-  // 2026-10-05 三轮收敛：连打页写法（5~8 格）—— 逐格时间差 / 特写连打 / 冲击主格 / 文字极简
-  it('分镜模板：连打页小节（逐格时间差、特写连打、冲击主格、文字极简）', () => {
+  it('分镜模板：连打与 POV 的格级写法整体下移，不再出现在分镜正文', () => {
     const content = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(content).toContain('【连打页怎么写】');
-    // 逐格只推进一个极小时间差
-    expect(content).toContain('每一格只推进一个极小的时间差');
-    // 景别以特写/POV/近景为主 + POV 必须拆两格
-    expect(content).toContain('景别以 特写 / POV / 近景 为主');
-    expect(content).toContain('POV 必须拆成两格');
-    // 冲击主格
-    expect(content).toContain('冲击主格');
-    // 文字极简 + 字数上限（正文与格式段两处同改）
-    expect(content).toContain('文字极简');
-    expect(content).toContain('连打页每格 ≤ 12 字');
-    expect(content).toContain('连打页不超过 12 字');
-    // 占比约束
-    expect(content).toContain('全章建议 ≤ 20%');
+    expect(content).not.toContain('【连打页怎么写】');
+    expect(content).not.toContain('冲击主格');
+    expect(content).not.toContain('POV 必须拆成两格');
+    // 但节奏意图保留：用「单独占一页」表达「把一个瞬间拉长」，不再借建议格数
+    expect(content).toContain('要把一个瞬间拉长');
   });
 
   // 2026-10-07：全章「台词 + 旁白」要能连读成一条故事线（叙事连贯）
@@ -752,14 +839,14 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 不是每页都写（防固定尾段）+ 自检不写进输出
     expect(content).toContain('只在断层处补，不是每页都写');
     expect(content).toContain('不要为了「连贯」给每一页挂一条旁白');
-    expect(content).toContain('不要写进任何一格的输出');
+    expect(content).toContain('不要写进任何输出');
     // 旁白两种职责 + 台词承载主线
     expect(content).toContain('两种职责、两个来源');
     expect(content).toContain('原文旁白');
     expect(content).toContain('台词是故事主线的主要载体');
     // 格式段（硬约束）与正文同源
     expect(spec).toContain('连起来必须是一条能独立看懂的故事线');
-    expect(spec).toContain('不要把这条自检写进逐格输出行');
+    expect(spec).toContain('不要把这条自检写进输出');
     // 回归守卫：衔接旁白不引入分镜层「页尾钩子」
     expect(content).not.toContain('页尾钩子');
     expect(spec).not.toContain('页尾钩子');
@@ -900,14 +987,16 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(format).toContain('文字元素：');
       expect(format).toContain('对话气泡／内心气泡／旁白框／说明框／音效');
     }
-    // 四份模板共用同一份结构名词表（不是各写一份；旧词表只有 6 个名字、4 格一律「不规则主从格」）
+    // 结构词表现只归画面描述层（分镜不再选结构名）：画面两份模板的格式段必须带全词表
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(storyboard).toContain(PANEL_STRUCTURE_NAMES);
-    expect(storyboard).toContain(PANEL_STRUCTURE_SEMANTICS);
-    expect(storyboard).toContain(PANEL_LAYOUT_RULES);
-    expect(outputFormatSpec('storyboard')).toContain(PANEL_STRUCTURE_NAMES);
-    // 排版要有变化，不能再通篇同样的格子
-    expect(storyboard).toContain('同一章内相邻两页不要用同一个结构名');
+    expect(storyboard).not.toContain('单格满版');
+    expect(outputFormatSpec('storyboard')).not.toContain('单格满版');
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      expect(outputFormatSpec(type), `${type} 格式段缺少结构词表`).toContain(PANEL_STRUCTURE_NAMES);
+      expect(RECOMMENDED_TEMPLATES[type]!.content, `${type} 缺少结构词表`).toContain(PANEL_STRUCTURE_NAMES);
+    }
+    // 排版要有变化，不能再通篇同样的格子（这条约束留在排版执行者身上）
+    expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('同一章内相邻两页不要用同一个结构名');
   });
 
   // 2026-10-05：用户否决「条带连打」（等占比窄条格沿同一条页边平铺，如「1~4 格各占约 12%、沿页面右侧纵向排列」），
@@ -934,10 +1023,10 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 语义里要逐条交代「不占满页宽」这个新维度
     expect(PANEL_STRUCTURE_SEMANTICS).toContain('不占满页宽');
     expect(PANEL_STRUCTURE_SEMANTICS).toContain('分散浮在页面上');
-    // 连打页段落跟着改口（旧写法是「连续小格 + 沿动作方向依次递进」＝条带）
+    // 连打页段落已下移给画面层：分镜不再写悬浮/冲击格，规则只留在画面层
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(storyboard).toContain('跟着主格分散错落');
     expect(storyboard).not.toContain('条带连打');
+    expect(storyboard).not.toContain('跟着主格分散错落');
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       expect(content, `${type} 仍残留条带式排布描述`).not.toContain('沿动作方向依次递进');
@@ -981,8 +1070,8 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('物件只露背面或侧缘');
       expect(content).toContain('屏幕内容、信纸字迹、书页图文一律不画');
       expect(content).toContain('这一格不出现人物的脸和上半身');
-      // 不许自行加格——格数/格序由分镜锁定，加格会与页头结构名对不上
-      expect(content).toContain('分镜没给 POV 格时不许自己加格');
+      // 分格下移后 POV 拆格由画面层自己决定（分镜只到页，不再给格）
+      expect(content).toContain('**是否拆出 POV 格由你决定**');
 
       // 背景与群众：没有场景的格必须补，群众用群体词一笔带过
       expect(content, `${type} 未带上背景与群众规则`).toContain(PANEL_BACKGROUND_RULES);
@@ -1007,14 +1096,12 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('POV 内容单独成格（细则见【主观视角】）');
     }
 
-    // 分镜层：POV 拆格是分镜的职责（画面描述不能加格），硬约束与正文同步
+    // 分镜层：POV 拆格已随分格一起下移，分镜正文不再写格级拆法
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(storyboard).toContain('一格「看的动作」');
-    expect(storyboard).toContain('一格「看到的内容」');
-    expect(storyboard).not.toContain('同时读者也要看到内容');
+    expect(storyboard).not.toContain('一格「看的动作」');
+    expect(storyboard).not.toContain('一格「看到的内容」');
     const storyboardSpec = outputFormatSpec('storyboard');
-    expect(storyboardSpec).toContain('画面只写内容物正面特写');
-    expect(storyboardSpec).toContain('不要把这条判断写进输出');
+    expect(storyboardSpec).not.toContain('画面只写内容物正面特写');
 
     // 画面描述格式段（硬约束层）：三件事都要有
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {

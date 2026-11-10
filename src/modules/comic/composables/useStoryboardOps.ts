@@ -190,6 +190,9 @@ export function useStoryboardOps(options: {
 
     // 分格：合并 = 把各页的格按顺序接起来（左栏格数标签据此重算，避免显示过期格数）
     const mergedCells = panelsToMerge.flatMap((panel) => panel.cells ?? [])
+    // 页级协议没有 cells：台词/旁白按原顺序接起来，保住「旁白 → 对白 → 旁白」的交错
+    const mergedSpeech = panelsToMerge.flatMap((panel) => panel.speech ?? [])
+    const mergedHint = panelsToMerge.reduce((sum, panel) => sum + (panel.cellCountHint ?? 0), 0)
     const merged: LongProjectStoryboardPanel = {
       id: sourcePanelId,
       order: panelsToMerge[0].order,
@@ -200,6 +203,8 @@ export function useStoryboardOps(options: {
       imagePrompt: panelsToMerge.map((panel) => panel.imagePrompt).find(Boolean),
       cells: mergedCells.length ? mergedCells : undefined,
       cellLabel: mergedCells.length ? cellCountLabel(mergedCells.length) : undefined,
+      cellCountHint: mergedCells.length ? undefined : (mergedHint || undefined),
+      speech: mergedCells.length ? undefined : (mergedSpeech.length ? mergedSpeech : undefined),
       assetBindings,
     }
 

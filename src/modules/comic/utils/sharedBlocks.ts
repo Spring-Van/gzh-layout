@@ -318,6 +318,8 @@ export function migrateLegacyImageGenConfig(
     quality: old.quality || "",
     sharedBlocks: blocks,
     refUsage: old.refUsage,
+    // 旧版扁平配置一般没有这个字段（undefined = 用默认并发数），有就原样带过去
+    concurrency: old.concurrency,
   };
 }
 
@@ -357,6 +359,8 @@ export function normalizeImageGenConfig(
     quality: config.quality || "",
     sharedBlocks: blocks,
     refUsage: config.refUsage,
+    // 🔴 白名单字段：抽屉保存走这里重建对象，漏一个就等于每次保存都把并发数清空
+    concurrency: config.concurrency,
   };
 }
 
