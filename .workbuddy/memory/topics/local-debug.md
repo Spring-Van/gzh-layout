@@ -33,6 +33,13 @@
 `tests/e2e/app.spec.ts` 那套可以直接改造成复现脚本（`_electron.launch`）。踩过的坑，按顺序：
 
 1. **shell 里 `ELECTRON_RUN_AS_NODE=1` 必须先去掉**（`Remove-Item env:ELECTRON_RUN_AS_NODE`），否则 Electron 退化成 Node，报 `bad option: --remote-debugging-port=0`。
+   - 🔴 **在这个工作台里跑 e2e，宿主本身就带着 `ELECTRON_RUN_AS_NODE=1`**，不是 shell 手动设的。得在 spec 里就地清掉，`port: 9333` 之类的参数救不了（Playwright 照样传 `--remote-debugging-port=0`）：
+     ```ts
+     const env = { ...process.env } as Record<string, string | undefined>
+     delete env.ELECTRON_RUN_AS_NODE
+     await electron.launch({ args: ['.', `--user-data-dir=${dir}`], cwd: path.resolve('.'), env: env as Record<string, string> })
+     ```
+   - 报错只出现在 `<launching>` 那行后面的 `[err]`，Playwright 的默认输出会把它缩成一句 `Process failed to launch!`，要 `grep "err\]"` 才看得到真实原因。
 2. **必须加 `--no-sandbox --disable-gpu`**，否则渲染进程崩（`Target crashed`）。
 3. **默认加载 `dist/index.html`（不是源码！）**。主进程只在 `VITE_DEV_SERVER_URL` 存在时加载 dev server（`electron/main.ts:72`）。
    → 先确认 `dist` 是不是陈旧的：`(Get-Item dist\index.html).LastWriteTime`。**本机 dist 长期停留在 09/20，不含当天的任何改动**；只跑 `electron .` 等于在测三天前的代码。
@@ -47,8 +54,10 @@
    `application.process().stdout/stderr` 收下来才看得到。
    章节选择：既设 `localStorage['comic-long-last-selection:' + projectId] = {chapterId}`，
    也要兜底点侧栏 `[data-tree-node-id="<chapterId>"]`（只设 localStorage 会偶发不生效）。
-7. **别用 `window.location.hash = '#/comic/long-project/<id>'` 直接跳**：会与路由初始化竞争、被重定向回首页（`#/`）。
+7. **别在页面还没起来时用 `window.location.hash = ...` 直接跳**：会与路由初始化竞争、被重定向回首页（`#/`）。
    走真实入口：首页点项目卡片。
+   - 例外（2026-11-11 验证可行）：先 `await expect(page.locator('#app')).not.toBeEmpty()`，再在 `page.evaluate` 里
+     `saveProject(...)` + `location.hash = '#/comic/long-export/<id>'` —— 导出页是 `:projectId` 路由、不依赖 keep-alive 状态，能直达。
 8. 采集诊断：`page.on('pageerror')` + `page.on('console', type==='error')`，再 dump `document.body.innerText` 与 `main section` 子节点的 `display/offsetHeight`。
 
 **结论（重要）**：右栏底部标签是「参考图设置」= **09/20 旧构建**；是「参考图上传」且有「提示词 1」= 当前源码。
