@@ -98,9 +98,62 @@ export const comicDownload = {
   downloadBatch: (request: any) => getComicApi().downloadBatch(request),
 };
 
+/**
+ * 长篇「导出发布」封装。
+ *
+ * 预览与真导出都跑在**主进程**（sharp + 文件系统），这里只负责转发。
+ * 预览刻意不落盘：拖水印会高频触发，落盘会留一堆临时文件。
+ */
+export const comicLongExport = {
+  /** 读某章节存的导出设置（没有该章节记录时回落项目级默认值，仍没有返回 null） */
+  getSettings: (projectId: string, chapterId?: string): Promise<import('../modules/comic/types').LongExportSettings | null> =>
+    getComicApi().db.getExportSettings(projectId, chapterId),
+  saveSettings: (projectId: string, settings: unknown, chapterId?: string): Promise<{ success: boolean }> =>
+    getComicApi().db.saveExportSettings(projectId, settings, chapterId),
+  /** 项目级「导出方案」列表（跨章节复用） */
+  getPresets: (projectId: string): Promise<import('../modules/comic/types').LongExportPreset[]> =>
+    getComicApi().db.getExportPresets(projectId),
+  savePresets: (projectId: string, presets: unknown[]): Promise<{ success: boolean }> =>
+    getComicApi().db.saveExportPresets(projectId, presets),
+  preview: (request: {
+    url: string
+    settings: unknown
+    pageText: string
+    stage?: 'base' | 'final'
+    maxSize?: number
+  }): Promise<{
+    success: boolean
+    dataUrl?: string
+    width?: number
+    height?: number
+    error?: string
+  }> => getComicApi().longExportPreview(request),
+  run: (request: {
+    items: Array<{ url: string; pageNumber: number }>
+    folderName: string
+    settings: unknown
+    seed?: number
+  }): Promise<{
+    success: boolean
+    outputDir?: string
+    folderPath?: string
+    zipPath?: string
+    count: number
+    failed: Array<{ url: string; error: string }>
+    error?: string
+  }> => getComicApi().longExportStart(request),
+  /** 导出进度（渲染 / 打包 / 完成），返回取消订阅函数 */
+  onProgress: (callback: (progress: {
+    phase: 'rendering' | 'packing' | 'done'
+    done: number
+    total: number
+    current?: string
+    error?: string
+  }) => void): (() => void) => getComicApi().onLongExportProgress(callback),
+};
+
 /** 远端图片取字节（主进程下载，绕开渲染进程的 CORS 限制） */
-export const comicImage = {
-  fetchBase64: (
+export const comicImage = {  fetchBase64: (
     url: string,
   ): Promise<{ success: boolean; base64?: string; mimetype?: string; error?: string }> =>
     getComicApi().fetchImageBase64(url),

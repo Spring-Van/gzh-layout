@@ -38,12 +38,31 @@ function imageExtension(url: string): string {
 }
 
 /**
+ * 导出目录：优先读应用设置中的自定义导出路径，
+ * 未配置时回退到系统「下载」目录下的 comic-downloads 子目录。
+ * 每次访问都确保目录存在（自定义路径可能尚未创建）。
+ *
+ * 提到模块级是为了让长篇导出（`comic-long-export.service.ts`）复用同一份口径 ——
+ * 两套导出落到不同目录，用户会以为「有的导出丢了」。
+ */
+export function resolveComicDownloadDir(): string {
+  const configured = comicDbService.getAppSettings().exportDir;
+  const dir = configured && configured.trim()
+    ? configured
+    : path.join(app.getPath('downloads'), 'comic-downloads');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
+/**
  * 带重试的下载函数
  * @param url - 下载地址
  * @param retries - 重试次数
  * @param delayMs - 重试间隔
  */
-async function downloadWithRetry(
+export async function downloadWithRetry(
   url: string,
   retries = 3,
   delayMs = 1000
@@ -120,14 +139,7 @@ export class ComicDownloadService {
    * 每次访问都确保目录存在（自定义路径可能尚未创建）。
    */
   private get downloadsDir(): string {
-    const configured = comicDbService.getAppSettings().exportDir;
-    const dir = configured && configured.trim()
-      ? configured
-      : path.join(app.getPath('downloads'), 'comic-downloads');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    return dir;
+    return resolveComicDownloadDir();
   }
 
   constructor() {

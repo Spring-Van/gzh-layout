@@ -10,6 +10,7 @@ import { comicOpenaiProxyService } from '../services/comic-openai-proxy.service'
 import { imageFetchService } from '../services/image-fetch.service';
 import { llmProxyService } from '../services/llm-proxy.service';
 import type { LlmProxyRequest } from '../services/llm-proxy.service';
+import { exportLongBatch, previewLongExportImage } from '../services/comic-long-export.service';
 
 export function registerComicIpc(): void {
   // ========== 数据库：AppSettings ==========
@@ -160,6 +161,40 @@ export function registerComicIpc(): void {
 
   ipcMain.handle('comic:downloadBatch', (_e, request: any) => {
     return comicDownloadService.downloadBatch(request);
+  });
+
+  // ========== 长篇导出发布（水印 / 页码 / 纹理 / 物理清洗） ==========
+
+  ipcMain.handle('comic:db:getExportSettings', (_e, projectId: string, chapterId?: string) => {
+    return comicDbService.getProjectExportSettings(projectId, chapterId);
+  });
+
+  ipcMain.handle('comic:db:saveExportSettings', (_e, projectId: string, settings: any, chapterId?: string) => {
+    const success = comicDbService.saveProjectExportSettings(projectId, settings, chapterId);
+    return { success };
+  });
+
+  // 导出方案：项目级、跨章节复用
+  ipcMain.handle('comic:db:getExportPresets', (_e, projectId: string) => {
+    return comicDbService.getProjectExportPresets(projectId);
+  });
+
+  ipcMain.handle('comic:db:saveExportPresets', (_e, projectId: string, presets: any[]) => {
+    const success = comicDbService.saveProjectExportPresets(projectId, presets);
+    return { success };
+  });
+
+  // 预览：只渲染不落盘（拖水印时高频调用）
+  ipcMain.handle('comic:longExportPreview', (_e, request: any) => {
+    return previewLongExportImage(request);
+  });
+
+  // 批量导出：进度按事件推回发起窗口（不阻塞 invoke 返回值）
+  ipcMain.handle('comic:longExportStart', (event, request: any) => {
+    const sender = event.sender;
+    return exportLongBatch(request, (progress) => {
+      if (!sender.isDestroyed()) sender.send('comic:longExportProgress', progress);
+    });
   });
 
   // ========== 远端图片取字节（渲染进程 fetch 会被 CORS 拦掉） ==========

@@ -31,6 +31,8 @@ import {
 } from './project-image-store';
 import type {
   ComicProject,
+  LongExportSettings,
+  LongExportPreset,
   ModelConfig,
   PromptTemplate,
   ProjectAsset,
@@ -276,6 +278,68 @@ export class ComicDatabaseService {
   // 早先还留着一个「只删 projects 数组、不动资产/素材/任务/图片目录」的 deleteProject，
   // 渲染层从未调用它（preload 的 `comic:db:deleteProject` 走的是 cascade），
   // 但它一旦被误用就会留下一整份孤儿资产 + 一个永远没人回收的图片目录 —— 已删除。
+
+  // ========== 长篇导出设置 ==========
+
+  /**
+   * 读「导出发布」的批量处理设置（没有则返回 null，由渲染层补默认值）。
+   *
+   * 单独一对读写方法，是为了避开「整份 project 搬来搬去」的老问题：
+   * 导出页是独立路由，长篇主页面还活在 keep-alive 里，两边各持一份 project 快照，
+   * 谁后写盘谁就把对方的改动覆盖掉。这里直接在库里合并，只动 `exportSettings` 一个字段。
+   */
+  /**
+   * 读「导出发布」设置。
+   *
+   * 导出是按章节的：设置也按章节存（`exportSettingsByChapter`），
+   * 传 `chapterId` 就读那一章的；项目级 `exportSettings` 只当「新章节的默认值」。
+   */
+  getProjectExportSettings(projectId: string, chapterId?: string): LongExportSettings | null {
+    const project = this.data.projects.find((p) => p.id === projectId);
+    if (!project) return null;
+    if (chapterId) {
+      const perChapter = project.exportSettingsByChapter?.[chapterId];
+      if (perChapter) return perChapter;
+    }
+    return project.exportSettings ?? null;
+  }
+
+  /**
+   * 写「导出发布」设置。
+   *
+   * 🔴 **不动 `updatedAt`**：改水印/页码不是内容改动，把项目顶到列表最前面会让用户莫名其妙
+   * （内容是否变过只认 `createdAt`，见项目约定）。
+   */
+  saveProjectExportSettings(projectId: string, settings: LongExportSettings, chapterId?: string): boolean {
+    const project = this.data.projects.find((p) => p.id === projectId);
+    if (!project) return false;
+    project.exportSettings = settings;
+    if (chapterId) {
+      project.exportSettingsByChapter = { ...(project.exportSettingsByChapter ?? {}), [chapterId]: settings };
+    }
+    this.saveProjectDataToFile();
+    return true;
+  }
+
+  /**
+   * 读「导出方案」列表（项目级，跨章节共享）。
+   *
+   * 排序交给前端：这里只按存储顺序返回，写入时已经是「新的在前」。
+   */
+  getProjectExportPresets(projectId: string): LongExportPreset[] {
+    const project = this.data.projects.find((p) => p.id === projectId);
+    return project?.exportPresets ?? [];
+  }
+
+  /** 整体替换方案列表（增删都由前端算好后一次写入，避免为了删一条写两趟盘点） */
+  saveProjectExportPresets(projectId: string, presets: LongExportPreset[]): boolean {
+    const project = this.data.projects.find((p) => p.id === projectId);
+    if (!project) return false;
+    // 上限只是防御：方案就是一坨 JSON，攒到几百个会让项目文件明显变大
+    project.exportPresets = Array.isArray(presets) ? presets.slice(0, 40) : [];
+    this.saveProjectDataToFile();
+    return true;
+  }
 
   // ========== ModelConfigs ==========
 

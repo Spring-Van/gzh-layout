@@ -119,11 +119,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
       deleteGenerationTasksByProjectId: (projectId: string) => ipcRenderer.invoke('comic:db:deleteGenerationTasksByProjectId', projectId),
       getAppSettings: () => ipcRenderer.invoke('comic:db:getAppSettings'),
       saveAppSettings: (settings: any) => ipcRenderer.invoke('comic:db:saveAppSettings', settings),
+      getExportSettings: (projectId: string, chapterId?: string) => ipcRenderer.invoke('comic:db:getExportSettings', projectId, chapterId),
+      saveExportSettings: (projectId: string, settings: any, chapterId?: string) => ipcRenderer.invoke('comic:db:saveExportSettings', projectId, settings, chapterId),
+      getExportPresets: (projectId: string) => ipcRenderer.invoke('comic:db:getExportPresets', projectId),
+      saveExportPresets: (projectId: string, presets: any[]) => ipcRenderer.invoke('comic:db:saveExportPresets', projectId, presets),
     },
     upload: (request: any) => ipcRenderer.invoke('comic:upload', request),
     uploadFromUrl: (imageUrl: string, options?: any) => ipcRenderer.invoke('comic:uploadFromUrl', imageUrl, options),
     downloadSingle: (url: string, filename?: string, showInFolder?: boolean) => ipcRenderer.invoke('comic:downloadSingle', url, filename, showInFolder),
     downloadBatch: (request: any) => ipcRenderer.invoke('comic:downloadBatch', request),
+    longExportPreview: (request: any) => ipcRenderer.invoke('comic:longExportPreview', request),
+    longExportStart: (request: any) => ipcRenderer.invoke('comic:longExportStart', request),
+    onLongExportProgress: (callback: (progress: any) => void) => {
+      const listener = (_event: any, payload: any) => callback(payload)
+      ipcRenderer.on('comic:longExportProgress', listener)
+      return () => ipcRenderer.off('comic:longExportProgress', listener)
+    },
     fetchImageBase64: (url: string) => ipcRenderer.invoke('comic:fetchImageBase64', url),
     openaiProxy: (request: any) => ipcRenderer.invoke('comic:openaiProxy', request),
     llm: {
