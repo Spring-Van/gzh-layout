@@ -56,12 +56,11 @@
 
         <button
           class="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-          :disabled="!completedCount || exportBusy"
-          :title="!completedCount ? '本章还没有已采纳的成图' : `导出 ${completedCount} 张已采纳成图`"
-          @click="exportImages"
+          :disabled="!completedCount"
+          :title="!completedCount ? '还没有已采纳的成图' : '打开导出发布页：预览全部成图，批量加水印 / 页码 / 纹理后再导出'"
+          @click="openExportPage"
         >
-          <LoaderCircle v-if="exportBusy" :size="14" class="animate-spin" />
-          <Download v-else :size="14" />
+          <Download :size="14" />
           导出发布
         </button>
       </template>
@@ -391,7 +390,8 @@
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, toRaw, watch, type Ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
 import { ArrowRight, Download, ListTree, LoaderCircle, SlidersHorizontal, Sparkles, Undo2 } from 'lucide-vue-next'
-import { comicDb, comicDownload } from '@/api/comic'
+import { useRouter } from 'vue-router'
+import { comicDb } from '@/api/comic'
 import { useToast } from '@comic/composables/useToast'
 import ManualResultImportDialog from '@comic/components/common/ManualResultImportDialog.vue'
 import PromptRunBar from '@comic/components/common/PromptRunBar.vue'
@@ -461,6 +461,8 @@ const props = defineProps<{
 }>()
 
 const toast = useToast()
+/** 导出发布是独立页面：这里只负责跳转，不在这里做处理 */
+const router = useRouter()
 
 const emit = defineEmits<{
   /** 绘图配置已直接写库（imageGenConfig 在 longProjectData 之外），父页面需重载项目数据。 */
@@ -556,7 +558,6 @@ const stageTabs = [
 ]
 
 const configDrawerVisible = ref(false)
-const exportBusy = ref(false)
 
 /** 项目级绘图配置（绘画模型 + 共用属性），与短篇生图页共用存储。 */
 const imageGenConfig = ref<ImageGenConfig>(migrateLegacyImageGenConfig(null))
@@ -2252,30 +2253,19 @@ async function runSingleGenerate(prompt: string, refConfig: PanelRefConfig) {
   })
 }
 
-/** 导出发布：按分镜顺序下载本章所有已采纳成图到本地。 */
-async function exportImages() {
-  const completed = panelItems.value
-    .filter((item) => item.artwork?.selectedImageId)
-    .sort((a, b) => a.panel.order - b.panel.order)
-  if (!completed.length) {
-    toast.warning('本章还没有已采纳的成图')
+/**
+ * 导出发布：跳到独立的「导出发布」页（与短篇同款模式）。
+ *
+ * 以前是在这里循环 `downloadSingle`：没有预览、不能加水印/页码、也没法统一处理参数 ——
+ * 成图几十上百张时，用户需要先看整册、定一遍处理参数，再一次性产出。
+ * 页面对应路由 `/comic/long-export/:projectId`，**跨章节**汇总全部已采纳成图。
+ */
+function openExportPage() {
+  if (!completedCount.value) {
+    toast.warning('还没有已采纳的成图')
     return
   }
-  exportBusy.value = true
-  try {
-    for (const item of completed) {
-      await comicDownload.downloadSingle(
-        item.artwork!.selectedImageId!,
-        `分镜${String(item.panel.order).padStart(3, '0')}.png`,
-      )
-    }
-    toast.success(`已导出 ${completed.length} 张成图`)
-  } catch (error) {
-    console.error('[分镜导出] 失败:', error)
-    toast.error(error instanceof Error ? error.message : '导出失败')
-  } finally {
-    exportBusy.value = false
-  }
+  void router.push(`/comic/long-export/${props.projectId}`)
 }
 
 // ========== 成图切换与删除（显示哪张就用哪张，导出即当前显示张） ==========

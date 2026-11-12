@@ -630,6 +630,224 @@ export interface LongProjectData {
   chapterScripts?: LongProjectChapterDoc[]
 }
 
+/* ============================================================
+ * 长篇「导出发布」的批量处理设置
+ *
+ * 全部是**相对量**（字号、边距、线距都按图片宽度的百分比），
+ * 因为同一批里各张成图分辨率不一定一样；写死像素会让水印在大图上变小、小图上变大。
+ * 这些设置只影响导出，不改动成图本身；真正执行发生在点「开始导出」那一刻。
+ * ============================================================ */
+
+/** 文字块吸附位置（九宫格）。`free` 表示自由拖放过，坐标看 `freeX/freeY`。 */
+export type LongExportAnchor =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'middle-left'
+  | 'middle-center'
+  | 'middle-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right'
+
+/** 叠加文字的位置 */
+export interface LongExportPosition {
+  /** anchor = 九宫格 + 边距；free = 预览里拖到哪算哪 */
+  mode: 'anchor' | 'free'
+  anchor: LongExportAnchor
+  /** 距边缘的百分比（mode=anchor 时生效） */
+  marginXPct: number
+  marginYPct: number
+  /** 自由位置：**文字块中心**的相对坐标 0~1（mode=free 时生效） */
+  freeX: number
+  freeY: number
+}
+
+/**
+ * 一层叠加文字（水印 / 页码都按层存）。
+ *
+ * 为什么是数组而不是单条：用户会「复制一份」，比如角落一条署名 + 中间一条大字水印；
+ * 页码同样可能左上角一个、右下角再来一个。每层的位置、字体、颜色、描边、阴影、背景
+ * 完全独立，**透明度分别可调**（文字 / 描边 / 阴影 / 背景各一个），不能合成一个整体 opacity ——
+ * 那会让「白底黑字但底衬半透明」这种最常见的效果做不出来。
+ */
+export interface LongExportTextLayer extends LongExportPosition {
+  id: string
+  /** 水印文案（页码层忽略它，页码文字来自模板） */
+  text: string
+  /** 字体 id，见 `EXPORT_FONT_OPTIONS` */
+  fontFamily: string
+  /** 字号 = 图宽 × 该百分比（图宽 1000px 时 3.2 ≈ 32px） */
+  fontSizePct: number
+  /** 填充色 */
+  color: string
+  /** 填充不透明度 0.02~1 */
+  opacity: number
+  bold: boolean
+  /** 描边：文字轮廓，压在任何画面上都读得清 */
+  strokeEnabled: boolean
+  strokeColor: string
+  strokeOpacity: number
+  /** 描边宽度 = 字号 × 该比例 */
+  strokeWidthPct: number
+  /** 阴影：同字形偏移副本 + 由细到粗的多层描边模拟柔边 */
+  shadowEnabled: boolean
+  shadowColor: string
+  shadowOpacity: number
+  /** 阴影偏移 = 字号 × 该比例 */
+  shadowOffsetPct: number
+  /** 阴影模糊 = 字号 × 该比例（0 = 硬阴影，纯偏移副本） */
+  shadowBlurPct: number
+  /** 文字底衬色块（页码常配白底黑字） */
+  bgEnabled: boolean
+  bgColor: string
+  bgOpacity: number
+  /** 底衬内边距 = 字号 × 该比例 */
+  bgPaddingPct: number
+  /** 底衬圆角 = 字号 × 该比例 */
+  bgRadiusPct: number
+  /** 旋转角度（度，顺时针为正） */
+  rotation: number
+}
+
+export interface LongExportWatermark {
+  enabled: boolean
+  /** 平铺满整张（忽略位置，只用第一层的文字与样式） */
+  tile: boolean
+  /** 平铺间距 = 图宽 × 该百分比 */
+  tileGapPct: number
+  /** 隔行错开半格，斜排更自然 */
+  tileStagger: boolean
+  /** 文字层，至少一层；可复制多份 */
+  layers: LongExportTextLayer[]
+}
+
+export interface LongExportPageNumber {
+  enabled: boolean
+  /** 模板：`{n}` 换成页码，`{total}` 换成总页数 */
+  template: string
+  startAt: number
+  step: number
+  /** 文字层，至少一层；同一页码可出现在多个位置 */
+  layers: LongExportTextLayer[]
+}
+
+/** 暗部手绘纹理：只压在暗部，模拟网点/排线的印刷感 */
+export interface LongExportTexture {
+  enabled: boolean
+  /** 强度 0~1 */
+  strength: number
+  /** 线距千分比（图宽 × density/1000） */
+  density: number
+  /** 排线角度 */
+  angle: number
+  /** true = 只压暗部；false = 整张铺 */
+  darkOnly: boolean
+  /** 颗粒强度 0~1（与排线叠加） */
+  grain: number
+}
+
+/**
+ * 物理清洗档位。
+ *
+ * - `invisible`：只动编码层与元数据层（噪声压到看不出 + 不旋转 + 不改尺寸），画面与原图无差；
+ * - `strong`：再加颗粒、微旋转、尺寸抖动，能打更多指纹但画面会变；
+ * - `custom`：手动调过参数。
+ *
+ * 🔴 **不落库**：档位由参数反推（`matchSanitizeProfile`），存下来只会跟参数打架。
+ */
+export type LongExportSanitizeProfile = 'invisible' | 'strong' | 'custom'
+
+/** 物理清洗：让成图不像「批量生成 / AI 出图」 */
+export interface LongExportSanitize {
+  enabled: boolean
+  /** 非均匀噪声 0~1（默认 0.08 ≈ ±2 灰阶，肉眼看不出、体积也不涨） */
+  noise: number
+  /** 微旋转 ±0.3°（破坏空间频率指纹） */
+  microRotate: boolean
+  /** 尺寸抖动百分比 0~1.5 */
+  resizeJitterPct: number
+  /** 重编码质量 60~100（对 PNG 无效） */
+  quality: number
+  /**
+   * 色度子采样 4:2:0（true）还是 4:4:4（false）。
+   *
+   * 🔴 以前是跟着 `enabled` 走的（开清洗就 4:2:0），等于「想去掉元数据指纹就得
+   * 接受色度减半」，两件事被绑死。手机直出确实几乎都是 4:2:0，但漫画里的红色
+   * 细线 / 肤色渐变会轻微溢出 —— 想要画面原样就得能单独关掉它。
+   */
+  chromaSubsample: boolean
+  /** 重写 EXIF 拍摄时间（每张不同，按 timeSpanDays 分摊到过去） */
+  spoofTime: boolean
+  /** 写入手机相机 EXIF（Make / Model / Software） */
+  spoofDevice: boolean
+  /** 时间分摊到过去多少天 */
+  timeSpanDays: number
+  /** 文件名随机（不再是从 001 开始的整齐编号） */
+  randomFileName: boolean
+}
+
+/** 画布比例：`original` 跟随原图（只填底色、缩小图片），其余是固定宽高比 */
+export type LongExportCanvasRatio = 'original' | '3:4' | '4:3' | '1:1' | '9:16' | '16:9'
+
+/**
+ * 画布背景（导出时最底下的一层）。
+ *
+ * 用途：漫画页本身是 3:4 的，但不同批次的成图尺寸/比例不一致，直接导出放到一起会参差不齐；
+ * 而且纯白边、彩色边框这类「卡片式」排版需要图外有地方上色。
+ *
+ * 三层结构（从下往上）：**画布底色 → 图片（可缩小/偏移/圆角/投影）→ 水印页码**。
+ *
+ * 🔴 一旦启用，**输出尺寸变成画布尺寸**，水印/页码的百分比、字号全部按画布算（不是按原图），
+ * 否则贴边位置会整体偏掉。
+ */
+export interface LongExportCanvas {
+  enabled: boolean
+  ratio: LongExportCanvasRatio
+  /** 底色（图片缩小后露出来的部分） */
+  color: string
+  /** 图片缩放 0.3~1：1 = 在画布内按 contain 取最大（旋转会让可用上限下降） */
+  imageScale: number
+  /** 图片中心相对画布中心的横向偏移 -0.4~0.4（正数往右） */
+  offsetX: number
+  /** 图片中心相对画布中心的纵向偏移 -0.4~0.4（正数往下） */
+  offsetY: number
+  /** 图片旋转角度 -180~180（0 = 正放，负数逆时针） */
+  rotation: number
+  /** 图片圆角 = 图宽 × 该百分比 */
+  radiusPct: number
+  /** 图片投影（压在底色上像一张贴上去的卡片） */
+  shadow: boolean
+  shadowOpacity: number
+  /** 投影模糊 = 图宽 × 该百分比 */
+  shadowBlurPct: number
+  /** 投影纵向偏移 = 图宽 × 该百分比 */
+  shadowOffsetYPct: number
+  /** 图片描边（沿圆角外扩一圈，像相框） */
+  border: boolean
+  borderColor: string
+  /** 描边宽度 = 图宽 × 该百分比（外扩，不占图片本身） */
+  borderWidthPct: number
+}
+
+/** 长篇导出设置（整份存进项目，下次进来原样恢复） */
+export interface LongExportSettings {
+  /** 4 = 画布可编辑图片（旋转/描边/横向偏移）；3 = 只有画布背景；2 = 多图层；1 = 单层老数据 */
+  version: 4
+  /** 最底层：画布背景 */
+  canvas: LongExportCanvas
+  watermark: LongExportWatermark
+  pageNumber: LongExportPageNumber
+  texture: LongExportTexture
+  sanitize: LongExportSanitize
+  /** 输出格式 */
+  format: 'jpg' | 'png'
+  /** 输出方式：文件夹 / 压缩包 */
+  output: 'folder' | 'zip'
+  /** 文件名前缀，留空用项目名 */
+  namePrefix: string
+}
+
 export interface ComicProject {
   id: string
   name: string
@@ -665,8 +883,41 @@ export interface ComicProject {
   generatedImages?: Record<string, string>
   pageModelOverrides?: Record<string, string>
   pageRefImages?: Record<number, { character: string[]; scene: string[]; prop: string[] }>
+  /**
+   * 长篇「导出发布」的批量处理设置（水印 / 页码 / 纹理 / 清洗）。
+   *
+   * 单独放在项目顶层而不是 `longProjectData` 里：导出页是**独立路由**，只读成图、只写这一小块，
+   * 没必要为了存几个开关把整份长篇数据搬一遍。写盘走 `saveProjectExportSettings`（主进程合并写入）。
+   *
+   * 这里存的是「上一次用的那套」，作为新章节的默认值；真正按章生效的是 `exportSettingsByChapter`。
+   */
+  exportSettings?: LongExportSettings
+  /**
+   * 按章节存的导出设置（章节 id → 设置）。
+   *
+   * 导出是**按章**的：一次只导当前章节，水印/页码/纹理也只作用于这一章。
+   * 所以设置天然该跟着章节走 —— 第 1 章要打「第一章」水印、第 2 章不要，共用一份就没法表达。
+   */
+  exportSettingsByChapter?: Record<string, LongExportSettings>
+  /**
+   * 可复用的「导出方案」：把某一章调好的整套设置（水印/页码/纹理/清洗/输出）存下来，
+   * 换成另一章时一键套用。
+   *
+   * 存在**项目级**而不是章节级：方案的意义就是跨章节共享；放进 `exportSettingsByChapter`
+   * 就会变成「这一章自己的一份方案」，别的章节根本看不到。
+   */
+  exportPresets?: LongExportPreset[]
   createdAt: number
   updatedAt: number
+}
+
+/** 一套具名的导出方案（设置快照 + 名字，本身不含章节信息） */
+export interface LongExportPreset {
+  id: string
+  name: string
+  /** 保存时间戳，列表按它倒序展示 */
+  createdAt: number
+  settings: LongExportSettings
 }
 
 export type ModelCategory = 'llm' | 'image' | 'video'

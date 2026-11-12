@@ -118,6 +118,19 @@ const routes: RouteRecordRaw[] = [
         meta: { module: 'comic', title: '长篇项目', tab: { key: 'comic', title: '长篇项目', icon: 'comic', component: 'ComicLayout', dk: 'comic-project' } },
       },
       {
+        /**
+         * 长篇「导出发布」：独立成页（与短篇 `page-export` 同一个模式）。
+         *
+         * 分镜页那个按钮原来直接在循环里下载，既看不到效果也没法批量加水印/页码 ——
+         * 成图几十上百张时，用户需要先「预览整册、定一遍处理参数」，再一次性产出。
+         * `dk: 'comic-project'` 让它在同一个项目页签内导航（不会多开一个标签）。
+         */
+        path: 'long-export/:projectId',
+        name: 'ComicLongExport',
+        component: () => import('../modules/comic/views/long/LongExport.vue'),
+        meta: { module: 'comic', title: '导出发布', tab: { key: 'comic', title: '导出发布', icon: 'comic', component: 'ComicLayout', dk: 'comic-project' } },
+      },
+      {
         path: 'project-assets/:projectId',
         name: 'ComicProjectAssets',
         component: () => import('../modules/comic/views/ProjectAssets.vue'),
