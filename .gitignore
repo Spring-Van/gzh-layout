@@ -18,6 +18,9 @@ dist-ssr
 # 构建校验用的临时输出目录（vite build --outDir .build-check-*）
 .build-check-*/
 
+# 本地调试产物（截图、对比图、临时页面）
+.workbuddy/tmp/
+
 # Electron build outputs
 /release
 /dist-electron
