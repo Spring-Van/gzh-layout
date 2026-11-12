@@ -11,6 +11,7 @@ import { imageFetchService } from '../services/image-fetch.service';
 import { llmProxyService } from '../services/llm-proxy.service';
 import type { LlmProxyRequest } from '../services/llm-proxy.service';
 import { exportLongBatch, previewLongExportImage } from '../services/comic-long-export.service';
+import { listSystemFonts } from '../services/system-font.service';
 
 export function registerComicIpc(): void {
   // ========== 数据库：AppSettings ==========
@@ -188,6 +189,9 @@ export function registerComicIpc(): void {
   ipcMain.handle('comic:longExportPreview', (_e, request: any) => {
     return previewLongExportImage(request);
   });
+
+  // 本机已安装字体族名（水印 / 页码字体下拉）
+  ipcMain.handle('comic:listFonts', () => listSystemFonts());
 
   // 批量导出：进度按事件推回发起窗口（不阻塞 invoke 返回值）
   ipcMain.handle('comic:longExportStart', (event, request: any) => {

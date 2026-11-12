@@ -7,7 +7,7 @@
         <span v-if="isGenerating" class="flex items-center gap-1 text-[11px] text-cyan-400"><LoaderCircle :size="12" class="animate-spin" />生成中</span>
         <span v-else-if="images.length > 1" class="text-[11px] text-text-muted">{{ currentIndex + 1 }}/{{ images.length }}</span>
         <button
-          class="flex items-center gap-1 rounded-md border border-cyan-500/40 px-1.5 py-1 text-[11px] text-cyan-300 transition-colors hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:border-border-subtle disabled:text-text-muted disabled:hover:bg-transparent"
+          class="flex items-center gap-1 text-[11px] text-cyan-300 transition-colors hover:text-cyan-200 disabled:cursor-not-allowed disabled:text-text-muted"
           :disabled="!images.length"
           :title="images.length ? '打开单图调整：按 AI 要求重画，或在画布上贴纸 / 文字 / 水印' : '先生成一张图再编辑'"
           @click="$emit('edit-image')"

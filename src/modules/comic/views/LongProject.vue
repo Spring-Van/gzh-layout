@@ -270,6 +270,8 @@
 </template>
 
 <script setup lang="ts">
+/** 组件名：ComicLayout 内层 keep-alive 用它把项目页缓存起来（跳导出发布再返回不卸载）。 */
+defineOptions({ name: "ComicLongProject" });
 /**
  * 长篇项目主页面：侧栏章节树 + 资产库树；正文区「原文｜剧本｜分镜」三个页签。
  * 原文页签 = 原文编辑 + AI 原文分析；剧本页签 = 原文只读 + AI 漫画剧本；
@@ -790,6 +792,20 @@ function restoreLastSelection() {
   }
 }
 
+/**
+ * 从「导出发布」页返回时 URL 带 `?stage=draw`：直接落到分镜页签的绘图阶段，
+ * 不用再从页签下拉里切一次。读走即清，避免之后重进本页还被强制停在绘图。
+ */
+function consumeStageQuery() {
+  if (route.query.stage !== "draw") return;
+  assetLibraryOpen.value = false;
+  storyboardStage.value = "draw";
+  setActiveTab("storyboard");
+  const query = { ...route.query };
+  delete query.stage;
+  void router.replace({ path: route.path, query });
+}
+
 /** 重载提示词模板列表（子页签直接写库后回调，如分镜页一键新建画面描述模板）。 */
 async function reloadTemplates() {
   promptTemplates.value = await comicDb.getAllPromptTemplates();
@@ -813,6 +829,7 @@ onMounted(async () => {
     await sweepStaleProjectData();
     // 恢复上次选中的章节（关闭页签后重开、重启应用均生效）
     restoreLastSelection();
+    consumeStageQuery();
   } finally { loading.value = false; }
 });
 
@@ -826,6 +843,7 @@ onActivated(async () => {
   if (isDirty.value) await saveCurrentChapter(false);
   await loadProject();
   if (!selectedChapter.value && !assetLibraryOpen.value) restoreLastSelection();
+  consumeStageQuery();
   // 资产库视图数据可能被其他页面写库更新，触发一次刷新
   if (assetLibraryOpen.value) libraryRef.value?.refresh();
 });

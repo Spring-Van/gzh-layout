@@ -816,8 +816,8 @@ describe('文字换行（手动换行 + 超宽自动折行）', () => {
   })
 })
 
-describe('水印平铺', () => {
-  it('关闭平铺时按层出图，且忽略平铺间距', () => {
+describe('水印随机散落', () => {
+  it('关闭随机时按层出图', () => {
     const settings = withSettings((s) => {
       s.watermark.enabled = true
       s.watermark.layers[0].text = '©'
@@ -825,34 +825,66 @@ describe('水印平铺', () => {
     expect(watermarkLayers(settings.watermark, 1000, 1500)).toHaveLength(1)
   })
 
-  it('开启平铺后铺满整张，且数量有上限（防极端参数炸掉）', () => {
+  it('开启后数量等于设定个数，角度 / 字号 / 透明度都落在区间内', () => {
     const settings = withSettings((s) => {
       s.watermark.enabled = true
-      s.watermark.tile = true
-      s.watermark.layers[0].fontSizePct = 0.6
-      s.watermark.tileGapPct = 4
+      s.watermark.random.enabled = true
+      s.watermark.random.count = 12
+      s.watermark.random.angleMin = -30
+      s.watermark.random.angleMax = 20
+      s.watermark.random.fontSizeMinPct = 1.5
+      s.watermark.random.fontSizeMaxPct = 3
+      s.watermark.random.opacityMin = 0.2
+      s.watermark.random.opacityMax = 0.6
     })
-    const layers = watermarkLayers(settings.watermark, 2000, 3000)
-    expect(layers.length).toBeGreaterThan(10)
-    expect(layers.length).toBeLessThanOrEqual(600)
+    const layers = watermarkLayers(settings.watermark, 1000, 1500)
+    expect(layers).toHaveLength(12)
+    for (const layer of layers) {
+      expect(layer.rotation).toBeGreaterThanOrEqual(-30)
+      expect(layer.rotation).toBeLessThanOrEqual(20)
+      expect(layer.fontSize).toBeGreaterThanOrEqual(15)
+      expect(layer.fontSize).toBeLessThanOrEqual(30)
+      expect(layer.opacity).toBeGreaterThanOrEqual(0.2)
+      expect(layer.opacity).toBeLessThanOrEqual(0.6)
+      expect(layer.x).toBeGreaterThan(0)
+      expect(layer.x).toBeLessThan(1000)
+      expect(layer.y).toBeGreaterThan(0)
+      expect(layer.y).toBeLessThan(1500)
+    }
   })
 
-  it('平铺块支持手动换行（多行水印），步进按最宽最高的那块算', () => {
-    const single = withSettings((s) => {
+  it('同一 seed 结果一致，换 seed 换一批（预览与导出必须同口径）', () => {
+    const settings = withSettings((s) => {
       s.watermark.enabled = true
-      s.watermark.tile = true
-      s.watermark.layers[0].text = '©'
+      s.watermark.random.enabled = true
+      s.watermark.random.count = 10
     })
-    const multi = withSettings((s) => {
+    const first = watermarkLayers(settings.watermark, 800, 1200)
+    const again = watermarkLayers(settings.watermark, 800, 1200)
+    expect(again).toEqual(first)
+    settings.watermark.random.seed += 1
+    const next = watermarkLayers(settings.watermark, 800, 1200)
+    expect(next).toHaveLength(first.length)
+    expect(JSON.stringify(next)).not.toBe(JSON.stringify(first))
+  })
+
+  it('每页不同：同一页码稳定，不同页码换一批；关闭后每页一致', () => {
+    const settings = withSettings((s) => {
       s.watermark.enabled = true
-      s.watermark.tile = true
-      s.watermark.layers[0].text = '© 作者名\n请勿转载'
+      s.watermark.random.enabled = true
+      s.watermark.random.count = 8
+      s.watermark.random.perPage = true
     })
-    const singleLayers = watermarkLayers(single.watermark, 1000, 1500)
-    const multiLayers = watermarkLayers(multi.watermark, 1000, 1500)
-    expect(multiLayers[0].lines).toHaveLength(2)
-    // 多行块更高 → 纵向步进更大 → 铺得块数更少
-    expect(multiLayers.length).toBeLessThan(singleLayers.length)
+    const p1 = watermarkLayers(settings.watermark, 800, 1200, '第1页/共3页')
+    const p1Again = watermarkLayers(settings.watermark, 800, 1200, '第1页/共3页')
+    const p2 = watermarkLayers(settings.watermark, 800, 1200, '第2页/共3页')
+    expect(p1Again).toEqual(p1)
+    expect(JSON.stringify(p2)).not.toBe(JSON.stringify(p1))
+
+    settings.watermark.random.perPage = false
+    const same1 = watermarkLayers(settings.watermark, 800, 1200, '第1页/共3页')
+    const same2 = watermarkLayers(settings.watermark, 800, 1200, '第2页/共3页')
+    expect(same2).toEqual(same1)
   })
 
   it('文字为空时即使启用也不产出图层', () => {

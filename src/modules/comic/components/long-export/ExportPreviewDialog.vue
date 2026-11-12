@@ -75,15 +75,15 @@
                 />
 
                 <!--
-                  选中框（贴纸式）：四角等比缩放 + 顶部圆点旋转。
-                  框会跟着图层旋转，手柄随之转动 —— 和图片编辑器里拖贴纸的手感一致。
+                  选中框（贴纸式）：四角等比缩放 + 顶部手柄旋转。
+                  样式与单图调整「自由编辑」画布完全一致：浅蓝方框 + 空心方形手柄。
                 -->
                 <div v-if="hasActiveBox" class="xp-select" :style="activeSelStyle">
                   <span
                     v-for="handle in HANDLES"
                     :key="handle.id"
                     class="xp-handle"
-                    :style="{ left: `calc(${handle.x * 100}% - 3.5px)`, top: `calc(${handle.y * 100}% - 3.5px)`, cursor: handle.cursor }"
+                    :style="{ left: `calc(${handle.x * 100}% - var(--xp-handle-half))`, top: `calc(${handle.y * 100}% - var(--xp-handle-half))`, cursor: handle.cursor }"
                     @pointerdown.stop.prevent="startResize($event)"
                   />
                   <span class="xp-rot-stem" />
@@ -298,15 +298,6 @@
                   </p>
                 </div>
                 <div class="flex items-center justify-between">
-                  <ToggleSwitch v-model="settings.watermark.tile" label="平铺整张" />
-                  <span class="text-[10px] text-text-muted">{{ settings.watermark.tile ? '只用第 1 层的样式与位置无关' : '单条，可点选拖动' }}</span>
-                </div>
-                <div v-if="settings.watermark.tile" class="xp-slider">
-                  <span>间距</span>
-                  <input v-model.number="settings.watermark.tileGapPct" type="range" min="4" max="60" step="1" />
-                  <b>{{ settings.watermark.tileGapPct }}%</b>
-                </div>
-                <div class="flex items-center justify-between">
                   <ToggleSwitch v-model="settings.watermark.enabled" label="启用本次水印" />
                   <button class="text-[10px] text-cyan-600 hover:text-cyan-500 dark:text-cyan-400" @click="applyPreset('watermark', 'corner')">常用：角标</button>
                 </div>
@@ -352,6 +343,54 @@
                   点图上{{ focusLabel }}即可选中
                 </p>
                 <ExportTextStyleControls v-if="currentLayer" :layer="currentLayer" />
+
+                <!-- 随机散落：放在「启用本次水印」与全部样式参数之后 -->
+                <template v-if="focus === 'watermark'">
+                  <div class="flex items-center justify-between">
+                    <ToggleSwitch v-model="settings.watermark.random.enabled" label="随机散落" />
+                    <button
+                      class="rounded border border-cyan-500/50 bg-cyan-500/10 px-2 text-[10px] leading-[20px] text-cyan-600 transition-colors hover:bg-cyan-500/20 dark:text-cyan-300"
+                      title="换一个随机种子，重新散一批"
+                      @click="reseedWatermark"
+                    >
+                      重新随机
+                    </button>
+                  </div>
+                  <template v-if="settings.watermark.random.enabled">
+                    <div class="xp-slider">
+                      <span>个数</span>
+                      <input v-model.number="settings.watermark.random.count" type="range" min="2" max="40" step="1" />
+                      <b>{{ settings.watermark.random.count }}</b>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[10px] text-text-muted">
+                      <span class="w-[26px] shrink-0">角度</span>
+                      <input v-model.number="settings.watermark.random.angleMin" type="number" min="-180" max="180" step="1" class="xp-input xp-input-sm w-12 text-center" />
+                      <span>~</span>
+                      <input v-model.number="settings.watermark.random.angleMax" type="number" min="-180" max="180" step="1" class="xp-input xp-input-sm w-12 text-center" />
+                      <span class="text-[10px]">°</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[10px] text-text-muted">
+                      <span class="w-[26px] shrink-0">字号</span>
+                      <input v-model.number="settings.watermark.random.fontSizeMinPct" type="number" min="0.4" max="20" step="0.1" class="xp-input xp-input-sm w-12 text-center" />
+                      <span>~</span>
+                      <input v-model.number="settings.watermark.random.fontSizeMaxPct" type="number" min="0.4" max="20" step="0.1" class="xp-input xp-input-sm w-12 text-center" />
+                      <span class="text-[10px]">% 图宽</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-[10px] text-text-muted">
+                      <span class="w-[26px] shrink-0">透明</span>
+                      <input v-model.number="settings.watermark.random.opacityMin" type="number" min="0.02" max="1" step="0.05" class="xp-input xp-input-sm w-12 text-center" />
+                      <span>~</span>
+                      <input v-model.number="settings.watermark.random.opacityMax" type="number" min="0.02" max="1" step="0.05" class="xp-input xp-input-sm w-12 text-center" />
+                    </div>
+                    <div class="flex items-center justify-between">
+                      <ToggleSwitch v-model="settings.watermark.random.perPage" label="每页不同" />
+                      <span class="text-[10px] text-text-muted">同一页固定，翻页换一批</span>
+                    </div>
+                    <p class="text-[10px] leading-4 text-text-muted">
+                      用第 1 层的文字与样式，随机位置 / 角度 / 字号 / 透明度散满整张。
+                    </p>
+                  </template>
+                </template>
               </template>
             </div>
 
@@ -542,6 +581,19 @@ function addLayer() {
   selVisible.value = true
 }
 
+/**
+ * 重新随机：只换种子，散落结果由 `watermarkLayers` 按种子推导。
+ *
+ * 不在这里直接生成图层数组 —— 生成结果必须和真实导出共用同一个纯函数，
+ * 存一份具体坐标反而会出现「预览改了、导出没跟上」。
+ */
+function reseedWatermark() {
+  props.settings.watermark.random.seed = Math.floor(Math.random() * 2_000_000_000) + 1
+  props.settings.watermark.random.enabled = true
+  props.settings.watermark.enabled = true
+  deselect()
+}
+
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
@@ -605,6 +657,22 @@ const display = computed(() => {
 const scale = computed(() => (canvas.value.width ? display.value.w / canvas.value.width : 1))
 
 /**
+ * 选中框尺寸按预览缩放对齐自由编辑画布。
+ *
+ * fabric 的 13px 方角、1px 边框、40px 旋转柄都是「画布像素」，画布被 CSS 缩到预览尺寸时
+ * 它们会一起缩小。这里用同一个 `scale` 换算成屏幕像素，两边看起来才完全一致。
+ */
+const selMetrics = computed<Record<string, string>>(() => {
+  const s = scale.value || 1
+  return {
+    '--xp-handle': `${13 * s}px`,
+    '--xp-handle-half': `${6.5 * s}px`,
+    '--xp-line': `${Math.max(0.5, s)}px`,
+    '--xp-rot-offset': `${40 * s}px`,
+  }
+})
+
+/**
  * 画布上的图片层：只在「没走主进程渲染」时用 CSS 拼（渲染出来的图已经含背景与图片）。
  *
  * 描边用 `box-shadow: 0 0 0 Npx` 而不是 `border`：前者不占布局，图片矩形（left/top/宽高）
@@ -647,6 +715,7 @@ const imageSelStyle = computed(() => {
     width: `${box.width * s}px`,
     height: `${box.height * s}px`,
     transform: `translate(-50%, -50%) rotate(${layout.rotation}deg)`,
+    ...selMetrics.value,
   }
 })
 
@@ -789,8 +858,6 @@ interface LayerBox {
   kind: 'watermark' | 'pageNumber'
   index: number
   layer: LongExportTextLayer
-  /** 平铺水印：框是画布中心的虚拟框（只用于旋转/改字号，没有可平移的位置） */
-  tile: boolean
   /** 文字块（含底衬外扩）的中心 */
   centerX: number
   centerY: number
@@ -808,6 +875,9 @@ function layerBox(kind: 'watermark' | 'pageNumber', index: number): LayerBox | n
   if (!w || !h) return null
   const group = kind === 'watermark' ? props.settings.watermark : props.settings.pageNumber
   if (!group.enabled) return null
+  // 随机散落的位置由种子推导，参数区改的是模板层；
+  // 在画布上画出「模板位置」的框只会误导（散落副本根本不在那儿）
+  if (kind === 'watermark' && props.settings.watermark.random.enabled) return null
   const layer = group.layers[index]
   if (!layer) return null
   const text = kind === 'watermark' ? layer.text : pageText.value
@@ -815,29 +885,6 @@ function layerBox(kind: 'watermark' | 'pageNumber', index: number): LayerBox | n
   // 🔴 度量必须走 `resolveTextBlock`（含自动折行）：它也是导出 SVG 的口径。
   // 自己 split('\n') 量一遍的话，长文字折行后框会比字窄，第二行顶出框外。
   const res = resolveTextBlock(layer, text, w)
-
-  if (kind === 'watermark' && props.settings.watermark.tile) {
-    // 平铺只画第 1 层（其余层的文字与样式都不参与），所以也只有它可被选中
-    if (index > 0) return null
-    // 平铺是铺满整张的网格，没有「一个矩形」可以框住它 —— 给画布中心一个虚拟框：
-    // 拖圆点旋转（所有块一起转）、拖四角改字号都生效，平移没有意义（位置由网格决定）。
-    const width = Math.min(res.width, w * 0.5)
-    const height = Math.min(res.height, h * 0.4)
-    const box = rotatedBoxSize(width, height, layer.rotation)
-    return {
-      kind,
-      index,
-      layer,
-      tile: true,
-      centerX: w / 2,
-      centerY: h / 2,
-      width,
-      height,
-      boxWidth: box.width,
-      boxHeight: box.height,
-      rotation: layer.rotation,
-    }
-  }
 
   // 🔴 夹边与 SVG 用同一套盒子（`resolveTextGeometry`），框才可能既贴合又不露到画外
   const geo = resolveTextGeometry(
@@ -851,7 +898,6 @@ function layerBox(kind: 'watermark' | 'pageNumber', index: number): LayerBox | n
     kind,
     index,
     layer,
-    tile: false,
     centerX: geo.x,
     centerY: geo.y,
     width: res.width,
@@ -889,6 +935,7 @@ const selStyle = computed(() => {
     width: `${wN * s}px`,
     height: `${hN * s}px`,
     transform: `translate(-50%, -50%) rotate(${box.rotation}deg)`,
+    ...selMetrics.value,
   }
 })
 
@@ -939,9 +986,9 @@ const hintText = computed(() => {
   if (props.focus === 'image') {
     return props.settings.canvas.enabled ? '拖动移位 · 拖角缩放 · 圆点旋转' : '画布未启用：输出就是图片本身'
   }
-  if (props.focus === 'watermark' && props.settings.watermark.tile
-    && props.settings.watermark.enabled && (props.settings.watermark.layers[0]?.text.trim() ?? '')) {
-    return '平铺 · 拖圆点旋转 · 拖四角改字号'
+  if (props.focus === 'watermark' && props.settings.watermark.random.enabled
+    && props.settings.watermark.enabled) {
+    return '随机散落 · 右栏调份数 / 角度 / 字号 / 透明度'
   }
   if (selBox.value) return '拖动移位 · 拖角缩放 · 圆点旋转 · Delete 删层'
   // 框没出来要说清原因，否则用户会一直点、以为是坏了
@@ -1070,19 +1117,6 @@ function onPointerDown(event: PointerEvent) {
       break
     }
     if (hit) break
-  }
-
-  // 平铺水印铺满整张：没点中具体某一层时，点哪儿都算选中它。
-  // 之前平铺完全不响应点击（`layerBox` 直接返回 null），看起来就是「平铺之后什么都选不中」。
-  if (!hit && props.focus === 'watermark' && props.settings.watermark.tile && props.settings.watermark.enabled) {
-    const tileBox = layerBox('watermark', 0)
-    if (tileBox) {
-      layerIndex.watermark = 0
-      selVisible.value = true
-      tipText.value = ''
-      // 不进入 drag：平铺的位置由网格步进决定，平移没有意义（只留框上的旋转 / 缩放手柄）
-      return
-    }
   }
 
   // 文字优先于图片：水印压在图上时点它选中的是水印，不会误选图片
@@ -1311,9 +1345,7 @@ function onPointerMove(event: PointerEvent) {
   if (drag.mode === 'resize-text') {
     const dist = Math.hypot(point.x - drag.centerX, point.y - drag.centerY)
     const target = drag.startFontSizePct * (dist / drag.startDist)
-    // 平铺没有「框夹住」这回事（图案本来就铺满整张），字号上限直接放到最大
-    const tiled = props.focus === 'watermark' && props.settings.watermark.tile
-    const limit = tiled ? 20 : maxFontSizePct(drag.layer, drag.centerX, drag.centerY, drag.text)
+    const limit = maxFontSizePct(drag.layer, drag.centerX, drag.centerY, drag.text)
     // 字号吸整数（7% / 12%）：百分比参数靠拖很难停在整上，吸完再夹一次上限
     const next = clampNumber(snapToStep(Math.min(target, limit), 1, 0.28), 0.6, 20)
     drag.layer.fontSizePct = Number(next.toFixed(2))
@@ -1594,9 +1626,10 @@ html.dark .xp-chip.is-on {
   cursor: not-allowed;
 }
 
-/* ===== 画布上的选中框（贴纸式） =====
-   刻意做得轻：1px 半透明青色边框 + 7px 圆点手柄。
-   之前 1px 实色 + 10px 方块 + 投影太重，压在漫画页上抢戏。 */
+/* ===== 画布上的选中框（与自由编辑画布完全一致） =====
+   参考单图调整「自由编辑」左侧画布（fabric 默认选中框）：
+   浅蓝 rgb(178,204,255) 描边、13px 空心方形手柄、顶部 40px 处一个同样的方形旋转柄。
+   尺寸统一由 `selMetrics` 按预览缩放换算（fabric 的手柄是画布像素，画布缩小时一起缩）。 */
 .xp-select {
   position: absolute;
   pointer-events: none;
@@ -1605,41 +1638,39 @@ html.dark .xp-chip.is-on {
 .xp-select::after {
   content: '';
   position: absolute;
-  inset: 0;
-  border: 1px solid rgba(34, 211, 238, 0.6);
-  border-radius: 2px;
-  /* 浅色画面上也要看得出框，外圈一道极淡的暗描边 */
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.16);
+  inset: calc(-0.5 * var(--xp-line, 1px));
+  border: var(--xp-line, 1px) solid rgb(178, 204, 255);
+  border-radius: 0;
 }
 .xp-handle {
   position: absolute;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid rgba(6, 182, 212, 0.6);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.22);
+  width: var(--xp-handle, 13px);
+  height: var(--xp-handle, 13px);
+  box-sizing: border-box;
+  border-radius: 0;
+  background: transparent;
+  border: var(--xp-line, 1px) solid rgb(178, 204, 255);
   pointer-events: auto;
 }
 .xp-rot-stem {
   position: absolute;
   left: 50%;
-  top: -13px;
-  width: 1px;
-  height: 13px;
-  background: rgba(34, 211, 238, 0.45);
+  top: calc(-1 * var(--xp-rot-offset, 40px));
+  width: var(--xp-line, 1px);
+  height: var(--xp-rot-offset, 40px);
+  background: rgb(178, 204, 255);
 }
 .xp-rot {
   position: absolute;
   left: 50%;
-  top: -22px;
-  width: 9px;
-  height: 9px;
-  margin-left: -4.5px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(6, 182, 212, 0.6);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.22);
+  top: calc(-1 * (var(--xp-rot-offset, 40px) + var(--xp-handle-half, 6.5px)));
+  width: var(--xp-handle, 13px);
+  height: var(--xp-handle, 13px);
+  margin-left: calc(-1 * var(--xp-handle-half, 6.5px));
+  box-sizing: border-box;
+  border-radius: 0;
+  background: transparent;
+  border: var(--xp-line, 1px) solid rgb(178, 204, 255);
   pointer-events: auto;
   cursor: grab;
 }

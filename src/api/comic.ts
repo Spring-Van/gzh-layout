@@ -150,6 +150,8 @@ export const comicLongExport = {
     current?: string
     error?: string
   }) => void): (() => void) => getComicApi().onLongExportProgress(callback),
+  /** 本机已安装字体族名（水印 / 页码字体下拉） */
+  listFonts: (): Promise<string[]> => getComicApi().listFonts(),
 };
 
 /** 远端图片取字节（主进程下载，绕开渲染进程的 CORS 限制） */

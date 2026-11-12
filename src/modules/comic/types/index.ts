@@ -675,7 +675,10 @@ export interface LongExportTextLayer extends LongExportPosition {
   id: string
   /** 水印文案（页码层忽略它，页码文字来自模板） */
   text: string
-  /** 字体 id，见 `EXPORT_FONT_OPTIONS` */
+  /**
+   * 字体：预设字体 id（见 `EXPORT_FONT_OPTIONS`），或 `custom:字体名` 形式的自定义字体。
+   * 自定义字体不做嵌入，预览与导出都依赖本机已安装的同名字体。
+   */
   fontFamily: string
   /** 字号 = 图宽 × 该百分比（图宽 1000px 时 3.2 ≈ 32px） */
   fontSizePct: number
@@ -712,14 +715,32 @@ export interface LongExportTextLayer extends LongExportPosition {
 
 export interface LongExportWatermark {
   enabled: boolean
-  /** 平铺满整张（忽略位置，只用第一层的文字与样式） */
-  tile: boolean
-  /** 平铺间距 = 图宽 × 该百分比 */
-  tileGapPct: number
-  /** 隔行错开半格，斜排更自然 */
-  tileStagger: boolean
-  /** 文字层，至少一层；可复制多份 */
+  /**
+   * 随机散落：只取第一层有字的图层做模板，按这些参数复制一批、随机位置/角度/字号/透明度。
+   * 结果由 `seed` 纯函数推导 —— 种子不变，预览与真实导出完全一致；点「重新随机」只换种子。
+   */
+  random: LongExportWatermarkRandom
+  /** 文字层，至少一层；可复制多份（随机散落模式下它是模板层） */
   layers: LongExportTextLayer[]
+}
+
+export interface LongExportWatermarkRandom {
+  enabled: boolean
+  /** 散落份数 */
+  count: number
+  /** 旋转角度区间（度，顺时针为正） */
+  angleMin: number
+  angleMax: number
+  /** 字号区间（% 图宽） */
+  fontSizeMinPct: number
+  fontSizeMaxPct: number
+  /** 不透明度区间 0.02~1 */
+  opacityMin: number
+  opacityMax: number
+  /** 每页换一批：同一页内位置固定（预览/导出同一页一致），翻页时按页码换种子 */
+  perPage: boolean
+  /** 随机种子：换一个就换一批散落结果 */
+  seed: number
 }
 
 export interface LongExportPageNumber {

@@ -485,51 +485,39 @@
                         placeholder="文字内容"
                         @input="applySelected({ text: ($event.target as HTMLTextAreaElement).value })"
                       />
-                      <div class="mt-1.5 flex items-center gap-2">
-                        <span class="w-10 shrink-0 text-[10px] text-text-muted">字号</span>
-                        <input
-                          :value="selected.fontSize"
-                          type="number"
-                          min="8"
-                          max="400"
-                          class="w-16 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-text-primary focus:border-cyan-500/50 focus:outline-none"
-                          @input="applySelected({ fontSize: Number(($event.target as HTMLInputElement).value) || 12 })"
-                        />
-                        <span class="ml-auto shrink-0 text-[10px] text-text-muted">颜色</span>
-                        <input
-                          :value="selected.fill"
-                          type="color"
-                          class="h-6 w-8 cursor-pointer rounded border border-border-subtle bg-transparent p-0"
-                          @input="applySelected({ fill: ($event.target as HTMLInputElement).value })"
-                        />
+                      <!-- 文字参数与水印弹窗同源：字体 / 字号 / 文字 / 描边 / 阴影 / 背景 / 位置 -->
+                      <div class="mt-2">
+                        <ExportTextStyleControls :layer="textStyle" simple-bg />
                       </div>
                     </template>
-                    <div class="mt-1.5 flex items-center gap-2">
-                      <span class="w-10 shrink-0 text-[10px] text-text-muted">透明度</span>
-                      <input
-                        :value="selected.opacity"
-                        type="range"
-                        min="0.1"
-                        max="1"
-                        step="0.05"
-                        class="h-1 flex-1 accent-cyan-500"
-                        @input="applySelected({ opacity: Number(($event.target as HTMLInputElement).value) })"
-                      />
-                      <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.opacity * 100) }}%</span>
-                    </div>
-                    <div class="mt-1.5 flex items-center gap-2">
-                      <span class="w-10 shrink-0 text-[10px] text-text-muted">旋转</span>
-                      <input
-                        :value="selected.angle"
-                        type="range"
-                        min="-180"
-                        max="180"
-                        step="5"
-                        class="h-1 flex-1 accent-cyan-500"
-                        @input="applySelected({ angle: Number(($event.target as HTMLInputElement).value) })"
-                      />
-                      <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.angle) }}°</span>
-                    </div>
+                    <template v-else>
+                      <div class="mt-1.5 flex items-center gap-2">
+                        <span class="w-10 shrink-0 text-[10px] text-text-muted">透明度</span>
+                        <input
+                          :value="selected.opacity"
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          class="h-1 flex-1 accent-cyan-500"
+                          @input="applySelected({ opacity: Number(($event.target as HTMLInputElement).value) })"
+                        />
+                        <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.opacity * 100) }}%</span>
+                      </div>
+                      <div class="mt-1.5 flex items-center gap-2">
+                        <span class="w-10 shrink-0 text-[10px] text-text-muted">旋转</span>
+                        <input
+                          :value="selected.angle"
+                          type="range"
+                          min="-180"
+                          max="180"
+                          step="5"
+                          class="h-1 flex-1 accent-cyan-500"
+                          @input="applySelected({ angle: Number(($event.target as HTMLInputElement).value) })"
+                        />
+                        <span class="w-9 shrink-0 text-right text-[10px] text-text-muted">{{ Math.round(selected.angle) }}°</span>
+                      </div>
+                    </template>
                     <!-- 层级：四个方向都给出（只有「上移/下移」时，画布上只有一个元素就完全没反应，
                          很容易被当成功能坏了）。用文字而不是图标 —— 上箭头/下箭头指「层级」并不直观。 -->
                     <div class="mt-2 grid grid-cols-4 gap-1">
@@ -695,6 +683,17 @@ import ImagePager from '@comic/components/panel-gen/ImagePager.vue'
 import PanelAnnotateCanvas from '@comic/components/panel-gen/PanelAnnotateCanvas.vue'
 import AnnotateToolbar from '@comic/components/panel-gen/AnnotateToolbar.vue'
 import EditToolbar, { type EditToolId } from '@comic/components/panel-gen/EditToolbar.vue'
+import ExportTextStyleControls from '@comic/components/long-export/ExportTextStyleControls.vue'
+import { applyCanvasSelectionStyle } from '@comic/utils/canvasSelectionStyle'
+import {
+  applyLayerToTextObject,
+  bakeTextScale,
+  resolveAnchorCenter,
+  styleFromTextObject,
+  type ShadowCtor,
+  type TextObjectLike,
+} from '@comic/utils/freeTextStyle'
+import { defaultTextLayer } from '@comic/utils/longExport'
 import {
   STICKER_LIBRARY_KEY,
   STICKER_LIBRARY_LIMIT,
@@ -716,7 +715,7 @@ import {
 } from '@comic/utils/panelAnnotation'
 import { toFastDisplayImageUrl } from '@/shared/image/imageUrl'
 import { useToast } from '@comic/composables/useToast'
-import type { LongProjectPanelArtwork, LongProjectStoryboardPanel } from '@comic/types'
+import type { LongExportTextLayer, LongProjectPanelArtwork, LongProjectStoryboardPanel } from '@comic/types'
 
 const props = defineProps<{
   visible: boolean
@@ -1217,6 +1216,30 @@ const hasSelection = ref(false)
 const selected = reactive({ text: '', fontSize: 0, fill: '#ffffff', opacity: 1, angle: 0, isText: false })
 
 /**
+ * 文字参数面板：字段与导出水印图层同构，右栏直接复用 `ExportTextStyleControls`。
+ *
+ * 它只是画布选中文字的**镜像**：选中时从 fabric 反推，面板改动再写回 fabric。
+ * `textStyleObject` 记住当前镜像的是哪个对象 —— 换对象才把位置模式重置为 free，
+ * 同一对象内调样式不会把用户选的九宫格吸附清掉。
+ */
+const textStyle = reactive<LongExportTextLayer>(defaultTextLayer({ id: 'free-text' }))
+let textStyleObject: TextObjectLike | null = null
+/** 画布 → 面板的回写期间屏蔽 watcher，避免刚读出来的值又被写回去（并触发 dirty）。 */
+let suppressTextApply = false
+/** fabric 对象 → 稳定图层 id：`ExportTextStyleControls` 靠 id 变化重置字体手动输入态。 */
+const textLayerIds = new WeakMap<object, string>()
+let textLayerSeed = 0
+function textLayerIdOf(object: object): string {
+  let id = textLayerIds.get(object)
+  if (!id) {
+    textLayerSeed += 1
+    id = `free-text-${textLayerSeed}`
+    textLayerIds.set(object, id)
+  }
+  return id
+}
+
+/**
  * 右栏显示哪块：左侧工具条点出来的面板。
  * - `sticker`：素材面板，点工具切换开合
  * - `object`：选中了画布上的元素（刚加的文字、或点图上任意对象），显示它的属性
@@ -1332,6 +1355,7 @@ async function initCanvas(src: string) {
     bgImage = image
     canvas.discardActiveObject()
     hasSelection.value = false
+    textStyleObject = null
     // 换了底图 = 换了画布内容：右栏那块「选中元素」已经没有对象可指
     if (editPanel.value === 'object') editPanel.value = 'none'
     canvas.requestRenderAll()
@@ -1423,9 +1447,34 @@ function bindCanvasEvents() {
   canvas.on('selection:updated', onSelect)
   canvas.on('selection:cleared', () => {
     hasSelection.value = false
+    textStyleObject = null
     if (editPanel.value === 'object') editPanel.value = 'none'
   })
-  canvas.on('object:modified', () => { markDirty() })
+  // 统一选中框样式：撤销恢复走 loadFromJSON，对象是重新 add 进来的，也在这里补样式
+  canvas.on('object:added', (event) => {
+    const object = event.target
+    if (object) applyCanvasSelectionStyle(object)
+  })
+  canvas.on('object:modified', () => {
+    const target = canvas?.getActiveObject()
+    if (target && isTextObject(target)) {
+      // 拖四角缩放 → 烘焙进字号，和导出水印「拖角改字号」同一套手感
+      bakeTextScale(target as unknown as TextObjectLike)
+      suppressTextApply = true
+      textStyle.mode = 'free'
+      suppressTextApply = false
+      canvas?.requestRenderAll()
+      syncSelection()
+    } else {
+      syncSelection()
+    }
+    markDirty()
+  })
+  // 双击改字后文字框会变宽：同步面板里的文字内容
+  canvas.on('text:editing:exited', () => {
+    syncSelection()
+    markDirty()
+  })
 }
 
 function markDirty() {
@@ -1464,6 +1513,7 @@ async function restoreHistory(index: number) {
     canvas.requestRenderAll()
     historyIndex.value = index
     hasSelection.value = false
+    textStyleObject = null
     // 撤销后画布上的选中已经没了，"选中元素"面板会剩一块空壳
     if (editPanel.value === 'object') editPanel.value = 'none'
     dirty.value = true
@@ -1482,9 +1532,34 @@ function redo() {
   void restoreHistory(historyIndex.value + 1)
 }
 
+/** 是不是单个可编辑文字对象（多选 ActiveSelection 没有 `text` 字段，直接排除）。 */
+function isTextObject(object: FabricObjectType): boolean {
+  return typeof (object as unknown as { text?: unknown }).text === 'string'
+}
+
+/**
+ * 画布上的文字 → 右栏参数面板。
+ *
+ * 换对象时把位置模式重置为 free（对象本来就在画布上拖放着）；
+ * 同一个对象内只在画布改了几何后回读，不动用户当前所在的参数 tab。
+ */
+function syncTextStyle(object: TextObjectLike) {
+  const sameObject = textStyleObject === object
+  const next = styleFromTextObject(object, canvasSize.width, textStyle)
+  suppressTextApply = true
+  if (!sameObject) next.mode = 'free'
+  Object.assign(textStyle, next, { id: textLayerIdOf(object) })
+  suppressTextApply = false
+  textStyleObject = object
+}
+
 function syncSelection() {
   const object = canvas?.getActiveObject() as (FabricObjectType & { text?: string; fontSize?: number; fill?: unknown }) | undefined
-  if (!object) { hasSelection.value = false; return }
+  if (!object) {
+    hasSelection.value = false
+    textStyleObject = null
+    return
+  }
   hasSelection.value = true
   selected.isText = typeof object.text === 'string'
   selected.text = selected.isText ? (object.text ?? '') : ''
@@ -1492,6 +1567,8 @@ function syncSelection() {
   selected.fill = typeof object.fill === 'string' ? object.fill : '#ffffff'
   selected.opacity = Number(object.opacity ?? 1)
   selected.angle = Math.round(Number(object.angle ?? 0))
+  if (selected.isText) syncTextStyle(object as unknown as TextObjectLike)
+  else textStyleObject = null
 }
 
 function applySelected(patch: Record<string, unknown>) {
@@ -1502,12 +1579,54 @@ function applySelected(patch: Record<string, unknown>) {
   markDirty()
   if ('text' in patch) {
     selected.text = String(patch.text ?? '')
+    // 顶部输入框只改文字内容：同步到镜像，watcher 不回写 text（编辑时光标会跳）
+    suppressTextApply = true
+    textStyle.text = selected.text
+    suppressTextApply = false
   }
   if ('fontSize' in patch) selected.fontSize = Number(patch.fontSize ?? 0)
   if ('fill' in patch) selected.fill = String(patch.fill ?? '#ffffff')
   if ('opacity' in patch) selected.opacity = Number(patch.opacity ?? 1)
   if ('angle' in patch) selected.angle = Number(patch.angle ?? 0)
 }
+
+/** 九宫格吸附：把文字中心挪到对应格子（边距按画布宽高的百分比） */
+function positionByAnchor(object: TextObjectLike) {
+  const rect = object.getBoundingRect()
+  const center = resolveAnchorCenter(
+    textStyle,
+    { w: canvasSize.width, h: canvasSize.height },
+    { w: rect.width, h: rect.height },
+  )
+  const currentX = rect.left + rect.width / 2
+  const currentY = rect.top + rect.height / 2
+  object.set({
+    left: (object.left ?? 0) + (center.x - currentX),
+    top: (object.top ?? 0) + (center.y - currentY),
+  })
+  object.setCoords()
+}
+
+/**
+ * 面板 → 画布。
+ *
+ * 用 sync watcher：`ExportTextStyleControls` 是直接改 `props.layer` 的字段，
+ * 没有 emit；异步 flush 会让滑杆拖动时的画面明显滞后。
+ */
+watch(textStyle, () => {
+  if (suppressTextApply || !textStyleObject || !canvas) return
+  const object = textStyleObject
+  void (async () => {
+    const { Shadow } = await loadFabric()
+    // 等模块加载期间用户可能已经选了别的元素：别把新参数写到旧对象上
+    if (textStyleObject !== object) return
+    // 面板连续改动时只让最后一轮落地（每轮都基于最新的 textStyle）
+    applyLayerToTextObject(textStyle, object, canvasSize.width, Shadow as unknown as ShadowCtor)
+    if (textStyle.mode === 'anchor') positionByAnchor(object)
+    canvas?.requestRenderAll()
+    markDirty()
+  })()
+}, { deep: true, flush: 'sync' })
 
 /**
  * 把对象放到画布上并选中。

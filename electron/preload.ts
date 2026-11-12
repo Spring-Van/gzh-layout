@@ -130,6 +130,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     downloadBatch: (request: any) => ipcRenderer.invoke('comic:downloadBatch', request),
     longExportPreview: (request: any) => ipcRenderer.invoke('comic:longExportPreview', request),
     longExportStart: (request: any) => ipcRenderer.invoke('comic:longExportStart', request),
+    /** 本机已安装字体族名（水印 / 页码字体下拉） */
+    listFonts: () => ipcRenderer.invoke('comic:listFonts'),
     onLongExportProgress: (callback: (progress: any) => void) => {
       const listener = (_event: any, payload: any) => callback(payload)
       ipcRenderer.on('comic:longExportProgress', listener)

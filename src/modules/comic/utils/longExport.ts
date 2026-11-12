@@ -21,6 +21,7 @@ import type {
   LongExportTextLayer,
   LongExportTexture,
   LongExportWatermark,
+  LongExportWatermarkRandom,
 } from '../types'
 
 /**
@@ -39,6 +40,7 @@ export type {
   LongExportTextLayer,
   LongExportTexture,
   LongExportWatermark,
+  LongExportWatermarkRandom,
 } from '../types'
 
 /** 行高（相对字号） */
@@ -145,15 +147,45 @@ export const EXPORT_FONT_OPTIONS: ExportFontOption[] = [
     advances: { full: 1, ascii: 0.5, symbol: 0.92, bold: 1 },
   },
   {
+    id: 'yuanti',
+    label: '圆体',
+    stack: '"Yuanti SC","YouYuan","Microsoft YaHei",sans-serif',
+    advances: { full: 1, ascii: 0.55, symbol: 0.86, bold: 1.03 },
+  },
+  {
+    id: 'smiley',
+    label: '得意黑',
+    stack: '"Smiley Sans","Source Han Sans SC","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif',
+    advances: { full: 1, ascii: 0.52, symbol: 0.8, bold: 1 },
+  },
+  {
+    id: 'sourcehan',
+    label: '思源黑体',
+    stack: '"Source Han Sans SC","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif',
+    advances: { full: 1, ascii: 0.55, symbol: 0.8, bold: 1.03 },
+  },
+  {
     id: 'songti',
     label: '宋体',
     stack: '"SimSun","Songti SC","Noto Serif SC",serif',
     advances: { full: 1, ascii: 0.5, symbol: 0.8, bold: 1.04 },
   },
   {
+    id: 'notoserif',
+    label: '思源宋体',
+    stack: '"Source Han Serif SC","Noto Serif SC","Songti SC","SimSun",serif',
+    advances: { full: 1, ascii: 0.55, symbol: 0.8, bold: 1.06 },
+  },
+  {
     id: 'kaiti',
     label: '楷体',
     stack: '"KaiTi","Kaiti SC","STKaiti",serif',
+    advances: { full: 1, ascii: 0.5, symbol: 0.9, bold: 1 },
+  },
+  {
+    id: 'xingkai',
+    label: '行楷',
+    stack: '"Xingkai SC","STXingkai","Hanzipen SC","KaiTi",cursive',
     advances: { full: 1, ascii: 0.5, symbol: 0.9, bold: 1 },
   },
   {
@@ -175,6 +207,55 @@ export const EXPORT_FONT_OPTIONS: ExportFontOption[] = [
     advances: { full: 1, ascii: 0.55, symbol: 0.63, bold: 1 },
   },
 ]
+
+/**
+ * 自定义字体 id 前缀，例如 `custom:霞鹜文楷`。
+ *
+ * 存的是**本机字体名**，不做任何下载：预览由 Chromium 解析，
+ * 最终成图由主进程的 sharp 解析，两边都只认系统已安装的字体。
+ */
+export const EXPORT_CUSTOM_FONT_PREFIX = 'custom:'
+
+/**
+ * 自定义字体的通用字宽估算。
+ *
+ * 任意字体都可能被填进来，拿不到实测表，只能按常见中文黑体/圆体的比例给一组温和估值。
+ * 宁可估宽一点（框略松），也不能估窄 —— 估窄会让文字顶出底衬和选中框。
+ */
+const GENERIC_FONT_ADVANCES: ExportFontAdvances = { full: 1, ascii: 0.55, symbol: 0.82, bold: 1.04 }
+
+/**
+ * 字体名净化。
+ *
+ * SVG 的 `font-family` 用单引号包属性，名字里一旦出现引号 / 尖括号 / `&` / 反斜杠，
+ * 属性会被提前截断，导出的整段 SVG 直接失效。顺带压掉连续空白并限长。
+ */
+export function sanitizeFontFamilyName(raw: string): string {
+  return raw.replace(/["'<>&\\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 48)
+}
+
+/** 字体名 → 自定义字体 id（空名返回空串） */
+export function customFontId(name: string): string {
+  const clean = sanitizeFontFamilyName(name)
+  return clean ? `${EXPORT_CUSTOM_FONT_PREFIX}${clean}` : ''
+}
+
+/** 自定义字体 id → 字体名（不是自定义字体时返回空串） */
+export function customFontName(id?: string): string {
+  if (!id?.startsWith(EXPORT_CUSTOM_FONT_PREFIX)) return ''
+  return sanitizeFontFamilyName(id.slice(EXPORT_CUSTOM_FONT_PREFIX.length))
+}
+
+/** 自定义字体 → 渲染项。后面挂系统兜底：只带拉丁字形的字体遇到汉字时不会掉成方框 */
+function customFontOption(name: string): ExportFontOption {
+  const clean = sanitizeFontFamilyName(name)
+  return {
+    id: `${EXPORT_CUSTOM_FONT_PREFIX}${clean}`,
+    label: clean,
+    stack: `"${clean}","Microsoft YaHei","PingFang SC",sans-serif`,
+    advances: GENERIC_FONT_ADVANCES,
+  }
+}
 
 /** 默认字体栈（等于第一项，留给老代码 / 单测直接用） */
 export const EXPORT_FONT_STACK = EXPORT_FONT_OPTIONS[0].stack
@@ -421,6 +502,8 @@ export function snapImageOffset(
 }
 
 export function fontOption(id?: string): ExportFontOption {
+  const custom = customFontName(id)
+  if (custom) return customFontOption(custom)
   return EXPORT_FONT_OPTIONS.find((item) => item.id === id) ?? EXPORT_FONT_OPTIONS[0]
 }
 
@@ -643,9 +726,18 @@ export function defaultLongExportSettings(): LongExportSettings {
     },
     watermark: {
       enabled: false,
-      tile: false,
-      tileGapPct: 18,
-      tileStagger: true,
+      random: {
+        enabled: false,
+        count: 12,
+        angleMin: -24,
+        angleMax: 24,
+        fontSizeMinPct: 1.4,
+        fontSizeMaxPct: 3.4,
+        opacityMin: 0.12,
+        opacityMax: 0.4,
+        perPage: true,
+        seed: 1,
+      },
       layers: [
         defaultTextLayer({
           text: '© 作者名',
@@ -767,6 +859,29 @@ function normalizeLayers(raw: unknown, legacyRoot: Record<string, unknown>, fall
   return [legacyLayer(legacyRoot, fallback)]
 }
 
+/** 随机散落参数：区间反了就交换，越界夹回，种子取正整数 */
+function normalizeWatermarkRandom(raw: unknown, fallback: LongExportWatermarkRandom): LongExportWatermarkRandom {
+  const input = (raw ?? {}) as Partial<LongExportWatermarkRandom>
+  const angleA = num(input.angleMin, -180, 180, fallback.angleMin)
+  const angleB = num(input.angleMax, -180, 180, fallback.angleMax)
+  const sizeA = num(input.fontSizeMinPct, 0.4, 20, fallback.fontSizeMinPct)
+  const sizeB = num(input.fontSizeMaxPct, 0.4, 20, fallback.fontSizeMaxPct)
+  const alphaA = num(input.opacityMin, 0.02, 1, fallback.opacityMin)
+  const alphaB = num(input.opacityMax, 0.02, 1, fallback.opacityMax)
+  return {
+    enabled: bool(input.enabled, fallback.enabled),
+    count: Math.round(num(input.count, 1, 60, fallback.count)),
+    angleMin: Math.min(angleA, angleB),
+    angleMax: Math.max(angleA, angleB),
+    fontSizeMinPct: Math.min(sizeA, sizeB),
+    fontSizeMaxPct: Math.max(sizeA, sizeB),
+    opacityMin: Math.min(alphaA, alphaB),
+    opacityMax: Math.max(alphaA, alphaB),
+    perPage: bool(input.perPage, fallback.perPage),
+    seed: Math.round(num(input.seed, 1, 2_147_483_647, fallback.seed)),
+  }
+}
+
 /**
  * 把库里读出来的（可能是旧版本 / 手改坏的）设置补齐成合法值。
  * 缺字段一律补默认、越界一律夹回 —— 导出页任何一处输入都不该让主进程崩掉。
@@ -804,9 +919,7 @@ export function normalizeLongExportSettings(input?: Partial<LongExportSettings> 
     },
     watermark: {
       enabled: bool(wm.enabled, base.watermark.enabled),
-      tile: bool(wm.tile, base.watermark.tile),
-      tileGapPct: num(wm.tileGapPct, 4, 60, base.watermark.tileGapPct),
-      tileStagger: bool(wm.tileStagger, base.watermark.tileStagger),
+      random: normalizeWatermarkRandom(wm.random, base.watermark.random),
       layers: normalizeLayers(wm.layers, wm, base.watermark.layers[0]),
     },
     pageNumber: {
@@ -1257,72 +1370,96 @@ function layerToOverlay(
   }
 }
 
-/** 水印 → 图层（平铺时按第一层的文字与样式铺满整张） */
-export function watermarkLayers(wm: LongExportWatermark, width: number, height: number): OverlayTextLayer[] {
+/**
+ * 水印 → 图层（普通模式一层一条；随机散落模式按种子生成一批）。
+ *
+ * `pageKey` 是当前页的页码文案（预览传当前页，导出传每页各自的文本）：
+ * 开了「每页随机」时用它混出新种子，同一页反复渲染仍是同一批位置。
+ */
+export function watermarkLayers(
+  wm: LongExportWatermark,
+  width: number,
+  height: number,
+  pageKey = '',
+): OverlayTextLayer[] {
   if (!wm.enabled) return []
-  const first = wm.layers[0]
-  if (!first) return []
-  if (!wm.tile) {
-    return wm.layers
-      .filter((layer) => layer.text.trim())
-      .map((layer) => layerToOverlay(layer, layer.text, width, height))
+  const layers = wm.layers.filter((layer) => layer.text.trim())
+  if (!wm.random.enabled) {
+    return layers.map((layer) => layerToOverlay(layer, layer.text, width, height))
   }
+  // 随机散落只用第 1 个有字的层当模板：位置/角度/字号/透明度都由参数重新摇
+  const template = layers[0]
+  if (!template) return []
+  const seed = wm.random.perPage ? mixSeed(wm.random.seed, pageKey) : wm.random.seed
+  return scatterWatermarkLayers(template, wm.random, width, height, seed)
+}
 
-  const text = first.text.trim()
-  if (!text) return []
-  const fontSize = clamp(first.fontSizePct, 0.2, 40) / 100 * width
-  const font = fontOption(first.fontFamily)
-  // 平铺块**不自动折行**（格子是固定步进的，折行会撑乱网格），但手动 `\n` 要生效
-  const lines = toLines(text)
-  const block = measureTextBlock(lines, fontSize, first.bold, font)
-  const gap = Math.max(fontSize * 1.2, clamp(wm.tileGapPct, 2, 90) / 100 * width)
-  const stepX = Math.max(fontSize * 2, block.width + gap)
-  const stepY = Math.max(fontSize * 2, block.height + gap * 0.7)
-  const cols = Math.ceil(width / stepX) + 2
-  const rows = Math.ceil(height / stepY) + 2
-  const shadow = first.shadowEnabled
-    ? {
-      color: first.shadowColor,
-      opacity: first.shadowOpacity,
-      offset: first.shadowOffsetPct * fontSize,
-      blur: first.shadowBlurPct * fontSize,
-    }
-    : null
-  const stroke = first.strokeEnabled && first.strokeWidthPct > 0
-    ? { color: first.strokeColor, opacity: first.strokeOpacity, width: first.strokeWidthPct * fontSize }
-    : null
-  const background = first.bgEnabled
-    ? {
-      color: first.bgColor,
-      opacity: first.bgOpacity,
-      padding: first.bgPaddingPct * fontSize,
-      radius: first.bgRadiusPct * fontSize,
-    }
-    : null
+/** 把页码文本混进种子：同一页固定、不同页不同（FNV-1a 哈希，跨机器一致） */
+function mixSeed(seed: number, pageKey: string): number {
+  let hash = 2166136261
+  for (let i = 0; i < pageKey.length; i += 1) {
+    hash ^= pageKey.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (((seed * 31) ^ hash) >>> 0) || 1
+}
+
+/** 在一段区间里按 0~1 的比例取值（min/max 已保证顺序） */
+function lerpRange(min: number, max: number, t: number): number {
+  return min + (max - min) * t
+}
+
+/**
+ * 随机散落：把模板层复制 `count` 份，位置按「网格 + 抖动」铺开。
+ *
+ * 用网格抖动而不是纯随机：纯随机会扎堆、留大片空白，看着不像水印而像误操作。
+ * 每个格子内再随机偏移，仍然不规则，但整张图分布均匀。
+ *
+ * 🔴 必须纯函数：预览与真实导出各调一次，`seed` 相同就必须算出同一批坐标，
+ * 否则「预览里在这、导出后跑到那」。
+ */
+export function scatterWatermarkLayers(
+  template: LongExportTextLayer,
+  random: LongExportWatermarkRandom,
+  width: number,
+  height: number,
+  seed = random.seed,
+): OverlayTextLayer[] {
+  const text = template.text.trim()
+  if (!text || width <= 0 || height <= 0) return []
+
+  const count = Math.round(clamp(random.count, 1, 60))
+  const rng = createRandom(Math.max(1, Math.round(seed)))
+  // 格子按画布比例排：竖图列少行多，横图反过来
+  const cols = Math.max(1, Math.ceil(Math.sqrt(count * Math.max(0.2, width / height))))
+  const rows = Math.ceil(count / cols)
+
+  const angleMin = Math.min(random.angleMin, random.angleMax)
+  const angleMax = Math.max(random.angleMin, random.angleMax)
+  const sizeMin = Math.min(random.fontSizeMinPct, random.fontSizeMaxPct)
+  const sizeMax = Math.max(random.fontSizeMinPct, random.fontSizeMaxPct)
+  const alphaMin = Math.min(random.opacityMin, random.opacityMax)
+  const alphaMax = Math.max(random.opacityMin, random.opacityMax)
 
   const layers: OverlayTextLayer[] = []
-  // 上限只是防御：极端参数（字号 0.6%、间距 4%）会算出上万块，SVG 会大到没法栅格化
-  const maxLayers = 600
-  for (let row = 0; row < rows && layers.length < maxLayers; row += 1) {
-    for (let col = 0; col < cols && layers.length < maxLayers; col += 1) {
-      const offsetX = wm.tileStagger && row % 2 === 1 ? stepX / 2 : 0
-      layers.push({
-        lines,
-        fontSize,
-        bold: first.bold,
-        fontStack: font.stack,
-        fontId: font.id,
-        x: col * stepX - stepX / 2 + offsetX,
-        y: row * stepY - stepY / 2,
-        align: 'center',
-        rotation: first.rotation,
-        color: first.color,
-        opacity: first.opacity,
-        stroke,
-        shadow,
-        background,
-      })
+  for (let i = 0; i < count; i += 1) {
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    // 格子内抖到 0.15~0.85：既不贴格线，也不会越过格子去挤邻居
+    const cx = (col + 0.15 + rng() * 0.7) / cols
+    const cy = (row + 0.15 + rng() * 0.7) / rows
+    const jittered: LongExportTextLayer = {
+      ...template,
+      id: `${template.id}-r${i}`,
+      mode: 'free',
+      // 留 4% 安全边：散落也要保证字不贴着画布边
+      freeX: 0.04 + cx * 0.92,
+      freeY: 0.04 + cy * 0.92,
+      rotation: lerpRange(angleMin, angleMax, rng()),
+      fontSizePct: lerpRange(sizeMin, sizeMax, rng()),
+      opacity: lerpRange(alphaMin, alphaMax, rng()),
     }
+    layers.push(layerToOverlay(jittered, text, width, height))
   }
   return layers
 }
@@ -1449,7 +1586,7 @@ export function buildExportOverlaySvg(
   pageText: string,
 ): string {
   const layers = [
-    ...watermarkLayers(settings.watermark, size.width, size.height),
+    ...watermarkLayers(settings.watermark, size.width, size.height, pageText),
     ...pageNumberLayers(settings.pageNumber, pageText, size.width, size.height),
   ]
   if (!layers.length) return ''
@@ -1642,8 +1779,10 @@ export function summarizeExportSettings(settings: LongExportSettings): string[] 
   if (wm.enabled && wm.layers.length) {
     const first = wm.layers[0]
     const text = first?.text?.trim() || '（空）'
-    const extra = wm.layers.length > 1 ? ` ×${wm.layers.length}` : ''
-    parts.push(wm.tile ? `平铺水印「${text}」${extra}` : `水印「${text}」${extra}`)
+    const extra = wm.random.enabled
+      ? ` 随机 ×${Math.round(wm.random.count)}`
+      : (wm.layers.length > 1 ? ` ×${wm.layers.length}` : '')
+    parts.push(`水印「${text}」${extra}`)
   }
   if (settings.pageNumber.enabled && settings.pageNumber.layers.length) {
     const extra = settings.pageNumber.layers.length > 1 ? ` ×${settings.pageNumber.layers.length}` : ''

@@ -2259,6 +2259,9 @@ async function runSingleGenerate(prompt: string, refConfig: PanelRefConfig) {
  * 以前是在这里循环 `downloadSingle`：没有预览、不能加水印/页码、也没法统一处理参数 ——
  * 成图几十上百张时，用户需要先看整册、定一遍处理参数，再一次性产出。
  * 页面对应路由 `/comic/long-export/:projectId`，**跨章节**汇总全部已采纳成图。
+ *
+ * 项目页由 ComicLayout 的 keep-alive 缓存（`ComicLongProject`）：跳过去再回来不会卸载本页，
+ * 顶栏操作区这个 Teleport 的目标容器也就不会先被拆掉，章节 / 页签 / 分镜阶段都原样保留。
  */
 function openExportPage() {
   if (!completedCount.value) {

@@ -518,7 +518,8 @@ onBeforeUnmount(() => {
   }
 })
 
+/** 返回长篇项目页：带 `?stage=draw` 直达分镜页签的绘图阶段（导出入口只在绘图阶段出现）。 */
 function goBack() {
-  router.push(projectId ? `/comic/long-project/${projectId}` : '/comic/projects')
+  router.push(projectId ? `/comic/long-project/${projectId}?stage=draw` : '/comic/projects')
 }
 </script>

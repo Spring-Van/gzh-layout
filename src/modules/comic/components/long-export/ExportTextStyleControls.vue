@@ -24,9 +24,39 @@
     <template v-if="active === 'font'">
       <div class="flex items-center gap-2">
         <span class="w-[26px] shrink-0 text-[10px] text-text-muted">字体</span>
-        <select v-model="layer.fontFamily" class="xp-input min-w-0 flex-1">
-          <option v-for="font in EXPORT_FONT_OPTIONS" :key="font.id" :value="font.id">{{ font.label }}</option>
+        <select v-model="fontSelect" class="xp-input min-w-0 flex-1">
+          <!-- 正在用的内置字体：本机列表里不一定有同名项，单独留一个选项，下拉才不会空白 -->
+          <optgroup v-if="currentPreset && systemFontOptions.length" label="当前字体（内置）">
+            <option :value="currentPreset.id">{{ currentPreset.label }}</option>
+          </optgroup>
+          <optgroup v-if="systemFontOptions.length" label="本机字体">
+            <option v-for="font in systemFontOptions" :key="font.id" :value="font.id">{{ font.name }}</option>
+          </optgroup>
+          <optgroup v-else label="内置字体栈">
+            <option v-for="font in EXPORT_FONT_OPTIONS" :key="font.id" :value="font.id">{{ font.label }}</option>
+          </optgroup>
+          <option :value="CUSTOM_FONT_VALUE">手动输入字体名…</option>
         </select>
+      </div>
+      <div v-if="chineseFonts.length > 8" class="flex items-center gap-2">
+        <span class="w-[26px] shrink-0 text-[10px] text-text-muted">筛选</span>
+        <input
+          v-model="fontQuery"
+          class="xp-input min-w-0 flex-1"
+          placeholder="输入关键字过滤本机字体"
+        />
+      </div>
+      <div v-if="manualMode" class="flex items-center gap-2">
+        <span class="w-[26px] shrink-0 text-[10px] text-text-muted">名称</span>
+        <input
+          v-model="customName"
+          class="xp-input min-w-0 flex-1"
+          placeholder="本机字体名，如 霞鹜文楷"
+          maxlength="48"
+          @input="applyCustomName"
+          @blur="commitCustomName"
+          @keydown.enter="commitCustomName"
+        />
       </div>
       <div class="flex items-center gap-2">
         <span class="w-[26px] shrink-0 text-[10px] text-text-muted">加粗</span>
@@ -39,7 +69,13 @@
         >{{ layer.bold ? '已加粗' : '常规体' }}</button>
       </div>
       <p class="text-[10px] leading-4 text-text-muted">
-        预览与导出用的是同一套系统字体，选完可以直接看效果。
+        <template v-if="fontsLoading">正在读取本机字体…</template>
+        <template v-else-if="systemFonts.length">
+          下拉只列本机中文字体；英文字体或没收录的字体，用「手动输入字体名」即可。
+        </template>
+        <template v-else>
+          没读到本机字体列表，先用内置字体栈；也可以在「手动输入」里填字体名。
+        </template>
       </p>
     </template>
 
@@ -164,16 +200,19 @@
           <input v-model.number="layer.bgOpacity" type="range" min="0" max="1" step="0.01" />
           <b>{{ Math.round(layer.bgOpacity * 100) }}%</b>
         </div>
-        <div class="xp-slider">
+        <div v-if="!simpleBg" class="xp-slider">
           <span>内距</span>
           <input v-model.number="layer.bgPaddingPct" type="range" min="0" max="1.6" step="0.05" />
           <b>{{ layer.bgPaddingPct.toFixed(2) }}</b>
         </div>
-        <div class="xp-slider">
+        <div v-if="!simpleBg" class="xp-slider">
           <span>圆角</span>
           <input v-model.number="layer.bgRadiusPct" type="range" min="0" max="1.2" step="0.02" />
           <b>{{ layer.bgRadiusPct.toFixed(2) }}</b>
         </div>
+        <p v-if="simpleBg" class="text-[10px] leading-4 text-text-muted">
+          画布上的文字底衬是逐行纯色块（无内距/圆角）；开启后阴影不再显示。
+        </p>
       </template>
       <p v-else class="text-[10px] leading-4 text-text-muted">
         白底黑字的角标（页码常用）就靠它，压在任意画面上都读得清。
@@ -215,7 +254,7 @@
           <input v-model.number="layer.marginYPct" type="number" min="0" max="45" step="0.5" class="xp-input xp-input-sm w-11 text-center" />
         </label>
       </div>
-      <p class="text-[10px] leading-4 text-text-muted">
+      <p v-if="!simpleBg" class="text-[10px] leading-4 text-text-muted">
         画布上拖动改位置，拖到图正中心会吸附并出参考线；拖不出图片边缘。
       </p>
     </template>
@@ -223,9 +262,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
-import { EXPORT_ANCHORS, EXPORT_ANCHOR_LABELS, EXPORT_FONT_OPTIONS } from '@comic/utils/longExport'
+import {
+  EXPORT_ANCHORS,
+  EXPORT_ANCHOR_LABELS,
+  EXPORT_FONT_OPTIONS,
+  customFontId,
+  customFontName,
+} from '@comic/utils/longExport'
+import { isChineseFontFamily, loadSystemFonts } from '@comic/services/systemFontService'
 import type { LongExportAnchor, LongExportTextLayer } from '@comic/types'
 
 /**
@@ -240,6 +286,12 @@ import type { LongExportAnchor, LongExportTextLayer } from '@comic/types'
  */
 const props = defineProps<{
   layer: LongExportTextLayer
+  /**
+   * 自由编辑画布复用的简版：
+   * fabric 文字底衬只支持逐行纯色，没有内距/圆角；且底衬会盖掉阴影（fabric 原生行为）。
+   * 水印/页码弹窗不传，行为保持不变。
+   */
+  simpleBg?: boolean
 }>()
 
 type TabId = 'font' | 'size' | 'fill' | 'stroke' | 'shadow' | 'bg' | 'layout'
@@ -255,6 +307,93 @@ const TABS: Array<{ id: TabId; label: string; hint: string }> = [
 ]
 
 const active = ref<TabId>('font')
+
+/**
+ * 字体下拉：主列表是**本机真实安装的字体**（主进程枚举），
+ * 这样不会出现「列表里有、机器上没装，选了静默回退」。
+ *
+ * 存值统一落到 `layer.fontFamily`：本机字体存 `custom:字体名`，内置栈存 id（`yahei`），
+ * 由 `fontOption()` 统一解析，导出链路不需要知道区别。
+ */
+const CUSTOM_FONT_VALUE = '__custom__'
+/** 「手动输入」输入框是否展开（和「选的是不是自定义字体」不是一回事：本机列表里的也是自定义 id） */
+const manualMode = ref(false)
+const customName = ref(customFontName(props.layer.fontFamily))
+
+/** 本机字体列表（异步读取，失败为空 → 回落到内置字体栈） */
+const systemFonts = ref<string[]>([])
+const fontsLoading = ref(false)
+const fontQuery = ref('')
+
+/** 下拉只列中文字体；英文字体和没收录的字体走「手动输入」 */
+const chineseFonts = computed(() => systemFonts.value.filter(isChineseFontFamily))
+
+const systemFontOptions = computed(() => {
+  const query = fontQuery.value.trim().toLowerCase()
+  const list = query
+    ? chineseFonts.value.filter((name) => name.toLowerCase().includes(query))
+    : chineseFonts.value
+  // 选中项不能因为筛选消失：否则下拉会变成空白，看着像字体被删了
+  const current = customFontName(props.layer.fontFamily)
+  const names = current && !list.includes(current) ? [current, ...list] : list
+  return names.map((name) => ({ name, id: customFontId(name) }))
+})
+
+/** 当前仍在用内置字体（本机列表里没有同名项时，靠这个选项让下拉有东西可选） */
+const currentPreset = computed(() => (
+  manualMode.value
+    ? null
+    : EXPORT_FONT_OPTIONS.find((font) => font.id === props.layer.fontFamily) ?? null
+))
+
+const fontSelect = computed<string>({
+  get: () => (manualMode.value ? CUSTOM_FONT_VALUE : props.layer.fontFamily),
+  set: (value) => {
+    if (value === CUSTOM_FONT_VALUE) {
+      manualMode.value = true
+      return
+    }
+    manualMode.value = false
+    customName.value = customFontName(value)
+    props.layer.fontFamily = value
+  },
+})
+
+/** 边打边生效：字宽估算换了，底衬与选中框会立刻跟着重算 */
+function applyCustomName() {
+  const id = customFontId(customName.value)
+  if (id) props.layer.fontFamily = id
+}
+
+/** 失焦 / 回车收口：没填名字就退回默认字体，别把图层留在一个空的 custom id 上 */
+function commitCustomName() {
+  if (customFontId(customName.value)) return
+  customName.value = ''
+  manualMode.value = false
+  props.layer.fontFamily = EXPORT_FONT_OPTIONS[0].id
+}
+
+// 切图层、套用方案都会换掉 fontFamily（甚至整份替换图层对象）：
+// 外面来的自定义字体要同步到输入框，改回内置字体时收起手动输入。
+watch(() => props.layer.id, () => {
+  manualMode.value = false
+  customName.value = customFontName(props.layer.fontFamily)
+})
+
+watch(() => props.layer.fontFamily, (id) => {
+  const name = customFontName(id)
+  customName.value = name
+  if (!name) manualMode.value = false
+})
+
+onMounted(async () => {
+  fontsLoading.value = true
+  try {
+    systemFonts.value = await loadSystemFonts()
+  } finally {
+    fontsLoading.value = false
+  }
+})
 
 /** 这组效果是否「开着」：描边/阴影/背景默认关，切到别的 tab 后要看得出它们还生效 */
 function flagOf(id: TabId): boolean {

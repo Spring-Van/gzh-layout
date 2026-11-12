@@ -629,7 +629,7 @@ const watermarkSummary = computed(() => {
   // 多行水印（`© 作者名\n请勿转载`）在摘要里要压成一行，否则面板那行会被撑成两三行
   const text = first?.text?.trim().replace(/\s*\n\s*/g, " / ") || "（未填写）";
   const stack = wm.layers.length > 1 ? ` · ${wm.layers.length} 层` : "";
-  if (wm.tile) return `平铺 · ${text}${stack}`;
+  if (wm.random.enabled) return `随机 ×${Math.round(wm.random.count)} · ${text}`;
   const anchor = anchorLabel(first?.anchor ?? "bottom-center");
   return `${text} · ${anchor} · ${(first?.fontSizePct ?? 0).toFixed(1)}%${stack}`;
 });
