@@ -2867,15 +2867,38 @@ class ComicDatabaseService {
    * 🔴 **不动 `updatedAt`**：改水印/页码不是内容改动，把项目顶到列表最前面会让用户莫名其妙
    * （内容是否变过只认 `createdAt`，见项目约定）。
    */
-  saveProjectExportSettings(projectId, settings, chapterId) {
+  async saveProjectExportSettings(projectId, settings, chapterId) {
     const project = this.data.projects.find((p) => p.id === projectId);
-    if (!project) return false;
+    if (!project) return { success: false };
+    const coverImage = await this.externalizeExportCover(project, settings);
     project.exportSettings = settings;
     if (chapterId) {
       project.exportSettingsByChapter = { ...project.exportSettingsByChapter ?? {}, [chapterId]: settings };
     }
     this.saveProjectDataToFile();
-    return true;
+    return { success: true, coverImage };
+  }
+  /** 把导出设置里内联的封面图/素材池搬去 `comic-images/`，返回外置后的封面引用。 */
+  async externalizeExportCover(project, settings) {
+    const cover = settings == null ? void 0 : settings.cover;
+    if (!cover) return void 0;
+    const dirName = buildProjectDirName(project.name, project.id);
+    const externalizeList = async (list) => {
+      if (!(list == null ? void 0 : list.length)) return list;
+      return Promise.all(list.map(async (value2) => {
+        if (!value2.startsWith("data:image/")) return value2;
+        return await projectImageStore.persistProjectImage(value2, dirName, "generated") || value2;
+      }));
+    };
+    const uploadedImages = await externalizeList(cover.uploadedImages);
+    const aiImages = await externalizeList(cover.aiImages);
+    const value = cover.coverImage;
+    let coverImage = value;
+    if (value == null ? void 0 : value.startsWith("data:image/")) {
+      coverImage = await projectImageStore.persistProjectImage(value, dirName, "generated") || value;
+    }
+    settings.cover = { ...cover, coverImage, uploadedImages, aiImages };
+    return coverImage !== value ? coverImage : void 0;
   }
   /**
    * 读「导出方案」列表（项目级，跨章节共享）。
@@ -3138,6 +3161,9 @@ const IMAGE_FIELD_KINDS = {
   selectedImageId: "generated",
   selectedImageIds: "generated",
   uploadedImageIds: "uploaded",
+  /** 封面制作的素材池（上传/生成的图），和分镜图一样外置落盘 */
+  uploadedImages: "uploaded",
+  aiImages: "generated",
   referenceImageIds: "reference",
   referenceImages: "reference",
   // 机位图（2026-10-26）：基准图就是本状态参考图区里的一张（`slot.baseImageId` 是**指针**，不是另一份图），
@@ -15615,7 +15641,14 @@ var _eval = EvalError;
 var range$2 = RangeError;
 var ref = ReferenceError;
 var syntax = SyntaxError;
-var type = TypeError;
+var type;
+var hasRequiredType;
+function requireType() {
+  if (hasRequiredType) return type;
+  hasRequiredType = 1;
+  type = TypeError;
+  return type;
+}
 var uri = URIError;
 var abs$1 = Math.abs;
 var floor$1 = Math.floor;
@@ -15861,7 +15894,7 @@ function requireCallBindApplyHelpers() {
   if (hasRequiredCallBindApplyHelpers) return callBindApplyHelpers;
   hasRequiredCallBindApplyHelpers = 1;
   var bind3 = functionBind;
-  var $TypeError2 = type;
+  var $TypeError2 = requireType();
   var $call2 = requireFunctionCall();
   var $actualApply = requireActualApply();
   callBindApplyHelpers = function callBindBasic(args) {
@@ -15934,7 +15967,7 @@ var $EvalError = _eval;
 var $RangeError = range$2;
 var $ReferenceError = ref;
 var $SyntaxError = syntax;
-var $TypeError$1 = type;
+var $TypeError$1 = requireType();
 var $URIError = uri;
 var abs = abs$1;
 var floor = floor$1;
@@ -16265,7 +16298,7 @@ var GetIntrinsic2 = getIntrinsic;
 var $defineProperty = GetIntrinsic2("%Object.defineProperty%", true);
 var hasToStringTag = requireShams()();
 var hasOwn$1 = hasown;
-var $TypeError = type;
+var $TypeError = requireType();
 var toStringTag = hasToStringTag ? Symbol.toStringTag : null;
 var esSetTostringtag = function setToStringTag(object, value) {
   var overrideIfSet = arguments.length > 2 && !!arguments[2] && arguments[2].force;
@@ -47592,6 +47625,11 @@ function resolveComicDownloadDir() {
   return dir2;
 }
 async function downloadWithRetry(url2, retries = 3, delayMs = 1e3) {
+  if (url2.startsWith("data:image/")) {
+    const comma = url2.indexOf(",");
+    if (comma < 0) throw new Error("图片 dataURL 格式不合法");
+    return Buffer.from(url2.slice(comma + 1), "base64");
+  }
   const localPath = resolveComicImageToFsPath(url2);
   if (localPath) {
     if (!fs$8.existsSync(localPath)) {
@@ -47950,6 +47988,14 @@ class LlmProxyService {
   }
 }
 const llmProxyService = new LlmProxyService();
+function isCoverRatio(value) {
+  if (typeof value !== "string") return false;
+  const match = value.trim().match(/^(\d{1,3}):(\d{1,3})$/);
+  if (!match) return false;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0;
+}
 const EXPORT_LINE_HEIGHT = 1.32;
 const EXPORT_INK_RATIO = 0.92;
 function textInkHeight(lineCount, fontSize, lineHeight) {
@@ -48585,6 +48631,25 @@ function normalizeWatermarkRandom(raw, fallback2) {
     seed: Math.round(num(input.seed, 1, 2147483647, fallback2.seed))
   };
 }
+function normalizeLongExportCover(input) {
+  if (!input || typeof input !== "object") return void 0;
+  const raw = input;
+  const coverImage = typeof raw.coverImage === "string" ? raw.coverImage : "";
+  const images = (value) => Array.isArray(value) ? [...new Set(value.filter((item) => typeof item === "string" && !!item))] : [];
+  const uploadedImages = images(raw.uploadedImages);
+  const aiImages = images(raw.aiImages);
+  if (!coverImage && !bool(raw.enabled, false) && !uploadedImages.length && !aiImages.length) return void 0;
+  return {
+    enabled: bool(raw.enabled, !!coverImage),
+    ratio: isCoverRatio(raw.ratio) ? raw.ratio : "3:4",
+    coverImage,
+    design: typeof raw.design === "string" && raw.design ? raw.design : void 0,
+    uploadedImages: uploadedImages.length ? uploadedImages : void 0,
+    aiImages: aiImages.length ? aiImages : void 0,
+    aiRatio: typeof raw.aiRatio === "string" && /^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/.test(raw.aiRatio) ? raw.aiRatio : void 0,
+    updatedAt: Math.round(num(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, Date.now()))
+  };
+}
 function normalizeLongExportSettings(input) {
   const base = defaultLongExportSettings();
   if (!input || typeof input !== "object") return base;
@@ -48593,7 +48658,7 @@ function normalizeLongExportSettings(input) {
   const cv = input.canvas ?? {};
   const tex = input.texture ?? {};
   const san = input.sanitize ?? {};
-  return {
+  const result = {
     version: 4,
     canvas: {
       enabled: bool(cv.enabled, base.canvas.enabled),
@@ -48652,6 +48717,9 @@ function normalizeLongExportSettings(input) {
     output: input.output === "zip" || input.output === "folder" ? input.output : base.output,
     namePrefix: str(input.namePrefix, "").slice(0, 40)
   };
+  const cover = normalizeLongExportCover(input.cover);
+  if (cover) result.cover = cover;
+  return result;
 }
 function formatPageNumber(template, pageNumber, total) {
   const tpl = (template ?? "").trim() || "{n}";
@@ -49307,7 +49375,7 @@ async function renderLongExportImage(input, options) {
   } else {
     image = sharp(imageBuffer);
   }
-  if (stage === "final") {
+  if (stage === "final" && !options.skipOverlays) {
     const svg = buildExportOverlaySvg(settings, { width, height }, options.pageText);
     if (svg) {
       const overlay = await sharp(Buffer.from(svg)).png().toBuffer();
@@ -49493,6 +49561,7 @@ async function exportLongBatch(request, onProgress) {
       const rendered = await renderLongExportImage(input, {
         settings,
         pageText: formatPageNumber(settings.pageNumber.template, item.pageNumber, total),
+        skipOverlays: item.skipOverlays,
         seed: seed + index2 * 7919,
         exifTime: spoofTime,
         exifDevice: settings.sanitize.enabled && settings.sanitize.spoofDevice ? EXPORT_DEVICES[index2 % EXPORT_DEVICES.length] : void 0
@@ -49688,9 +49757,8 @@ function registerComicIpc() {
   ipcMain.handle("comic:db:getExportSettings", (_e, projectId, chapterId) => {
     return comicDbService.getProjectExportSettings(projectId, chapterId);
   });
-  ipcMain.handle("comic:db:saveExportSettings", (_e, projectId, settings, chapterId) => {
-    const success = comicDbService.saveProjectExportSettings(projectId, settings, chapterId);
-    return { success };
+  ipcMain.handle("comic:db:saveExportSettings", async (_e, projectId, settings, chapterId) => {
+    return await comicDbService.saveProjectExportSettings(projectId, settings, chapterId);
   });
   ipcMain.handle("comic:db:getExportPresets", (_e, projectId) => {
     return comicDbService.getProjectExportPresets(projectId);

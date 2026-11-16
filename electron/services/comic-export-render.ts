@@ -32,6 +32,8 @@ export interface RenderLongImageOptions {
    * `final` = 全流程（真导出走这条）。
    */
   stage?: 'base' | 'final'
+  /** 跳过水印/页码叠加：封面已经是成品，只做格式/清洗等通用处理 */
+  skipOverlays?: boolean
   /** 写入 EXIF 的拍摄时间（毫秒）；不传则不写 */
   exifTime?: number
   /** 写入 EXIF 的设备信息；不传则只写时间 */
@@ -476,7 +478,7 @@ export async function renderLongExportImage(
   }
 
   // ---- 2. 水印 / 页码（与预览同一段 SVG） ----
-  if (stage === 'final') {
+  if (stage === 'final' && !options.skipOverlays) {
     const svg = buildExportOverlaySvg(settings, { width, height }, options.pageText)
     if (svg) {
       const overlay = await sharp(Buffer.from(svg)).png().toBuffer()

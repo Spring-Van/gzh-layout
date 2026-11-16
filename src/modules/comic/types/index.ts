@@ -851,6 +851,42 @@ export interface LongExportCanvas {
   borderWidthPct: number
 }
 
+/**
+ * 封面比例：`宽:高` 字符串。
+ *
+ * 常用值见 `COVER_RATIO_OPTIONS`；也允许用户自定义（如 `5:7`），
+ * 因此这里不写成固定联合类型。
+ */
+export type LongExportCoverRatio = string
+
+/**
+ * 章节封面（导出时作为第一张）。
+ *
+ * 封面属于**章节内容**而不是视觉方案：存 `exportSettingsByChapter[chapterId].cover`，
+ * 保存导出方案时会被剔除。
+ */
+export interface LongExportCover {
+  enabled: boolean
+  ratio: LongExportCoverRatio
+  /** 最终封面 PNG；保存设置时由主进程外置成 `app-image://` 引用 */
+  coverImage: string
+  /** fabric 工程 JSON，用来再次进入编辑器继续改 */
+  design?: string
+  /**
+   * 本地上传过的封面素材（按章保存，重进还能继续选）。
+   * 内联 dataURL 会在保存设置时由主进程外置成 `app-image://` 引用。
+   */
+  uploadedImages?: string[]
+  /** AI 生成过的候选图（远程地址，按章保留，重进还能继续挑） */
+  aiImages?: string[]
+  /**
+   * AI 候选生成时用的比例（如 `3:4`）。
+   * 重进时候选卡按它展示 —— 否则会跟着封面比例（常见 16:9）跑偏。
+   */
+  aiRatio?: string
+  updatedAt: number
+}
+
 /** 长篇导出设置（整份存进项目，下次进来原样恢复） */
 export interface LongExportSettings {
   /** 4 = 画布可编辑图片（旋转/描边/横向偏移）；3 = 只有画布背景；2 = 多图层；1 = 单层老数据 */
@@ -867,6 +903,8 @@ export interface LongExportSettings {
   output: 'folder' | 'zip'
   /** 文件名前缀，留空用项目名 */
   namePrefix: string
+  /** 章节封面（可选；导出时并入第一张，且不套水印/页码） */
+  cover?: LongExportCover
 }
 
 export interface ComicProject {

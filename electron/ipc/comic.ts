@@ -170,9 +170,8 @@ export function registerComicIpc(): void {
     return comicDbService.getProjectExportSettings(projectId, chapterId);
   });
 
-  ipcMain.handle('comic:db:saveExportSettings', (_e, projectId: string, settings: any, chapterId?: string) => {
-    const success = comicDbService.saveProjectExportSettings(projectId, settings, chapterId);
-    return { success };
+  ipcMain.handle('comic:db:saveExportSettings', async (_e, projectId: string, settings: any, chapterId?: string) => {
+    return await comicDbService.saveProjectExportSettings(projectId, settings, chapterId);
   });
 
   // 导出方案：项目级、跨章节复用

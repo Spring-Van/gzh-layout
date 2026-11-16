@@ -108,7 +108,7 @@ export const comicLongExport = {
   /** 读某章节存的导出设置（没有该章节记录时回落项目级默认值，仍没有返回 null） */
   getSettings: (projectId: string, chapterId?: string): Promise<import('../modules/comic/types').LongExportSettings | null> =>
     getComicApi().db.getExportSettings(projectId, chapterId),
-  saveSettings: (projectId: string, settings: unknown, chapterId?: string): Promise<{ success: boolean }> =>
+  saveSettings: (projectId: string, settings: unknown, chapterId?: string): Promise<{ success: boolean; coverImage?: string }> =>
     getComicApi().db.saveExportSettings(projectId, settings, chapterId),
   /** 项目级「导出方案」列表（跨章节复用） */
   getPresets: (projectId: string): Promise<import('../modules/comic/types').LongExportPreset[]> =>
@@ -129,7 +129,7 @@ export const comicLongExport = {
     error?: string
   }> => getComicApi().longExportPreview(request),
   run: (request: {
-    items: Array<{ url: string; pageNumber: number }>
+    items: Array<{ url: string; pageNumber: number; skipOverlays?: boolean }>
     folderName: string
     settings: unknown
     seed?: number

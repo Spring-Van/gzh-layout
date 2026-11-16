@@ -310,15 +310,48 @@ export class ComicDatabaseService {
    * 🔴 **不动 `updatedAt`**：改水印/页码不是内容改动，把项目顶到列表最前面会让用户莫名其妙
    * （内容是否变过只认 `createdAt`，见项目约定）。
    */
-  saveProjectExportSettings(projectId: string, settings: LongExportSettings, chapterId?: string): boolean {
+  async saveProjectExportSettings(
+    projectId: string,
+    settings: LongExportSettings,
+    chapterId?: string,
+  ): Promise<{ success: boolean; coverImage?: string }> {
     const project = this.data.projects.find((p) => p.id === projectId);
-    if (!project) return false;
+    if (!project) return { success: false };
+    // 封面是整张 PNG：落库前外置成 app-image://，别让 base64 撑大项目库
+    const coverImage = await this.externalizeExportCover(project, settings);
     project.exportSettings = settings;
     if (chapterId) {
       project.exportSettingsByChapter = { ...(project.exportSettingsByChapter ?? {}), [chapterId]: settings };
     }
     this.saveProjectDataToFile();
-    return true;
+    return { success: true, coverImage };
+  }
+
+  /** 把导出设置里内联的封面图/素材池搬去 `comic-images/`，返回外置后的封面引用。 */
+  private async externalizeExportCover(
+    project: ComicProject,
+    settings: LongExportSettings,
+  ): Promise<string | undefined> {
+    const cover = settings?.cover;
+    if (!cover) return undefined;
+    const dirName = buildProjectDirName(project.name, project.id);
+    const externalizeList = async (list?: string[]): Promise<string[] | undefined> => {
+      if (!list?.length) return list;
+      return Promise.all(list.map(async (value) => {
+        if (!value.startsWith('data:image/')) return value;
+        return (await projectImageStore.persistProjectImage(value, dirName, 'generated')) || value;
+      }));
+    };
+    // 上传素材与 AI 候选和分镜图一样落盘，别把 base64 留在设置 JSON 里
+    const uploadedImages = await externalizeList(cover.uploadedImages);
+    const aiImages = await externalizeList(cover.aiImages);
+    const value = cover.coverImage;
+    let coverImage = value;
+    if (value?.startsWith('data:image/')) {
+      coverImage = (await projectImageStore.persistProjectImage(value, dirName, 'generated')) || value;
+    }
+    settings.cover = { ...cover, coverImage, uploadedImages, aiImages };
+    return coverImage !== value ? coverImage : undefined;
   }
 
   /**
@@ -644,6 +677,9 @@ const IMAGE_FIELD_KINDS: Record<string, ProjectImageKind> = {
   selectedImageId: 'generated',
   selectedImageIds: 'generated',
   uploadedImageIds: 'uploaded',
+  /** 封面制作的素材池（上传/生成的图），和分镜图一样外置落盘 */
+  uploadedImages: 'uploaded',
+  aiImages: 'generated',
   referenceImageIds: 'reference',
   referenceImages: 'reference',
   // 机位图（2026-10-26）：基准图就是本状态参考图区里的一张（`slot.baseImageId` 是**指针**，不是另一份图），

@@ -47,10 +47,13 @@
           :selected-ids="selected"
           :effect-summary="effectSummary"
           :chapter-name="activeChapter?.name ?? ''"
+          :cover="coverCard"
           @toggle="togglePanel"
           @zoom="openZoom"
           @preview="openPreviewAt"
           @back-to-storyboard="goBack"
+          @make-cover="openCoverStudio"
+          @edit-cover="openCoverStudio"
         />
 
         <ExportSettingsPanel
@@ -77,6 +80,18 @@
 
     <!-- 放大看图（不改任何东西，纯查看） -->
     <ImagePreviewModal v-model="zoomVisible" :images="zoomImages" :image-index="zoomIndex" alt="成图预览" />
+
+    <CoverStudioDialog
+      v-model="coverStudioVisible"
+      :initial-cover="settings.cover"
+      :default-ratio="settings.cover?.ratio ?? '3:4'"
+      :assets="projectAssets"
+      :chapter-images="chapterCoverImages"
+      :image-models="imageModels"
+      :default-model-id="projectDefaultsModelId"
+      @save="handleCoverSave"
+      @materials="handleCoverMaterials"
+    />
 
     <ExportPreviewDialog
       v-model="previewVisible"
@@ -108,6 +123,8 @@ import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import ExportImageGrid, { type ExportGridItem } from '@comic/components/long-export/ExportImageGrid.vue'
 import ExportSettingsPanel from '@comic/components/long-export/ExportSettingsPanel.vue'
 import ExportPreviewDialog, { type ExportFocus, type ExportPreviewItem } from '@comic/components/long-export/ExportPreviewDialog.vue'
+import CoverStudioDialog from '@comic/components/long-export/CoverStudioDialog.vue'
+import { collectChapterImages, type CoverSourceImage } from '@comic/services/coverStudio'
 import {
   defaultLongExportSettings,
   normalizeLongExportSettings,
@@ -115,7 +132,7 @@ import {
   type LongExportSettings,
   type LongExportSourceRow,
 } from '@comic/utils/longExport'
-import type { ComicProject, LongExportPreset } from '@comic/types'
+import type { ComicProject, LongExportCover, LongExportPreset, LongProjectAsset, ModelConfig } from '@comic/types'
 
 const route = useRoute()
 const router = useRouter()
@@ -145,6 +162,75 @@ const settings = reactive<LongExportSettings>(defaultLongExportSettings())
 
 const activeChapter = computed(() => chapters.value.find((item) => item.id === activeChapterId.value) ?? null)
 const rows = computed(() => activeChapter.value?.rows ?? [])
+
+// ========== 封面 ==========
+/** 封面素材与模型都从项目快照里取，切章节时只换 chapterId */
+const projectSnapshot = ref<ComicProject | null>(null)
+const projectAssets = ref<LongProjectAsset[]>([])
+const imageModels = ref<ModelConfig[]>([])
+const coverStudioVisible = ref(false)
+const projectDefaultsModelId = computed(() => projectSnapshot.value?.imageGenConfig?.imageModelId ?? '')
+const chapterCoverImages = computed<CoverSourceImage[]>(() =>
+  projectSnapshot.value && activeChapterId.value
+    ? collectChapterImages(projectSnapshot.value, activeChapterId.value)
+    : [],
+)
+const coverCard = computed(() => (
+  settings.cover?.coverImage
+    ? { imageUrl: settings.cover.coverImage, ratio: settings.cover.ratio }
+    : null
+))
+
+function openCoverStudio() {
+  if (!activeChapterId.value) {
+    toast.warning('先选择一个有分镜成图的章节')
+    return
+  }
+  coverStudioVisible.value = true
+}
+
+/** 保存封面：立刻落库（不等防抖），并把主进程外置后的地址写回内存。 */
+async function handleCoverSave(cover: LongExportCover) {
+  settings.cover = cover
+  const chapterId = activeChapterId.value
+  if (!projectId || !chapterId) {
+    toast.success('封面已就绪，导出时会作为第一张')
+    return
+  }
+  try {
+    const result = await comicLongExport.saveSettings(projectId, snapshot(settings), chapterId)
+    if (!result.success) {
+      toast.warning('封面暂存在本地，稍后会自动保存')
+      return
+    }
+    if (result.coverImage && settings.cover) settings.cover.coverImage = result.coverImage
+    toast.success('封面已保存，导出时会作为第一张')
+  } catch {
+    toast.warning('封面暂存在本地，稍后会自动保存')
+  }
+}
+
+/**
+ * 素材池随上传 / AI 生成即时同步到本章设置。
+ *
+ * 之前池子只在「保存封面」时写库：传完素材直接关掉弹窗（不保存封面）就全丢了。
+ * 这里只写素材池，`enabled`/`coverImage` 沿用已有值 —— 没合成封面时它仍不是可导出的封面。
+ */
+function handleCoverMaterials(payload: { uploadedImages: string[]; aiImages: string[]; aiRatio?: string }) {
+  const current = settings.cover
+  // 本来就没封面、素材也删光了：不必造一个空封面
+  if (!current && !payload.uploadedImages.length && !payload.aiImages.length) return
+  settings.cover = {
+    enabled: current?.enabled ?? false,
+    ratio: current?.ratio ?? '3:4',
+    coverImage: current?.coverImage ?? '',
+    design: current?.design,
+    uploadedImages: payload.uploadedImages.length ? payload.uploadedImages : undefined,
+    aiImages: payload.aiImages.length ? payload.aiImages : undefined,
+    aiRatio: payload.aiRatio ?? current?.aiRatio,
+    updatedAt: Date.now(),
+  }
+}
 
 // ========== 数据 ==========
 function collectChapters(project: ComicProject): ChapterEntry[] {
@@ -295,16 +381,29 @@ async function startExport() {
   exporting.value = true
   progress.value = { phase: 'rendering', done: 0, total: targets.length }
   try {
-    const items = targets.map((row) => ({
-      url: row.imageUrl,
-      pageNumber: pageNumberMap.value.get(row.panelId) ?? settings.pageNumber.startAt,
-    }))
+    // 封面排在第一位：文件名按 items 下标生成，所以 001 就是封面；
+    // 封面是成图，不再套本章水印/页码，正文页的页码仍从 startAt 开始。
+    const cover = settings.cover
+    const items = [
+      ...(cover?.enabled && cover.coverImage
+        ? [{ url: cover.coverImage, pageNumber: settings.pageNumber.startAt, skipOverlays: true }]
+        : []),
+      ...targets.map((row) => ({
+        url: row.imageUrl,
+        pageNumber: pageNumberMap.value.get(row.panelId) ?? settings.pageNumber.startAt,
+      })),
+    ]
+    progress.value = { phase: 'rendering', done: 0, total: items.length }
     const chapterName = activeChapter.value?.name ?? ''
+    // 封面已经作为第一项传过去（主进程只看 items），设置里的封面是成品图 + 工程 JSON，
+    // 没必要再跨进程搬一遍（可能有几 MB）
+    const exportSettings = JSON.parse(JSON.stringify(toRaw(settings))) as LongExportSettings
+    delete exportSettings.cover
     const result = await comicLongExport.run({
       items,
       // 按章导出：文件夹名带上章节，免得导第二章时撞上第一章的目录被加 _2
       folderName: chapterName ? `${projectName.value || '漫画导出'}_${chapterName}` : (projectName.value || '漫画导出'),
-      settings: JSON.parse(JSON.stringify(toRaw(settings))),
+      settings: exportSettings,
       // 每次导出一套新的时间/文件名分布：重跑一次不会得到一模一样的文件
       seed: Date.now(),
     })
@@ -387,11 +486,14 @@ function applyPreset(presetId: string) {
 
 async function savePreset(name: string) {
   if (!projectId) return
+  // 封面属于章节内容：方案只复用画布/水印/页码等设置，套用方案不能改别的章节的封面
+  const presetSettings = snapshot(settings)
+  delete presetSettings.cover
   const preset: LongExportPreset = {
     id: `preset-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: name.slice(0, 24),
     createdAt: Date.now(),
-    settings: snapshot(settings),
+    settings: presetSettings,
   }
   // 新的排最前：下拉里最近存的在最上面
   const next = [preset, ...presets.value].slice(0, 40)
@@ -491,6 +593,7 @@ onMounted(async () => {
 
   const project = await comicDb.getProject(projectId)
   if (project) {
+    projectSnapshot.value = project
     projectName.value = project.name
     if (project.name) tabStore.setLabel(tabKey, project.name)
     projectDefaults.value = normalizeLongExportSettings(project.exportSettings)
@@ -505,6 +608,11 @@ onMounted(async () => {
     }
   }
   loading.value = false
+  // 封面弹窗需要资产库与生图模型：失败不影响导出，按「没有」处理
+  projectAssets.value = project?.longProjectData?.assets ?? []
+  void comicDb.getAllModelConfigs()
+    .then((list) => { imageModels.value = (list ?? []).filter((model) => model.category === 'image') })
+    .catch(() => {})
   await nextTick()
   hydrated = true
 })

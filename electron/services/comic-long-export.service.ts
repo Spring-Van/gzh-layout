@@ -29,6 +29,8 @@ export interface LongExportRequestItem {
   url: string
   /** 页码（模板里的 {n}） */
   pageNumber: number
+  /** 跳过水印/页码叠加（封面是已经做好的成图） */
+  skipOverlays?: boolean
 }
 
 export interface LongExportRequest {
@@ -216,6 +218,7 @@ export async function exportLongBatch(
       const rendered = await renderLongExportImage(input, {
         settings,
         pageText: formatPageNumber(settings.pageNumber.template, item.pageNumber, total),
+        skipOverlays: item.skipOverlays,
         seed: seed + index * 7919,
         exifTime: spoofTime,
         exifDevice: settings.sanitize.enabled && settings.sanitize.spoofDevice

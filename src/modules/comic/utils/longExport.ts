@@ -13,6 +13,7 @@ import type {
   LongExportAnchor,
   LongExportCanvas,
   LongExportCanvasRatio,
+  LongExportCover,
   LongExportPageNumber,
   LongExportPosition,
   LongExportSanitize,
@@ -23,6 +24,7 @@ import type {
   LongExportWatermark,
   LongExportWatermarkRandom,
 } from '../types'
+import { isCoverRatio } from './coverLayoutTemplates'
 
 /**
  * 类型从这里再导出一遍：主进程与组件都只需 import 这一个模块，
@@ -32,6 +34,8 @@ export type {
   LongExportAnchor,
   LongExportCanvas,
   LongExportCanvasRatio,
+  LongExportCover,
+  LongExportCoverRatio,
   LongExportPageNumber,
   LongExportPosition,
   LongExportSanitize,
@@ -883,6 +887,33 @@ function normalizeWatermarkRandom(raw: unknown, fallback: LongExportWatermarkRan
 }
 
 /**
+ * 封面归一化：只认合法比例与字符串字段。
+ *
+ * 返回 `undefined` 表示「这份设置里没有封面」。调用方据此判断要不要写回 ——
+ * 套用导出方案时 `Object.assign` 不能被一个空的 `cover` 把当前章节的封面清掉。
+ */
+export function normalizeLongExportCover(input: unknown): LongExportCover | undefined {
+  if (!input || typeof input !== 'object') return undefined
+  const raw = input as Partial<LongExportCover>
+  const coverImage = typeof raw.coverImage === 'string' ? raw.coverImage : ''
+  const images = (value: unknown): string[] =>
+    Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === 'string' && !!item))] : []
+  const uploadedImages = images(raw.uploadedImages)
+  const aiImages = images(raw.aiImages)
+  if (!coverImage && !bool(raw.enabled, false) && !uploadedImages.length && !aiImages.length) return undefined
+  return {
+    enabled: bool(raw.enabled, !!coverImage),
+    ratio: isCoverRatio(raw.ratio) ? raw.ratio : '3:4',
+    coverImage,
+    design: typeof raw.design === 'string' && raw.design ? raw.design : undefined,
+    uploadedImages: uploadedImages.length ? uploadedImages : undefined,
+    aiImages: aiImages.length ? aiImages : undefined,
+    aiRatio: typeof raw.aiRatio === 'string' && /^\d+(?:\.\d+)?:\d+(?:\.\d+)?$/.test(raw.aiRatio) ? raw.aiRatio : undefined,
+    updatedAt: Math.round(num(raw.updatedAt, 0, Number.MAX_SAFE_INTEGER, Date.now())),
+  }
+}
+
+/**
  * 把库里读出来的（可能是旧版本 / 手改坏的）设置补齐成合法值。
  * 缺字段一律补默认、越界一律夹回 —— 导出页任何一处输入都不该让主进程崩掉。
  */
@@ -896,7 +927,7 @@ export function normalizeLongExportSettings(input?: Partial<LongExportSettings> 
   const tex = (input.texture ?? {}) as Partial<LongExportTexture>
   const san = (input.sanitize ?? {}) as Partial<LongExportSettings['sanitize']>
 
-  return {
+  const result: LongExportSettings = {
     version: 4,
     canvas: {
       enabled: bool(cv.enabled, base.canvas.enabled),
@@ -957,6 +988,9 @@ export function normalizeLongExportSettings(input?: Partial<LongExportSettings> 
     output: input.output === 'zip' || input.output === 'folder' ? input.output : base.output,
     namePrefix: str(input.namePrefix, '').slice(0, 40),
   }
+  const cover = normalizeLongExportCover(input.cover)
+  if (cover) result.cover = cover
+  return result
 }
 
 // ============================================================

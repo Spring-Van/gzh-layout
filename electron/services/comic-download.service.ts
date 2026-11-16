@@ -67,6 +67,12 @@ export async function downloadWithRetry(
   retries = 3,
   delayMs = 1000
 ): Promise<Buffer> {
+  // 内联 dataURL（封面刚做完、还没来得及外置时会出现）：直接解 base64，别丢给 axios
+  if (url.startsWith('data:image/')) {
+    const comma = url.indexOf(',')
+    if (comma < 0) throw new Error('图片 dataURL 格式不合法')
+    return Buffer.from(url.slice(comma + 1), 'base64')
+  }
   // 项目里外置的图片是 `app-image://comic/...` 本地引用，不是网络地址 ——
   // 交给 axios 会直接失败。这里直接读盘（路径解析已含目录穿越校验）。
   const localPath = resolveComicImageToFsPath(url);

@@ -16,7 +16,7 @@
     </div>
 
     <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-3">
-      <div v-if="!items.length" class="flex h-full flex-col items-center justify-center gap-2 text-text-muted">
+      <div v-if="!items.length && !cover" class="flex h-full flex-col items-center justify-center gap-2 text-text-muted">
         <ImageIcon :size="30" class="opacity-40" />
         <p class="text-xs">这一章还没有已采纳的成图</p>
         <p class="text-[11px]">回到分镜页生成并采纳图片后，这里会出现可导出的成图</p>
@@ -27,6 +27,30 @@
       </div>
 
       <div v-else class="grid gap-2" style="grid-template-columns: repeat(auto-fill, minmax(132px, 1fr))">
+        <!-- 封面：始终第一张，不参与选中与页码 -->
+        <button
+          v-if="cover"
+          class="group relative overflow-hidden rounded-lg border-2 border-cyan-500/50 bg-elevated text-left"
+          title="编辑封面"
+          @click="emit('edit-cover')"
+        >
+          <div class="aspect-[3/4] w-full overflow-hidden">
+            <img :src="cover.imageUrl" alt="封面" class="h-full w-full object-cover" draggable="false" />
+          </div>
+          <span class="absolute left-1.5 top-1.5 rounded bg-cyan-500 px-1.5 py-0.5 text-[10px] font-medium text-white">封面</span>
+          <div class="absolute inset-x-1.5 bottom-1.5 opacity-0 transition-opacity group-hover:opacity-100">
+            <span class="xp-thumb-btn w-full">编辑封面</span>
+          </div>
+        </button>
+        <button
+          v-else
+          class="flex aspect-[3/4] w-full flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-border-default text-text-muted transition-colors hover:border-cyan-500/50 hover:text-cyan-400"
+          @click="emit('make-cover')"
+        >
+          <Plus :size="18" />
+          <span class="text-[10px]">制作封面</span>
+        </button>
+
         <div
           v-for="item in items"
           :key="item.panelId"
@@ -83,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { Check, ImageIcon, Maximize2, Sparkles } from 'lucide-vue-next'
+import { Check, ImageIcon, Maximize2, Plus, Sparkles } from 'lucide-vue-next'
 
 export interface ExportGridItem {
   panelId: string
@@ -99,6 +123,8 @@ defineProps<{
   effectSummary: string[]
   /** 当前章节名（标题右侧小字） */
   chapterName: string
+  /** 当前章节的封面（有值显示缩略图，没有显示「制作封面」卡片） */
+  cover?: { imageUrl: string; ratio: string } | null
 }>()
 
 const emit = defineEmits<{
@@ -106,6 +132,8 @@ const emit = defineEmits<{
   (e: 'zoom', item: ExportGridItem): void
   (e: 'preview', item: ExportGridItem): void
   (e: 'back-to-storyboard'): void
+  (e: 'make-cover'): void
+  (e: 'edit-cover'): void
 }>()
 </script>
 
