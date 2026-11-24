@@ -21,6 +21,13 @@ export const LAUNCHERS: LauncherItem[] = [
     icon: 'image-studio',
   },
   {
+    key: 'image-logs',
+    path: '/image-logs',
+    title: '绘图日志',
+    desc: '请求参数与返回值',
+    icon: 'image-logs',
+  },
+  {
     key: 'comic',
     path: '/comic/projects',
     title: '漫画工作台',

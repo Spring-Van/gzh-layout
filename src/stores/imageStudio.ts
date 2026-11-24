@@ -328,7 +328,8 @@ export const useImageStudioStore = defineStore('imageStudio', () => {
           task.taskId = taskId
         },
         controller.signal,
-        task.requestedSize
+        task.requestedSize,
+        { source: 'image-studio' }
       )
 
       task.taskId ||= result.taskId

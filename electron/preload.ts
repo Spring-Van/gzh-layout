@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     load: () => ipcRenderer.invoke('prompt-studio:load'),
     save: (data: unknown) => ipcRenderer.invoke('prompt-studio:save', data),
   },
+  imageRequestLog: {
+    append: (record: unknown) => ipcRenderer.invoke('image-request-log:append', record),
+    update: (record: unknown) => ipcRenderer.invoke('image-request-log:update', record),
+    list: (query: unknown) => ipcRenderer.invoke('image-request-log:list', query),
+    get: (id: string) => ipcRenderer.invoke('image-request-log:get', id),
+    remove: (id: string) => ipcRenderer.invoke('image-request-log:remove', id),
+    clear: () => ipcRenderer.invoke('image-request-log:clear'),
+  },
   db: {
     init: () => ipcRenderer.invoke('db:init'),
     getAllProjects: () => ipcRenderer.invoke('db:getAllProjects'),

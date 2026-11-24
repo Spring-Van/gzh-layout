@@ -144,7 +144,124 @@ describe('openaiImageService — 兼容模式下的参考图风险提示', () =>
   });
 });
 
+describe('openaiImageService — 中转站返回脏数据', () => {
+  beforeEach(() => {
+    proxy.mockReset();
+    fetchBase64.mockReset();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('FileReader', FakeFileReader);
+  });
+
+  it('自动去掉 URL 外层反引号，避免误报「未返回可识别图片」', async () => {
+    proxy.mockResolvedValue({
+      status: 200,
+      data: { data: [{ url: '`https://cdn.example.com/out.png`' }] },
+    });
+    fetchBase64.mockResolvedValue({ success: true, base64: 'aW1n', mimetype: 'image/png' });
+
+    const result = await openaiImageService.generate('test-key', {
+      model: 'gpt-image-2',
+      prompt: '测试画面',
+      baseUrl: 'https://relay.example.com/v1',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.images[0].startsWith('data:image/png;base64,')).toBe(true);
+    expect(fetchBase64).toHaveBeenCalledWith('https://cdn.example.com/out.png');
+  });
+
+  it('URL 下载失败时给出可定位的原因', async () => {
+    proxy.mockResolvedValue({
+      status: 200,
+      data: { data: [{ url: 'https://cdn.example.com/missing.png' }] },
+    });
+    fetchBase64.mockResolvedValue({ success: false, error: '未注入' });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      statusText: 'Not Found',
+    }));
+
+    const result = await openaiImageService.generate('test-key', {
+      model: 'gpt-image-2',
+      prompt: '测试画面',
+      baseUrl: 'https://relay.example.com/v1',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('接口已返回图片链接，但读取失败');
+  });
+});
+
+describe('openaiImageService — response_format', () => {
+  beforeEach(() => {
+    proxy.mockReset();
+    fetchBase64.mockReset();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('FileReader', FakeFileReader);
+    proxy.mockResolvedValue(OK_PROXY_RESPONSE);
+  });
+
+  it('默认在 JSON 请求体里带 b64_json', async () => {
+    await openaiImageService.generate('test-key', {
+      model: 'gpt-image-2',
+      prompt: '测试画面',
+      baseUrl: 'https://relay.example.com/v1',
+    });
+
+    const body = JSON.parse(proxy.mock.calls[0][0].body);
+    expect(body.response_format).toBe('b64_json');
+  });
+
+  it('选择 url 时按 url 下发', async () => {
+    await openaiImageService.generate('test-key', {
+      model: 'gpt-image-2',
+      prompt: '测试画面',
+      baseUrl: 'https://relay.example.com/v1',
+      extraParams: { responseFormat: 'url' },
+    });
+
+    expect(JSON.parse(proxy.mock.calls[0][0].body).response_format).toBe('url');
+  });
+
+  it('编辑接口（multipart）把 response_format 作为表单字段', async () => {
+    fetchBase64.mockResolvedValue({ success: true, base64: 'aGVsbG8=', mimetype: 'image/png' });
+
+    await openaiImageService.generate('test-key', {
+      model: 'gpt-image-2',
+      prompt: '测试画面',
+      images: ['https://cdn.example.com/ref.png'],
+      baseUrl: 'https://relay.example.com/v1',
+    });
+
+    const request = proxy.mock.calls[0][0];
+    expect(request.formData.fields.response_format).toBe('b64_json');
+  });
+
+  it('官方 gpt-image 固定返回 Base64，不下发该字段避免 400', async () => {
+    await openaiImageService.generate('test-key', {
+      model: 'gpt-image-1',
+      prompt: '测试画面',
+      baseUrl: 'https://api.openai.com/v1',
+    });
+
+    expect(JSON.parse(proxy.mock.calls[0][0].body).response_format).toBeUndefined();
+  });
+
+  it('官方 dall-e-3 仍按配置下发 response_format', async () => {
+    await openaiImageService.generate('test-key', {
+      model: 'dall-e-3',
+      prompt: '测试画面',
+      baseUrl: 'https://api.openai.com/v1',
+      extraParams: { responseFormat: 'url' },
+    });
+
+    expect(JSON.parse(proxy.mock.calls[0][0].body).response_format).toBe('url');
+  });
+});
+
 describe('openaiImageService — 远端参考图走主进程取图', () => {
+
   beforeEach(() => {
     proxy.mockReset();
     fetchBase64.mockReset();
@@ -173,13 +290,10 @@ describe('openaiImageService — 远端参考图走主进程取图', () => {
     expect(request.formData.files[0]).toMatchObject({ field: 'image[]', base64: 'aGVsbG8=' });
   });
 
-  it('主进程取图失败时回落渲染进程 fetch，并在报错里点出来源', async () => {
+  it('主进程取图失败时直接报真实原因，不再回落渲染层掩盖成 Failed to fetch', async () => {
     fetchBase64.mockResolvedValue({ success: false, error: 'HTTP 403' });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: false,
-      status: 403,
-      statusText: 'Forbidden',
-    }));
+    const fetchStub = vi.fn();
+    vi.stubGlobal('fetch', fetchStub);
 
     const result = await openaiImageService.generate('test-key', {
       model: 'gpt-image-2',
@@ -193,6 +307,7 @@ describe('openaiImageService — 远端参考图走主进程取图', () => {
     expect(result.error).toContain('403');
     // 只报一句 "Failed to fetch" 等于没线索，必须带上是哪张图（host）
     expect(result.error).toContain('cdn.example.com');
+    expect(fetchStub).not.toHaveBeenCalled();
   });
 
   it('dataURL 参考图完全不走网络', async () => {

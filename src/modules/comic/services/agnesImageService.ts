@@ -6,6 +6,7 @@
  */
 import { comicProxy } from '@/api/comic'
 import { sanitizeRawResponse } from './rawResponse'
+import type { ImageRequestLogSink } from '@/modules/image-log/types'
 
 export interface AgnesGenerateOptions {
   model: string
@@ -17,6 +18,8 @@ export interface AgnesGenerateOptions {
   responseFormat?: 'url' | 'b64_json'
   /** 取消信号：IPC 代理无法中断已发出的请求，但能在请求前后立即停止 */
   signal?: AbortSignal
+  /** 绘图日志：记录真实请求与响应（由统一入口注入） */
+  log?: ImageRequestLogSink
 }
 
 /** Agnes 生图结果（含实际参数与原始响应） */
@@ -76,11 +79,38 @@ export const agnesImageService = {
     }
     if (options.ratio) body.ratio = options.ratio
 
-    const response = await comicProxy.proxy({
+    const targetUrl = buildTargetUrl(options.baseUrl)
+    const headers = { Authorization: `Bearer ${apiKey}` }
+    const startedAt = Date.now()
+
+    let response: Awaited<ReturnType<typeof comicProxy.proxy>>
+    try {
+      response = await comicProxy.proxy({
+        method: 'POST',
+        targetUrl,
+        headers,
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      options.log?.recordExchange({
+        method: 'POST',
+        url: targetUrl,
+        requestHeaders: headers,
+        requestBody: body,
+        startedAt,
+        error: error instanceof Error ? error.message : '请求失败',
+      })
+      throw error
+    }
+
+    options.log?.recordExchange({
       method: 'POST',
-      targetUrl: buildTargetUrl(options.baseUrl),
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(body),
+      url: targetUrl,
+      requestHeaders: headers,
+      requestBody: body,
+      status: response.status,
+      responseBody: response.data,
+      startedAt,
     })
     options.signal?.throwIfAborted()
     const payload = (response.data || {}) as AgnesResponse

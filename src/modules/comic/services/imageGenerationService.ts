@@ -1,4 +1,5 @@
 import type { ImageActualParams, ModelConfig, OpenAIImageParams } from '@comic/types'
+import { resolveSize } from '@/shared/image/sizeMath'
 import type { ResolvedSize } from '@/shared/image/sizeMath'
 import { resolveModelInputImages } from '@/shared/image/imageUrl'
 import { grsaiService } from './grsaiService'
@@ -6,6 +7,9 @@ import { duomiService } from './duomiService'
 import { openaiImageService } from './openaiImageService'
 import { agnesImageService } from './agnesImageService'
 import { sanitizeRawResponse } from './rawResponse'
+import { createImageRequestLog, sanitizeImageUrl } from '@/modules/image-log/services/imageRequestLog'
+import type { ImageRequestLogHandle } from '@/modules/image-log/services/imageRequestLog'
+import type { ImageRequestMeta } from '@/modules/image-log/types'
 
 export interface GenerateResult {
   success: boolean
@@ -65,12 +69,40 @@ export const imageGenerationService = {
     onProgress?: (progress: number, status: string) => void,
     onTaskCreated?: (taskId: string) => void,
     signal?: AbortSignal,
-    size?: ResolvedSize
+    size?: ResolvedSize,
+    meta?: ImageRequestMeta
   ): Promise<GenerateResult> {
-    if (!modelConfig.apiKey) return { success: false, error: '请先在系统设置中配置模型的 API Key' }
-    if (signal?.aborted) return { success: false, error: '已取消' }
-
     const apiSource = modelConfig.apiSource || 'grsai'
+    // 日志上下文先建：连「没配 Key」「参数报错」这类没有 HTTP 往来的失败也要留痕
+    const log = createImageRequestLog({
+      meta,
+      model: {
+        id: modelConfig.id,
+        name: modelConfig.name,
+        model: modelConfig.model || '',
+        apiSource,
+        baseUrl: modelConfig.baseUrl
+      },
+      request: {
+        prompt,
+        aspectRatio,
+        resolution,
+        quality,
+        size,
+        // 参考图在发送前会被转成 base64，日志只记原始地址形态（避免把几 MB 数据写进日志）
+        referenceImages: imageUrls
+      }
+    })
+
+    if (!modelConfig.apiKey) {
+      log.fail('请先在系统设置中配置模型的 API Key')
+      return { success: false, error: '请先在系统设置中配置模型的 API Key' }
+    }
+    if (signal?.aborted) {
+      log.cancel()
+      return { success: false, error: '已取消' }
+    }
+
     const startedAt = Date.now()
 
     try {
@@ -82,19 +114,23 @@ export const imageGenerationService = {
       const inputImages = await resolveModelInputImages(imageUrls)
       let result: GenerateResult
       if (apiSource === 'duomi') {
-        result = await this.generateWithDuomiModel(modelConfig, prompt, inputImages, aspectRatio, quality, onProgress, onTaskCreated, signal, size)
+        result = await this.generateWithDuomiModel(modelConfig, prompt, inputImages, aspectRatio, quality, onProgress, onTaskCreated, signal, size, log)
       } else if (apiSource === 'agnes') {
-        result = await this.generateWithAgnesModel(modelConfig, prompt, inputImages, aspectRatio, resolution, onProgress, signal, size)
+        result = await this.generateWithAgnesModel(modelConfig, prompt, inputImages, aspectRatio, resolution, onProgress, signal, size, log)
       } else if (apiSource === 'openai') {
-        result = await this.generateWithOpenAIModel(modelConfig, prompt, inputImages, aspectRatio, resolution, quality, onProgress, signal, size)
+        result = await this.generateWithOpenAIModel(modelConfig, prompt, inputImages, aspectRatio, resolution, quality, onProgress, signal, size, log)
       } else {
-        result = await this.generateWithGrsaiModel(modelConfig, prompt, inputImages, aspectRatio, resolution, quality, onProgress, onTaskCreated, signal, size)
+        result = await this.generateWithGrsaiModel(modelConfig, prompt, inputImages, aspectRatio, resolution, quality, onProgress, onTaskCreated, signal, size, log)
       }
-      return { ...result, durationMs: Date.now() - startedAt }
+      const finalResult: GenerateResult = { ...result, durationMs: Date.now() - startedAt }
+      settleRequestLog(log, finalResult)
+      return finalResult
     } catch (error) {
       const message = signal?.aborted
         ? '已取消'
         : error instanceof Error ? error.message : '未知错误'
+      if (signal?.aborted) log.cancel()
+      else log.fail(message)
       return { success: false, error: message, durationMs: Date.now() - startedAt }
     }
   },
@@ -111,18 +147,41 @@ export const imageGenerationService = {
     onProgress?: (progress: number, status: string) => void,
     maxAttempts = 120,
     interval = 5000,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    meta?: ImageRequestMeta
   ): Promise<GenerateResult> {
-    if (!modelConfig.apiKey) return { success: false, error: '请先在系统设置中配置模型的 API Key' }
-
     const apiSource = modelConfig.apiSource || 'grsai'
+    const log = createImageRequestLog({
+      meta: { source: 'comic-resume', ...meta },
+      model: {
+        id: modelConfig.id,
+        name: modelConfig.name,
+        model: modelConfig.model || '',
+        apiSource,
+        baseUrl: modelConfig.baseUrl
+      },
+      request: {
+        prompt: '',
+        resolution: '',
+        quality: '',
+        referenceImages: [],
+        note: `恢复任务 ${taskId}（仅轮询，无新请求参数）`
+      }
+    })
+
+    if (!modelConfig.apiKey) {
+      log.fail('请先在系统设置中配置模型的 API Key')
+      return { success: false, error: '请先在系统设置中配置模型的 API Key' }
+    }
 
     try {
       if (apiSource === 'openai') {
         // OpenAI 是同步接口，不支持任务恢复
+        log.fail('OpenAI 类型为同步接口，不支持任务恢复')
         return { success: false, error: 'OpenAI 类型为同步接口，不支持任务恢复，请重新生成', taskId }
       } else if (apiSource === 'agnes') {
         // Agnes generations 是同步接口，不会返回可轮询的 taskId。
+        log.fail('Agnes 类型为同步接口，不支持任务恢复')
         return { success: false, error: 'Agnes 类型为同步接口，不支持任务恢复，请重新生成', taskId }
       } else if (apiSource === 'duomi') {
         const result = await duomiService.waitForCompletion(
@@ -132,11 +191,14 @@ export const imageGenerationService = {
           onProgress,
           maxAttempts,
           interval,
-          signal
+          signal,
+          log
         )
-        return result.imageUrl
+        const finalResult: GenerateResult = result.imageUrl
           ? { success: true, imageUrl: result.imageUrl, taskId }
           : { success: false, error: result.error || '查询失败', taskId }
+        settleRequestLog(log, finalResult)
+        return finalResult
       } else {
         const result = await grsaiService.waitForCompletion(
           modelConfig.apiKey,
@@ -145,12 +207,17 @@ export const imageGenerationService = {
           onProgress,
           maxAttempts,
           interval,
-          signal
+          signal,
+          log
         )
-        return extractGrsaiResult(result)
+        const finalResult = extractGrsaiResult(result)
+        settleRequestLog(log, finalResult)
+        return finalResult
       }
     } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : '查询失败', taskId }
+      const message = error instanceof Error ? error.message : '查询失败'
+      log.fail(message, { taskId })
+      return { success: false, error: message, taskId }
     }
   },
 
@@ -168,7 +235,8 @@ export const imageGenerationService = {
     onProgress?: (progress: number, status: string) => void,
     onTaskCreated?: (taskId: string) => void,
     signal?: AbortSignal,
-    size?: ResolvedSize
+    size?: ResolvedSize,
+    log?: ImageRequestLogHandle
   ): Promise<GenerateResult> {
     const model = modelConfig.model || 'nano-banana-2'
     // 自定义宽高时比例由宽高反推；auto 模式不传预设，让服务端按默认处理
@@ -183,7 +251,8 @@ export const imageGenerationService = {
       imageSize: requestPreset || (size?.mode === 'auto' ? undefined : resolution) || undefined,
       quality: quality || undefined,
       baseUrl: modelConfig.baseUrl,
-      signal
+      signal,
+      log
     })
 
     if (!createResult.taskId) return { success: false, error: '创建任务失败，未获取到 taskId' }
@@ -198,7 +267,8 @@ export const imageGenerationService = {
       (progress, status) => onProgress?.(progress, status),
       120,
       5000,
-      signal
+      signal,
+      log
     )
 
     return extractGrsaiResult(result)
@@ -217,7 +287,8 @@ export const imageGenerationService = {
     onProgress?: (progress: number, status: string) => void,
     onTaskCreated?: (taskId: string) => void,
     signal?: AbortSignal,
-    size?: ResolvedSize
+    size?: ResolvedSize,
+    log?: ImageRequestLogHandle
   ): Promise<GenerateResult> {
     const model = modelConfig.model || 'gpt-image-2'
     // 自定义宽高直接发像素；按比例/自动仍发比例，避免中转站不认任意像素
@@ -236,7 +307,8 @@ export const imageGenerationService = {
       // 这里强转会把界面上填的 auto 原样发给服务端变成 400
       quality: quality || undefined,
       baseUrl: modelConfig.baseUrl,
-      signal
+      signal,
+      log
     })
 
     if (!createResult.taskId) return { success: false, error: '创建任务失败，未获取到 taskId' }
@@ -251,7 +323,8 @@ export const imageGenerationService = {
       onProgress,
       120,
       5000,
-      signal
+      signal,
+      log
     )
 
     const actualParams: ImageActualParams = {
@@ -292,11 +365,12 @@ export const imageGenerationService = {
     prompt: string,
     imageUrls: string[],
     aspectRatio: string,
-    _resolution: string,
+    resolution: string,
     quality: string,
     onProgress?: (progress: number, status: string) => void,
     signal?: AbortSignal,
-    size?: ResolvedSize
+    size?: ResolvedSize,
+    log?: ImageRequestLogHandle
   ): Promise<GenerateResult> {
     const model = modelConfig.model || 'gpt-image-2'
 
@@ -310,8 +384,8 @@ export const imageGenerationService = {
       }
     }
 
-    // OpenAI 官方只接受固定尺寸枚举，自定义宽高也先由比例映射到最近的合法尺寸
-    const requestSize = mapAspectRatioToSize(size?.ratio || aspectRatio)
+    // 尺寸：中转站支持任意 WxH 时透传实际设置，官方 OpenAI 仍走固定枚举
+    const requestSize = resolveOpenAIRequestSize(size, aspectRatio, resolution, modelConfig.baseUrl)
 
     onProgress?.(10, 'generating')
 
@@ -324,6 +398,7 @@ export const imageGenerationService = {
       extraParams,
       baseUrl: modelConfig.baseUrl,
       signal,
+      log,
     })
 
     if (result.success && result.images.length > 0) {
@@ -365,7 +440,8 @@ export const imageGenerationService = {
     resolution: string,
     onProgress?: (progress: number, status: string) => void,
     signal?: AbortSignal,
-    size?: ResolvedSize
+    size?: ResolvedSize,
+    log?: ImageRequestLogHandle
   ): Promise<GenerateResult> {
     onProgress?.(10, 'generating')
     // Agnes 只认 1K/2K/4K 预设 + 比例，自定义宽高折算成最接近的预设
@@ -389,6 +465,7 @@ export const imageGenerationService = {
       baseUrl: modelConfig.baseUrl,
       responseFormat,
       signal,
+      log,
     })
     const actualParams: ImageActualParams = {
       revisedPrompt: result.actualParams?.revisedPrompt,
@@ -411,6 +488,89 @@ export const imageGenerationService = {
       rawResponse: result.raw
     }
   }
+}
+
+/**
+ * 日志收尾：把最终结果（状态、任务 id、成图、实际参数、耗时）写回请求记录。
+ *
+ * 仍兼容旧逻辑：`imageUrls` 为空但 `imageUrl` 有值时也视为成功，
+ * 与生图工作台对结果的判断保持一致。
+ */
+function settleRequestLog(log: ImageRequestLogHandle, result: GenerateResult): void {
+  const urls = result.imageUrls?.length
+    ? result.imageUrls
+    : result.imageUrl
+      ? [result.imageUrl]
+      : []
+
+  if (result.success && urls.length > 0) {
+    log.finish({
+      status: 'success',
+      taskId: result.taskId,
+      // OpenAI 系会返回 data URL（几 MB base64），日志里只留体积占位
+      imageUrls: urls.map(sanitizeImageUrl),
+      actualParams: result.actualParams,
+      warning: result.warning,
+      durationMs: result.durationMs
+    })
+    return
+  }
+
+  log.fail(result.error || '生成失败', {
+    taskId: result.taskId,
+    actualParams: result.actualParams,
+    durationMs: result.durationMs
+  })
+}
+
+/**
+ * 官方 OpenAI / Azure 只接受固定尺寸枚举（1024x1024 / 1536x1024 / 1024x1536 / auto），
+ * 中转站通常支持任意 WxH。这里按 baseUrl 区分，避免向官方端发送非法尺寸。
+ */
+function isOfficialOpenAIHost(baseUrl?: string): boolean {
+  if (!baseUrl?.trim()) return true
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'api.openai.com' || host.endsWith('.openai.com') || host.endsWith('.openai.azure.com')
+  } catch {
+    // baseUrl 不是合法 URL 时按中转站处理（后续请求本身会报错，日志里能看到）
+    return false
+  }
+}
+
+/** 比例 + 1K/2K/4K 预设 → 实际像素；非预设分辨率/非比例字符串交给调用方回退 */
+function resolveSizeFromPreset(aspectRatio: string, resolution: string): ResolvedSize | undefined {
+  const preset = resolution?.trim().toUpperCase()
+  if (!['1K', '2K', '4K'].includes(preset)) return undefined
+  // aspectRatio 可能是 auto / 空串 / 自定义文案，只有明确的「比例」或「WxH」才换算像素
+  if (!/^(\d+(?:\.\d+)?:\d+(?:\.\d+)?|\d{2,4}x\d{2,4})$/i.test(aspectRatio?.trim() || '')) return undefined
+  return resolveSize({ mode: 'ratio', ratio: aspectRatio, preset })
+}
+
+/**
+ * 计算发给 OpenAI 兼容接口的 size。
+ *
+ * 之前这里只按比例映射到固定枚举，导致「设置图像尺寸」在 2K/4K、自定义宽高时
+ * 全部退化成 1024x1536。中转站（如 api.huahuaapi.com）实际支持任意 WxH，
+ * 因此非官方域名一律透传用户设置的像素；官方仍保持枚举。
+ */
+function resolveOpenAIRequestSize(
+  size: ResolvedSize | undefined,
+  aspectRatio: string,
+  resolution: string,
+  baseUrl?: string
+): string {
+  // 老配置可能直接把 1728x2304 写进比例字段
+  if (!size && /^\d{2,4}x\d{2,4}$/.test(aspectRatio || '')) return aspectRatio
+
+  const effective = size ?? resolveSizeFromPreset(aspectRatio, resolution)
+  const official = isOfficialOpenAIHost(baseUrl)
+
+  if (!official && effective && effective.mode !== 'auto' && effective.width && effective.height) {
+    return `${effective.width}x${effective.height}`
+  }
+
+  return mapAspectRatioToSize(effective?.ratio || aspectRatio)
 }
 
 /**

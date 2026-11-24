@@ -6,6 +6,7 @@
 
 import { buildApiUrl } from './apiUrl'
 import { abortableDelay } from './abortableDelay'
+import type { ImageRequestLogSink } from '@/modules/image-log/types'
 
 /** 生图任务结果 */
 export interface GrsaiTaskResult {
@@ -38,6 +39,8 @@ export interface GrsaiGenerateOptions {
   baseUrl?: string
   /** 取消信号：轮询边界与请求本身都会检查 */
   signal?: AbortSignal
+  /** 绘图日志：记录真实请求与响应（由统一入口注入） */
+  log?: ImageRequestLogSink
 }
 
 export const grsaiService = {
@@ -60,7 +63,8 @@ export const grsaiService = {
       quality,
       replyType = 'async',
       baseUrl,
-      signal
+      signal,
+      log
     } = options
 
     const body: Record<string, unknown> = {
@@ -75,15 +79,42 @@ export const grsaiService = {
 
     // baseUrl 填到 /v1 也能用：归一规则见 apiUrl.ts（直接拼会变成 /v1/v1/api/generate）
     const url = buildApiUrl(baseUrl, '/v1/api/generate', this.defaultBaseUrl)
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    }
+    const startedAt = Date.now()
 
-    const response = await fetch(url, {
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal
+      })
+    } catch (error) {
+      log?.recordExchange({
+        method: 'POST',
+        url,
+        requestHeaders: headers,
+        requestBody: body,
+        startedAt,
+        error: error instanceof Error ? error.message : '请求失败'
+      })
+      throw error
+    }
+
+    // clone 一份用于日志：响应体只会被读一次，日志失败不能影响主流程
+    const responseText = await response.clone().text()
+    log?.recordExchange({
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(body),
-      signal
+      url,
+      requestHeaders: headers,
+      requestBody: body,
+      status: response.status,
+      responseBody: responseText,
+      startedAt
     })
 
     if (!response.ok) {
@@ -111,17 +142,42 @@ export const grsaiService = {
     apiKey: string,
     taskId: string,
     baseUrl: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    log?: ImageRequestLogSink
   ): Promise<GrsaiTaskResult> {
     const url = buildApiUrl(baseUrl, `/v1/api/result?id=${encodeURIComponent(taskId)}`, this.defaultBaseUrl)
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    }
+    const startedAt = Date.now()
 
-    const response = await fetch(url, {
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal
+      })
+    } catch (error) {
+      log?.recordExchange({
+        method: 'GET',
+        url,
+        requestHeaders: headers,
+        startedAt,
+        error: error instanceof Error ? error.message : '查询失败'
+      })
+      throw error
+    }
+
+    const responseText = await response.clone().text()
+    log?.recordExchange({
       method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-      },
-      signal
+      url,
+      requestHeaders: headers,
+      status: response.status,
+      responseBody: responseText,
+      startedAt
     })
 
     if (!response.ok) {
@@ -152,13 +208,14 @@ export const grsaiService = {
     onProgress?: (progress: number, status: string) => void,
     maxAttempts = 120,
     interval = 5000,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    log?: ImageRequestLogSink
   ): Promise<GrsaiTaskResult> {
     let attempts = 0
 
     while (attempts < maxAttempts) {
       signal?.throwIfAborted()
-      const result = await this.queryResult(apiKey, taskId, baseUrl, signal)
+      const result = await this.queryResult(apiKey, taskId, baseUrl, signal, log)
 
       if (onProgress && result.progress !== undefined) {
         onProgress(result.progress, result.status || 'unknown')

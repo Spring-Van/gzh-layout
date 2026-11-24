@@ -101,6 +101,9 @@
               />
             </div>
             <p v-if="resolved.normalized" class="mt-1.5 text-[11px] leading-4 text-amber-400">{{ resolved.note }}</p>
+            <p class="mt-1.5 text-[11px] leading-4 text-text-muted">
+              宽高需为 16 的倍数；最长边 ≤ 3840；比例 ≤ 3:1；总像素 65.5 万–829 万
+            </p>
           </div>
         </div>
 

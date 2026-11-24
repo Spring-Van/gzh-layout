@@ -7,6 +7,18 @@
  * 因此模型输出的 <script> 之类无法穿透。
  */
 
+/**
+ * 去掉行内 Markdown 强调标记（`**人物**` / `__人物__` / `*人物*` / `_人物_`）。
+ *
+ * 外部 AI 常把标题与字段名加粗；结构解析按裸文本匹配协议，不去掉会整段识别失败。
+ * 只剥配对包裹的标记，不动正文里单独出现的 `*` / `_`（列表符、snake_case 等）。
+ */
+export function stripMarkdownEmphasis(value: string): string {
+  return value
+    .replace(/\*\*|__/g, '')
+    .replace(/^\s*([*_])(?=\S)([\s\S]*?\S)\1\s*$/, '$2')
+}
+
 /** HTML 特殊字符转义，防止模型输出注入标签。 */
 export function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')

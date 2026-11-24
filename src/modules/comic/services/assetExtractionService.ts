@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid'
 import { llmService } from './llmService'
 import { defaultTemplateContent, renderPromptTemplate } from './promptTemplateRegistry'
+import { stripMarkdownEmphasis } from '@comic/utils/markdown'
 import type {
   LongProjectAsset,
   LongProjectAssetExtractionCandidate,
@@ -59,7 +60,7 @@ function matchExistingAsset(candidate: Pick<LongProjectAssetExtractionCandidate,
 }
 
 function typeFromHeading(value: string): LongProjectAssetType | undefined {
-  const key = value.trim().replace(/[：:]/g, '')
+  const key = stripMarkdownEmphasis(value).trim().replace(/[：:]/g, '')
   return key === '人物' ? 'character' : key === '场景' ? 'scene' : key === '道具' ? 'prop' : undefined
 }
 
@@ -105,7 +106,8 @@ export function parseCandidateContent(content: string): ParsedCandidateFields {
     pendingStateFields = {}
   }
   for (const rawLine of content.replace(/\r/g, '').split('\n')) {
-    const line = rawLine.trim()
+    // 外部 AI 常把字段名加粗（`- **别名**：…`、`### **视觉状态：X**`），先剥掉强调标记再匹配协议
+    const line = stripMarkdownEmphasis(rawLine.trim())
     // ### 视觉状态：xxx → 开启一个新状态块；同名状态已存在（如已按字段形式输出）时复用
     const stateHeading = line.match(/^###\s*(?:视觉状态|视觉版本)[：:]\s*(.+)$/)
     if (stateHeading) {
@@ -189,7 +191,8 @@ function parseChineseAssetReport(content: string): LongProjectAssetExtractionCan
     contentLines = []
   }
   for (const rawLine of content.replace(/\r/g, '').split('\n')) {
-    const line = rawLine.trim()
+    // 外部 AI 常把标题加粗（`# **人物**`、`## **资产名**`），先剥掉强调标记再匹配协议
+    const line = stripMarkdownEmphasis(rawLine.trim())
     const heading = line.match(/^#\s+(.+)$/)
     if (heading) { flush(); currentType = typeFromHeading(heading[1]); continue }
     const item = line.match(/^##\s+(.+)$/)
@@ -304,6 +307,14 @@ export interface AssetExtractionContext {
 }
 
 /**
+ * 剧本兜底底稿的说明头：与 buildExtractionSourceText 同源。
+ * 提示词组装时据此判断「剧本是否已经整份进入章节底稿」，避免同一份剧本被渲染两遍。
+ */
+const SCRIPT_FALLBACK_HEADER = '（说明：本章从剧本开始创作，无原文；以下为漫画剧本全文，请以此作为提取底稿。）'
+/** 无原文时，{{漫画剧本}} 段改为一句指路说明，不再重复整份剧本。 */
+const SCRIPT_IN_SOURCE_NOTE = '（本章无原文：剧本全文已作为上方【章节原文】底稿提供，此处不再重复。）'
+
+/**
  * 组装资产提取的"章节底稿"：原文优先；本章从剧本开始（无原文）时以漫画剧本兜底，
  * 并加说明头告知模型底稿来源，避免误把剧本当作原文。
  * 两者皆空时返回空串（调用方以此判定是否允许提取）。
@@ -313,7 +324,7 @@ export function buildExtractionSourceText(original: string, script: string): str
   if (trimmedOriginal) return trimmedOriginal
   const trimmedScript = script.trim()
   if (!trimmedScript) return ''
-  return `（说明：本章从剧本开始创作，无原文；以下为漫画剧本全文，请以此作为提取底稿。）\n\n${trimmedScript}`
+  return `${SCRIPT_FALLBACK_HEADER}\n\n${trimmedScript}`
 }
 
 /** 一格「人物」字段 → 角色名数组（支持 、／，／, 分隔）。 */
@@ -336,6 +347,8 @@ export function panelCastNames(panel: LongProjectStoryboardPanel): string[] {
  */
 export function buildAssetExtractionPrompt(templateContent: string, chapterContent: string, context: AssetExtractionContext = {}): string {
   const existingAssets = context.existingAssets ?? []
+  // 无原文时剧本已整份拼进「章节原文」底稿：这里再渲染一遍等于同一份剧本双倍占 token
+  const scriptInSource = Boolean(context.script?.trim()) && chapterContent.trimStart().startsWith(SCRIPT_FALLBACK_HEADER)
   const existingAssetsText = context.withoutExistingAssets
     ? '（本次不携带已有资产清单：请把本章出现的人物、场景、道具当作全新资产识别，不要沿用任何已有资产名或视觉状态名。）'
     : existingAssets.length
@@ -356,7 +369,7 @@ export function buildAssetExtractionPrompt(templateContent: string, chapterConte
     values: {
       章节原文: chapterContent,
       原文分析: context.analysis,
-      漫画剧本: context.script,
+      漫画剧本: scriptInSource ? SCRIPT_IN_SOURCE_NOTE : context.script,
       已有资产: existingAssetsText,
     },
   })

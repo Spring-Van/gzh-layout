@@ -9,6 +9,7 @@ import { registerExtractIpc } from './ipc/extract'
 import { registerComicIpc } from './ipc/comic'
 import { registerStorageIpc } from './ipc/storage'
 import { registerPromptStudioIpc } from './ipc/promptStudio'
+import { registerImageRequestLogIpc } from './ipc/imageLog'
 import { pruneHistoryImagesOnStartup } from './services/image-storage.service'
 import { dbService } from './services/database.service'
 import { comicDbService } from './services/comic-database.service'
@@ -121,4 +122,5 @@ app.whenReady().then(async () => {
   registerComicIpc()
   registerStorageIpc()
   registerPromptStudioIpc()
+  registerImageRequestLogIpc()
 })

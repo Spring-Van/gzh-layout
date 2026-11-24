@@ -81,6 +81,7 @@ import {
   Image as ImageIcon,
   Images,
   Palette,
+  ScrollText,
   Settings as SettingsIcon,
   Sparkles,
   Zap,
@@ -102,6 +103,7 @@ const tabStore = useTabStore();
 const iconMap: Record<string, LucideIcon> = {
   home: Bookmark,
   "image-studio": ImageIcon,
+  "image-logs": ScrollText,
   comic: Zap,
   "wechat-flow": Globe,
   extract: Download,

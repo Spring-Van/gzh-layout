@@ -74,6 +74,12 @@ const routes: RouteRecordRaw[] = [
     meta: { tab: { key: 'image-studio', title: '生图工作台', icon: 'image-studio', component: 'ImageStudioView' } },
   },
   {
+    path: '/image-logs',
+    name: 'ImageLogs',
+    component: () => import('../pages/ImageLogsView.vue'),
+    meta: { tab: { key: 'image-logs', title: '绘图日志', icon: 'image-logs', component: 'ImageLogsView' } },
+  },
+  {
     path: '/gallery',
     name: 'Gallery',
     component: () => import('../pages/GalleryView.vue'),

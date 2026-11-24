@@ -69,6 +69,34 @@ describe('imageFetchService — 主进程按 URL 取图', () => {
     expect(result.error).toContain('图片过大');
   });
 
+  it('HTTPS 被网络层干扰时自动回退 HTTP 入口', async () => {
+    axiosGet
+      .mockRejectedValueOnce(new Error('timeout of 15000ms exceeded'))
+      .mockResolvedValueOnce({
+        status: 200,
+        data: Buffer.from('png-bytes'),
+        headers: { 'content-type': 'image/png' },
+      });
+
+    const result = await service.fetchAsBase64('https://img.tuba.ink/a.png');
+
+    expect(result.success).toBe(true);
+    expect(axiosGet).toHaveBeenNthCalledWith(
+      2,
+      'http://img.tuba.ink/a.png',
+      expect.anything(),
+    );
+  });
+
+  it('明确的 HTTP 403 不做 HTTP 回退', async () => {
+    axiosGet.mockResolvedValue({ status: 403, data: Buffer.from(''), headers: {} });
+
+    const result = await service.fetchAsBase64('https://cdn.example.com/a.png');
+
+    expect(result.error).toBe('HTTP 403');
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+  });
+
   it('只接受 http(s)，本地协议由渲染层处理', async () => {
     const result = await service.fetchAsBase64('app-image://comic/a.png');
 

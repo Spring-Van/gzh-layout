@@ -192,7 +192,6 @@
 
         <LongProjectScriptTab
           v-show="activeTab === 'script'"
-          :source-content="draftContent"
           :analysis-content="analysisDoc?.content ?? ''"
           :script-doc="scriptDoc"
           :source-changed="scriptSourceChanged"

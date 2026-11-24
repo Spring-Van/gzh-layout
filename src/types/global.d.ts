@@ -7,6 +7,11 @@ import type {
   ImageFilterOptions,
 } from '../features/extract/types';
 import type { PromptStudioPayload } from '../features/prompt-studio/types';
+import type {
+  ImageRequestLog,
+  ImageRequestLogListResult,
+  ImageRequestLogQuery,
+} from '../modules/image-log/types';
 
 export { };
 
@@ -163,6 +168,14 @@ declare global {
       promptStudio: {
         load: () => Promise<PromptStudioPayload | null>;
         save: (data: PromptStudioPayload) => Promise<{ success: boolean }>;
+      };
+      imageRequestLog: {
+        append: (record: ImageRequestLog) => Promise<void>;
+        update: (record: ImageRequestLog) => Promise<void>;
+        list: (query: ImageRequestLogQuery) => Promise<ImageRequestLogListResult>;
+        get: (id: string) => Promise<ImageRequestLog | null>;
+        remove: (id: string) => Promise<void>;
+        clear: () => Promise<void>;
       };
       db: {
         init: () => Promise<{ success: boolean }>;

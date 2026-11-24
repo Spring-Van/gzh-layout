@@ -126,6 +126,7 @@ import {
   Moon,
   Palette,
   Plus,
+  ScrollText,
   Settings as SettingsIcon,
   Sparkles,
   Sun,
@@ -146,6 +147,7 @@ const { theme, toggle: toggleTheme } = useTheme();
 const iconMap: Record<string, LucideIcon> = {
   home: Home,
   'image-studio': ImageIcon,
+  'image-logs': ScrollText,
   comic: Zap,
   'wechat-flow': Globe,
   extract: Download,

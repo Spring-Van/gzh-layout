@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStoryboardResponse, parsePanelBlock, parsePageLevelBlock, serializePanelBlock, summarizeCells, cellCountLabel, resolvePanelCellLabel } from '../../src/modules/comic/services/storyboardService';
-import { parseAssetExtractionResponse, countCandidatesAppearances } from '../../src/modules/comic/services/assetExtractionService';
+import { parseAssetExtractionResponse, countCandidatesAppearances, buildAssetExtractionPrompt, buildExtractionSourceText } from '../../src/modules/comic/services/assetExtractionService';
 import { sanitizeExternalAiResult } from '../../src/modules/comic/services/manualImportService';
 
 describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
@@ -294,6 +294,55 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(candidates[0].importance).toBe('major');
     expect(candidates[0].states?.[0]?.name).toBe('阶段一');
     expect(candidates[1].type).toBe('scene');
+  });
+
+  it('分镜：外部 AI 给页头 / 格标题 / 字段名加粗时仍可解析', () => {
+    const content = [
+      '## **分镜 1 · 双格**',
+      '### **第1格**',
+      '- **景别**：近景',
+      '- **画面**：角色A推门而入。',
+      '- **台词**：角色A：“站住。”',
+    ].join('\n');
+    const panels = parseStoryboardResponse(content, [], 'c1', {});
+    expect(panels).toHaveLength(1);
+    expect(panels[0].cells?.[0]).toMatchObject({ shot: '近景', content: '角色A推门而入。', speaker: '角色A', dialogue: '站住。' });
+  });
+
+  it('资产：外部 AI 给标题 / 字段名加粗时仍可解析', () => {
+    const content = [
+      '# **人物**',
+      '## **角色C**',
+      '- **别名**：别称',
+      '- **重要性**：主要',
+      '- **描述**：主角',
+      '### **视觉状态：阶段一**',
+      '- **视觉描述**：外观描述',
+      '# **场景**',
+      '## **示例地点**',
+      '- **描述**：主角的家',
+    ].join('\n');
+    const candidates = parseAssetExtractionResponse(content, []);
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0]).toMatchObject({ name: '角色C', type: 'character', description: '主角' });
+    expect(candidates[0].aliases).toEqual(['别称']);
+    expect(candidates[0].states?.[0]?.name).toBe('阶段一');
+    expect(candidates[1]).toMatchObject({ name: '示例地点', type: 'scene' });
+  });
+
+  it('资产：无原文（剧本兜底）时提示词不重复渲染整份剧本', () => {
+    const script = '## 场景 S01\n- 剧情 1：角色C推门而入。';
+    const source = buildExtractionSourceText('', script);
+    const prompt = buildAssetExtractionPrompt('', source, { script });
+    // 剧本正文只出现一次（底稿里），{{漫画剧本}} 段替换为指路说明
+    expect(prompt.split('角色C推门而入').length - 1).toBe(1);
+    expect(prompt).toContain('此处不再重复');
+  });
+
+  it('资产：有原文时剧本正常单独渲染，不被去重逻辑误伤', () => {
+    const prompt = buildAssetExtractionPrompt('', '原文独有内容', { script: '剧本独有内容' });
+    expect(prompt).toContain('原文独有内容');
+    expect(prompt).toContain('剧本独有内容');
   });
 
   it('资产：无有效资产结构时抛错（导入弹窗据此红字提示格式不符）', () => {

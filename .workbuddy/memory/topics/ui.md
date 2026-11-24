@@ -133,3 +133,27 @@
 - 🔴 **模板里插值「数量」时，computed 必须返回数字**：`xxxCount` 这类命名的 computed 若直接返回数组（如
   `getSharedRefImages(blocks)` → `string[]`），模板会把整个数组 toString 插进文案（用户实报：共用属性标题变成
   `道具共用 ["app-image://…", …] 张参考图`）。所有 `Count / Total / length` 语义的 computed 结尾必须落 `.length`。
+- 🔴 **剧本页签 = 一张表，一行 = 纯文本的一行**（`LongProjectScriptTab` + `long-script/ScriptParagraphCard`）：
+  按**换行**切行，一行一条（`## 场景 S01`、`- 旁白：雨` 各成一行，前缀原样显示、不解析），空行不产行。
+  为什么不是「空行分段」：剧本生成返回的就是逐行 Markdown、全篇没有空行，按空行切整章只有一条（用户实报"导入后没有拆分"就是踩这个）。
+  改动一律走 `utils/scriptParagraphs.ts` 的 `serializeParagraphs` 回写，`before`/`after` 保存原始空白（含 CRLF 的 `\r`）保证往返逐字节一致。
+  🔴 **合并必须拼成一行**（`prev.text + cur.text`，不能留 `\n`）：留换行等于没合并，切一次纯文本再切回来又变回两条。
+  空行只在渲染层存在（序列化成多一个换行，重解析即收敛）。
+- 🔴 **每行两列：左「行号 + textarea」，右「操作按钮」**（`grid-template-columns: 2rem minmax(0,1fr) auto`）。
+  **输入框常驻**，不做「`<p>` 阅读态 ⇄ 点击换 textarea」——那版有三个副作用：DOM 替换让高度跳一下（闪动）、hover 浮出的按钮绝对定位压在文字上（鼠标一移就闪）、换到 textarea 后要自己算 caret 偏移（点开头常跳末尾）。常驻后点击定位交给浏览器，三个问题一起消失。
+  操作列**常驻**（`opacity .5` → hover/focus 时 1），宽度写死 `94px`（4×22 + 3×2）；表头「操作」列必须用同一数值，否则 `1fr` 内容列的右边界会与表体错开。
+- 🔴 **两层结构：外框只画边框/圆角（不滚），表头是外框的普通子项（不 sticky、不滚），滚动只在表体 `.para-body`**。
+  原因：用户明确要求「滚动条不要超过表头，只在表体滚动」。单层（外框自己滚）永远做不到 ——
+  滚动条竖在 padding box 里，一定从表头顶上贯穿下来，还会把 `clientWidth` 扣掉 4px 把表头挤窄留一条空白
+  （试过 `margin-right:-4px; padding-right:+4px` 让表头盖住滚动条槽，用户仍然判定「还是存在」，别再回头走）。
+  ⚠️ 两层唯一代价是**列对齐**：表体 `clientWidth` 比表头少一个滚动条槽，所以
+  `.para-table { --para-sb: 4px }`（=`style.css` 里 `.custom-scrollbar::-webkit-scrollbar` 的 width）+
+  `.para-head { padding-right: calc(.5rem + var(--para-sb)) }` 补回来；表体再 `scrollbar-gutter: stable`
+  让槽常驻，否则「内容超出/没超出」两种状态一半对齐一半错开。老实现错 8px 是没补 padding，不是这条路不可行。
+  ⚠️ `.para-table` 用 `overflow: hidden` 裁上下圆角（表头不再 sticky，所以不怕被裁）。
+- 🔴 **表头必须写实色底**（浅色 `#f6f7f8` / 暗色 `html.dark #131a26`），不能 `--bg-surface`/`--bg-elevated`：暗色下这两个是 `rgba(255,255,255,.05/.07)`，混色出来仍然透明，滚动时行内容会从表头背后透出来，用户看到的描述是「滚动后表头上方被遮挡」。
+- 「操作」列名与行内按钮组**同为 94px、同一 `text-align`**（列名居左，贴着按钮组左边缘），列宽或对齐一变两边就错位；e2e 用 `head-act.left` 与 `.para-actions.left` 的差值 ≤2px 锁死。表头高度 ≥30px（`padding .5rem` + `font-size 12px`），别退回 11px 的单薄一行。
+- 🔴 **表头右端不能空出一条**：这已由上面的两层结构解决（表头宽度 = 外框内宽，滚动条只属于表体）。
+  e2e 用 `head.right ≈ 外框 right - clientLeft`、`body.top = head.bottom`、`table.scrollTop === 0`（外框不滚）
+  三条锁死，别再改回「外框自己滚 + 负 margin 盖住滚动条槽」。
+- 🔴 **textarea 自动高度在 `display:none` 的页签里挂载会读出 `scrollHeight === 0`** → 写进 `height:0px`，切过来时整行文字不可见（用户会报"文字没了"）。修法三件套：`scrollHeight` 为 0 就不写 inline 高度、CSS 兜 `min-height: 1.7em`、`ResizeObserver` 只在**宽度**变化时重算（只看高度会自激循环）。

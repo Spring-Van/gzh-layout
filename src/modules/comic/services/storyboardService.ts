@@ -3,6 +3,7 @@ import type { LongProjectAsset, LongProjectAssetVariant, LongProjectStoryboardAs
 import { llmService } from './llmService'
 import { bindingIdentityKey, mergeBindingsByIdentity } from './promptAssetService'
 import { defaultTemplateContent, outputFormatSpec, renderPromptTemplate } from './promptTemplateRegistry'
+import { stripMarkdownEmphasis } from '@comic/utils/markdown'
 
 /**
  * 本章资产上下文（分镜生成的注入单位）：资产 + 本章可用的视觉状态列表。
@@ -547,6 +548,11 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
   const pushCell = (cell: LongProjectStoryboardCell) => { cells.push(cell); lastField = null; lastCellKey = null }
 
   const allLines = content.replace(/\r/g, '').split('\n')
+  /**
+   * 结构解析用行：外部 AI 常把标题与字段名加粗（`## **分镜 1**`、`- **画面**：…`），
+   * 先剥掉强调标记再匹配协议；`blockText` 仍按 allLines 原文保存，一个字不改。
+   */
+  const parseLines = allLines.map((line) => stripMarkdownEmphasis(line.trim()))
   /** 当前处理到的行下标（切出本页原文时用作终止行）。 */
   let lineCursor = 0
   /** 当前页首行下标：页头行的下一行；无页头自动开页时为结构行本身。 */
@@ -563,8 +569,7 @@ export function parseStoryboardResponse(content: string, assets: LongProjectAsse
   }
 
   for (lineCursor = 0; lineCursor < allLines.length; lineCursor += 1) {
-    const rawLine = allLines[lineCursor]
-    const line = rawLine.trim()
+    const line = parseLines[lineCursor]
     if (!line) continue
 
     if (PAGE_HEADER_RE.test(line)) {
@@ -1061,7 +1066,8 @@ export function formatCellsForPrompt(cells: LongProjectStoryboardCell[]): string
  */
 function hasCellStructure(text: string): boolean {
   return text.split('\n').some((line) => {
-    const trimmed = line.trim()
+    // 外部 AI 可能把格标题加粗（`### **第1格**`），剥掉强调标记再判定
+    const trimmed = stripMarkdownEmphasis(line.trim())
     return MD_CELL_TITLE_RE.test(trimmed) || PLAIN_CELL_TITLE_RE.test(trimmed) || CELL_TITLE_RE.test(trimmed) || CELL_MARK_RE.test(trimmed)
   })
 }

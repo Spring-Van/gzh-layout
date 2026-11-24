@@ -13,6 +13,7 @@
 import { transportFetch } from './httpTransport'
 import { buildApiUrl } from './apiUrl'
 import { abortableDelay } from './abortableDelay'
+import type { ImageRequestLogSink } from '@/modules/image-log/types'
 
 /** 生图任务结果 */
 export interface DuomiTaskResult {
@@ -43,6 +44,8 @@ export interface DuomiGenerateOptions {
   baseUrl?: string
   /** 取消信号：请求本身与轮询间隔都会检查 */
   signal?: AbortSignal
+  /** 绘图日志：记录真实请求与响应（由统一入口注入） */
+  log?: ImageRequestLogSink
 }
 
 /** 多米网关默认地址：系统设置未填 baseUrl 时兜底 */
@@ -130,9 +133,37 @@ function throwIfGatewayError(body: DuomiEnvelope): void {
  * 先抛「HTTP error! status: 200」会把真正的原因整个丢掉。反过来，nginx 的 HTML 404 不是 JSON，
  * 这时报错必须带上**实际请求地址**，否则「status 404」根本看不出是 /v1 拼重复了。
  */
-async function requestEnvelope(url: string, init: RequestInit): Promise<DuomiEnvelope> {
-  const response = await transportFetch(url, init)
+async function requestEnvelope(
+  url: string,
+  init: RequestInit,
+  log?: ImageRequestLogSink
+): Promise<DuomiEnvelope> {
+  const startedAt = Date.now()
+  let response: Response
+  try {
+    response = await transportFetch(url, init)
+  } catch (error) {
+    log?.recordExchange({
+      method: init.method || 'GET',
+      url,
+      requestHeaders: init.headers,
+      requestBody: init.body,
+      startedAt,
+      error: error instanceof Error ? error.message : '请求失败'
+    })
+    throw error
+  }
+
   const text = (await response.text()).trim()
+  log?.recordExchange({
+    method: init.method || 'GET',
+    url,
+    requestHeaders: init.headers,
+    requestBody: init.body,
+    status: response.status,
+    responseBody: text,
+    startedAt
+  })
 
   let body: DuomiEnvelope | undefined
   if (text) {
@@ -181,7 +212,7 @@ export const duomiService = {
     apiKey: string,
     options: DuomiGenerateOptions
   ): Promise<DuomiTaskResult> {
-    const { model, prompt, size, image, quality, baseUrl, signal } = options
+    const { model, prompt, size, image, quality, baseUrl, signal, log } = options
 
     const body: Record<string, unknown> = {
       model,
@@ -207,7 +238,7 @@ export const duomiService = {
       },
       body: JSON.stringify(body),
       signal
-    })
+    }, log)
 
     const payload = unwrapPayload<{ id?: string; task_id?: string }>(envelope)
     const taskId = payload.id || payload.task_id || ''
@@ -228,7 +259,8 @@ export const duomiService = {
     apiKey: string,
     taskId: string,
     baseUrl?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    log?: ImageRequestLogSink
   ): Promise<DuomiTaskResult> {
     const url = buildUrl(baseUrl, `/v1/tasks/${encodeURIComponent(taskId)}`)
 
@@ -238,7 +270,7 @@ export const duomiService = {
         'Authorization': apiKey
       },
       signal
-    })
+    }, log)
 
     const payload = unwrapPayload<DuomiTaskPayload>(envelope)
     if (!payload.state) {
@@ -279,14 +311,15 @@ export const duomiService = {
     onProgress?: (progress: number, status: string) => void,
     maxAttempts = 120,
     interval = 5000,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    log?: ImageRequestLogSink
   ): Promise<DuomiTaskResult> {
     let attempts = 0
 
     while (attempts < maxAttempts) {
       signal?.throwIfAborted()
       // 轮询同样要走系统设置里的地址，否则查询任务会落在错误的域名上
-      const result = await this.queryTask(apiKey, taskId, baseUrl, signal)
+      const result = await this.queryTask(apiKey, taskId, baseUrl, signal, log)
 
       if (onProgress && result.progress !== undefined) {
         onProgress(result.progress, result.state || 'unknown')

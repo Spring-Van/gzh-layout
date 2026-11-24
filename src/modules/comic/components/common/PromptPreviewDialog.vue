@@ -14,13 +14,13 @@
             @input="emit('update:content', ($event.target as HTMLTextAreaElement).value)"
           />
         </div>
-        <footer class="flex shrink-0 items-center justify-between gap-3 border-t border-border-subtle px-5 py-3">
-          <div class="flex min-w-0 items-center gap-3">
+        <footer class="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-border-subtle px-5 py-3">
+          <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
             <!-- 环节自定义的快捷操作（如资产提取「不携带已有资产」）：拿到当前正文与改写正文的方法 -->
             <slot name="footer-extra" :content="content" :set-content="setContent" />
             <p class="shrink-0 text-xs text-text-muted">{{ content.length.toLocaleString() }} 个字符</p>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="ml-auto flex shrink-0 items-center gap-3">
             <button class="secondary-button h-9 px-3 text-xs" title="复制最终提示词，可粘贴到外部 AI 生成" @click="copyContent"><Copy :size="14" />复制提示词</button>
             <button class="secondary-button h-9 px-3 text-xs" title="粘贴外部 AI 生成的结果，解析后导入（与内置大模型同一落库/解析流程）" @click="emit('import')"><ClipboardPaste :size="14" />导入外部 AI 结果</button>
             <button class="secondary-button h-9 px-3 text-xs" @click="emit('close')">取消</button>
@@ -73,9 +73,9 @@ async function copyContent() {
 <style scoped>
 .icon-button{display:flex;width:2rem;height:2rem;flex-shrink:0;align-items:center;justify-content:center;border-radius:.5rem;color:var(--text-secondary);transition:color .15s ease,background-color .15s ease}
 .icon-button:hover{color:var(--text-primary);background:var(--bg-elevated)}
-.primary-button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border-radius:.5rem;background:#06b6d4;font-weight:500;color:#020617;transition:background-color .15s ease}
+.primary-button{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border-radius:.5rem;background:#06b6d4;font-weight:500;color:#020617;white-space:nowrap;transition:background-color .15s ease}
 .primary-button:hover{background:#22d3ee}
 .primary-button:disabled{cursor:not-allowed;opacity:.4}
-.secondary-button{display:inline-flex;align-items:center;gap:.4rem;border-radius:.5rem;border:1px solid var(--border-subtle);padding:.5rem .9rem;font-size:.75rem;color:var(--text-secondary);transition:color .15s ease,border-color .15s ease}
+.secondary-button{display:inline-flex;align-items:center;gap:.4rem;border-radius:.5rem;border:1px solid var(--border-subtle);padding:.5rem .9rem;font-size:.75rem;color:var(--text-secondary);white-space:nowrap;transition:color .15s ease,border-color .15s ease}
 .secondary-button:hover{color:var(--text-primary);border-color:var(--border-strong)}
 </style>

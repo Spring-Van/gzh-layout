@@ -1014,6 +1014,13 @@ export interface OpenAIImageParams {
   moderation?: 'auto' | 'low'
   outputCompression?: number
   compatibleMode?: boolean
+  /**
+   * 返回格式：url（图片链接）或 b64_json（Base64）。
+   *
+   * 对应 OpenAI Images API 的 `response_format`，是请求体的顶层字段；
+   * 编辑接口（multipart）里则是同名表单字段。默认 b64_json。
+   */
+  responseFormat?: 'url' | 'b64_json'
 }
 
 /**

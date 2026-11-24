@@ -1233,6 +1233,11 @@ async function generateImage(asset: LongProjectAsset, variant: LongProjectAssetV
       config.aspectRatio,
       config.resolution,
       config.quality ?? '',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: 'comic-asset' },
     )
     if (result.success && result.imageUrl) {
       emit('update:asset', { assetId: asset.id, variantId: variant.id, patch: buildGenResultPatch(asset.id, variant.id, result.imageUrl) })
@@ -1301,6 +1306,11 @@ async function runBatchGen() {
         config.aspectRatio,
         config.resolution,
         config.quality ?? '',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { source: 'comic-asset' },
       )
       if (result.success && result.imageUrl) {
         // 结果补丁按**最新**的 variant 拼（并发期间快照可能已过期）

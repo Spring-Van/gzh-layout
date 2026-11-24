@@ -43,6 +43,21 @@
             >
               <!-- 重新提取时不想被上一次的识别结果影响：弹窗内一键让提示词不携带已有资产 -->
               <template #preview-footer="{ setContent }">
+                <!-- 分析是原文派生的二次产物：长章节想省 token 时可只带原文 + 剧本 -->
+                <label
+                  v-if="analysisDoc?.content?.trim()"
+                  class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
+                  title="勾选后本次提示词不带原文分析（分析由原文派生，主要作用是剧情核对）；点一下即按当前模型与模板重新生成提示词，会覆盖手动修改。原文分析数据本身不会被删除。"
+                >
+                  <input
+                    type="checkbox"
+                    class="h-3.5 w-3.5 accent-amber-400"
+                    :checked="!carryAnalysis"
+                    @change="toggleCarryAnalysis(setContent)"
+                  />
+                  不携带原文分析
+                  <span v-if="!carryAnalysis" class="text-[11px] text-amber-700 dark:text-amber-300">（已从提示词移除）</span>
+                </label>
                 <label
                   v-if="assets.length"
                   class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
@@ -346,7 +361,7 @@ const extractActionLabel = computed(() => chapterExtractRuns.value.length ? '重
 function buildExtractPrompt(): string {
   const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
   return buildAssetExtractionPrompt(template?.content ?? '', extractionSourceText.value, {
-    analysis: analysisDoc.value?.content ?? '',
+    analysis: carryAnalysis.value ? (analysisDoc.value?.content ?? '') : ANALYSIS_OMITTED_NOTE,
     script: scriptDoc.value?.content ?? '',
     existingAssets: carryExistingAssets.value ? assets.value : [],
     withoutExistingAssets: !carryExistingAssets.value,
@@ -363,6 +378,22 @@ function buildExtractPrompt(): string {
  * 作用域 = 一次提取：`runExtraction` 用完即复位，不在顶栏留常驻状态（顶栏放不下也不该放）。
  */
 const carryExistingAssets = ref(true)
+
+/**
+ * 本次提取是否携带「原文分析」（默认带）。
+ * 分析是从原文派生的二次产物，信息量约为原文三成；原文与剧本都已在场时，
+ * 它只承担剧情轻重核对。长章节想省 token 可在发送前确认弹窗里勾掉。
+ * 作用域同样是一次提取：`runExtraction` 用完即复位。
+ */
+const carryAnalysis = ref(true)
+/** 不携带分析时给模型的显式说明，避免退化成「尚未生成原文分析」的误导文案。 */
+const ANALYSIS_OMITTED_NOTE = '（本次不携带原文分析，请只依据原文与剧本核对剧情轻重。）'
+
+/** 弹窗内勾选/取消「不携带原文分析」：改开关并按当前模型与模板重算提示词正文。 */
+function toggleCarryAnalysis(setContent: (content: string) => void) {
+  carryAnalysis.value = !carryAnalysis.value
+  setContent(buildExtractPrompt())
+}
 
 /** 弹窗内勾选/取消「不携带已有资产」：改开关并按当前模型与模板重算提示词正文。 */
 function toggleCarryExistingAssets(setContent: (content: string) => void) {
@@ -385,8 +416,9 @@ async function runExtraction(prompt: string) {
   const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
   if (!model || !template) return
   const sourceText = extractionSourceText.value
-  // 开关作用域只到这一次提取：本次提示词已经定型，复位避免下次「重新提取」莫名其妙不带资产
+  // 开关作用域只到这一次提取：本次提示词已经定型，复位避免下次「重新提取」莫名其妙不带资产/分析
   carryExistingAssets.value = true
+  carryAnalysis.value = true
   const now = Date.now()
   const run: LongProjectAssetExtractionRun = {
     id: uuidv4(), chapterId: chapter.id, sourceContent: sourceText,

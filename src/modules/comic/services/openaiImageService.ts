@@ -12,6 +12,7 @@ import type { OpenAIImageParams } from '@comic/types';
 import { comicImage, comicProxy } from '@/api/comic';
 import { buildApiUrl } from './apiUrl';
 import { sanitizeRawResponse } from './rawResponse';
+import type { ImageRequestLogSink } from '@/modules/image-log/types';
 
 /** 生图任务结果 */
 export interface OpenAITaskResult {
@@ -59,6 +60,8 @@ export interface OpenAIGenerateOptions {
   baseUrl?: string
   /** 取消信号：IPC 代理无法中断已发出的请求，但能在请求前后立即停止 */
   signal?: AbortSignal
+  /** 绘图日志：记录真实请求与响应（由统一入口注入） */
+  log?: ImageRequestLogSink
 }
 
 /** OpenAI Images API 响应中的单个图片项 */
@@ -119,21 +122,39 @@ async function readImageBlob(url: string): Promise<Blob> {
   }
 
   const proxied = await fetchViaMainProcess(url)
-  if (proxied) return proxied
+  if (proxied && 'blob' in proxied) return proxied.blob
+
+  // 主进程明确报错时不再回落渲染层：渲染层只剩 CORS 的 "Failed to fetch"，
+  // 会把「HTTPS 超时 / HTTP 403」这类真实原因盖掉。IPC 不可用时才回落。
+  if (proxied && 'error' in proxied) {
+    throw new Error(`主进程下载失败（${describeHost(url)}）：${proxied.error}`)
+  }
 
   const response = await fetch(url)
   if (!response.ok) {
-    throw new Error(`获取参考图失败: ${response.status} ${response.statusText}`)
+    throw new Error(`获取图片失败（${describeHost(url)}）: ${response.status} ${response.statusText}`)
   }
   return response.blob()
 }
 
-/** 主进程取图；失败（或不在 Electron 里）返回 null 交给调用方回落 */
-async function fetchViaMainProcess(url: string): Promise<Blob | null> {
+/** 报错里带 host，便于定位是哪个图床 */
+function describeHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url.slice(0, 80)
+  }
+}
+
+/** 主进程取图；IPC 不可用（浏览器预览 / 单测）时返回 null 交给调用方回落 */
+async function fetchViaMainProcess(url: string): Promise<{ blob: Blob } | { error: string } | null> {
   try {
     const result = await comicImage.fetchBase64(url)
-    if (!result?.success || !result.base64) return null
-    return base64ToBlob(result.base64, result.mimetype || 'image/png')
+    if (!result) return null
+    if (!result.success || !result.base64) {
+      return { error: result.error || '下载失败' }
+    }
+    return { blob: base64ToBlob(result.base64, result.mimetype || 'image/png') }
   } catch {
     // electronAPI 未注入（单测 / 浏览器预览）→ 回落到渲染层 fetch
     return null
@@ -255,6 +276,37 @@ function base64ToDataUrl(b64: string, mime = 'image/png'): string {
 }
 
 /**
+ * 清理中转站返回的脏数据。
+ *
+ * 实报（2026-11-17）：某中转站把图片地址包成 `` `https://...` ``（带 Markdown
+ * 反引号），`isHttpUrl` 判定失败后被静默跳过，最终误报「接口未返回可识别的图片数据」。
+ * 这里统一去掉反引号/引号/空白，并兼容 `![alt](url)`、`[text](url)` 形式。
+ */
+function normalizeImagePayloadValue(value?: string): string {
+  if (!value) return ''
+  let result = value.trim()
+
+  // 可能有多层反引号或引号包裹
+  for (let i = 0; i < 3; i++) {
+    const trimmed = result.trim()
+    const unquoted = trimmed
+      .replace(/^`+/, '')
+      .replace(/`+$/, '')
+      .replace(/^"+|"+$/g, '')
+      .replace(/^'+|'+$/g, '')
+      .trim()
+    if (unquoted === result) break
+    result = unquoted
+  }
+
+  // Markdown 链接/图片语法：只取括号里的地址
+  const markdown = result.match(/!?\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/)
+  if (markdown) return markdown[1]
+
+  return result
+}
+
+/**
  * 判断是否为 HTTP(S) URL
  */
 function isHttpUrl(url: string): boolean {
@@ -300,6 +352,22 @@ function buildTargetUrl(baseUrl: string | undefined, path: string): string {
 }
 
 /**
+ * 是否官方 OpenAI / Azure 地址。
+ *
+ * 官方 gpt-image 系列固定返回 Base64，且不认 `response_format` 参数
+ * （传了可能直接 400），所以只对中转站或非 gpt-image 模型下发该字段。
+ */
+function isOfficialOpenAIHost(baseUrl?: string): boolean {
+  if (!baseUrl?.trim()) return true
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'api.openai.com' || host.endsWith('.openai.com') || host.endsWith('.openai.azure.com')
+  } catch {
+    return false
+  }
+}
+
+/**
  * 解析 OpenAI Images API 响应
  * 处理 b64_json 和 url 两种返回格式
  * @param payload - API 响应数据
@@ -318,29 +386,33 @@ async function parseApiResponse(payload: ImageApiResponse): Promise<OpenAITaskRe
 
   const images: string[] = []
   const revisedPrompts: string[] = []
+  const failures: string[] = []
 
   for (const item of data) {
-    // 优先使用 b64_json
-    if (item.b64_json) {
-      images.push(base64ToDataUrl(item.b64_json))
+    // 优先使用 b64_json（部分中转站也会给它裹反引号）
+    const b64 = normalizeImagePayloadValue(item.b64_json)
+    if (b64) {
+      images.push(base64ToDataUrl(b64))
       revisedPrompts.push(item.revised_prompt || '')
       continue
     }
-    // 其次使用 url
-    if (item.url && isHttpUrl(item.url)) {
+    // 其次使用 url（去掉反引号等脏字符后再判断）
+    const imageUrl = normalizeImagePayloadValue(item.url)
+    if (isHttpUrl(imageUrl)) {
       try {
-        const dataUrl = await fetchImageAsDataUrl(item.url)
+        const dataUrl = await fetchImageAsDataUrl(imageUrl)
         images.push(dataUrl)
         revisedPrompts.push(item.revised_prompt || '')
-      } catch {
-        // URL 获取失败，跳过
-        console.warn('获取返回图片 URL 失败:', item.url)
+      } catch (error) {
+        // URL 获取失败，记录原因：最终报错时能区分「没返回图」和「有图但下载失败」
+        failures.push(error instanceof Error ? error.message : String(error))
+        console.warn('获取返回图片 URL 失败:', imageUrl)
       }
       continue
     }
     // data URL
-    if (item.url?.startsWith('data:')) {
-      images.push(item.url)
+    if (imageUrl.startsWith('data:')) {
+      images.push(imageUrl)
       revisedPrompts.push(item.revised_prompt || '')
     }
   }
@@ -350,7 +422,9 @@ async function parseApiResponse(payload: ImageApiResponse): Promise<OpenAITaskRe
       success: false,
       images: [],
       revisedPrompts: [],
-      error: '接口未返回可识别的图片数据',
+      error: failures.length > 0
+        ? `接口已返回图片链接，但读取失败：${failures[0]}`
+        : '接口未返回可识别的图片数据',
     }
   }
 
@@ -392,6 +466,7 @@ export const openaiImageService = {
       extraParams,
       baseUrl,
       signal,
+      log,
     } = options
 
     const outputFormat = extraParams?.outputFormat || 'png'
@@ -399,6 +474,12 @@ export const openaiImageService = {
     const moderation = extraParams?.moderation || 'auto'
     const outputCompression = extraParams?.outputCompression
     const compatibleMode = extraParams?.compatibleMode || false
+    // 官方 Images API 的 response_format 是顶层字段，默认直接要 Base64；
+    // 官方 gpt-image 系列本身固定返回 Base64，传了反而可能 400，这里跳过。
+    const supportsResponseFormat = !(isOfficialOpenAIHost(baseUrl) && /^gpt-image/i.test(model))
+    const responseFormat: 'url' | 'b64_json' | undefined = supportsResponseFormat
+      ? extraParams?.responseFormat ?? 'b64_json'
+      : undefined
 
     try {
       if (images.length === 0) {
@@ -413,8 +494,10 @@ export const openaiImageService = {
           n,
           moderation,
           outputCompression,
+          responseFormat,
           baseUrl,
           signal,
+          log,
         })
       }
 
@@ -431,8 +514,10 @@ export const openaiImageService = {
           n,
           moderation,
           outputCompression,
+          responseFormat,
           baseUrl,
           signal,
+          log,
         })
       }
 
@@ -448,8 +533,10 @@ export const openaiImageService = {
         n,
         moderation,
         outputCompression,
+        responseFormat,
         baseUrl,
         signal,
+        log,
       })
     } catch (error) {
       return {
@@ -476,12 +563,14 @@ export const openaiImageService = {
     n: number
     moderation: string
     outputCompression?: number
+    responseFormat?: 'url' | 'b64_json'
     baseUrl?: string
     signal?: AbortSignal
+    log?: ImageRequestLogSink
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl, signal,
+      outputFormat, n, moderation, outputCompression, responseFormat, baseUrl, signal, log,
     } = params
 
     signal?.throwIfAborted()
@@ -494,17 +583,42 @@ export const openaiImageService = {
       output_format: outputFormat,
       moderation,
     }
+    if (responseFormat) body.response_format = responseFormat
     if (size) body.size = size
     if (quality) body.quality = quality
     if (outputFormat !== 'png' && outputCompression != null) {
       body.output_compression = outputCompression
     }
 
-    const response = await comicProxy.proxy({
+    const startedAt = Date.now()
+    let response: Awaited<ReturnType<typeof comicProxy.proxy>>
+    try {
+      response = await comicProxy.proxy({
+        method: 'POST',
+        targetUrl,
+        headers: createHeaders(apiKey),
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      log?.recordExchange({
+        method: 'POST',
+        url: targetUrl,
+        requestHeaders: createHeaders(apiKey),
+        requestBody: body,
+        startedAt,
+        error: error instanceof Error ? error.message : '请求失败',
+      })
+      throw error
+    }
+
+    log?.recordExchange({
       method: 'POST',
-      targetUrl,
-      headers: createHeaders(apiKey),
-      body: JSON.stringify(body),
+      url: targetUrl,
+      requestHeaders: createHeaders(apiKey),
+      requestBody: body,
+      status: response.status,
+      responseBody: response.data,
+      startedAt,
     })
 
     if (response.status < 200 || response.status >= 300) {
@@ -537,12 +651,14 @@ export const openaiImageService = {
     n: number
     moderation: string
     outputCompression?: number
+    responseFormat?: 'url' | 'b64_json'
     baseUrl?: string
     signal?: AbortSignal
+    log?: ImageRequestLogSink
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, images, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl, signal,
+      outputFormat, n, moderation, outputCompression, responseFormat, baseUrl, signal, log,
     } = params
 
     signal?.throwIfAborted()
@@ -556,6 +672,8 @@ export const openaiImageService = {
       n: String(n),
       moderation,
     }
+    // edits 是 multipart，response_format 作为同名表单字段传递
+    if (responseFormat) fields.response_format = responseFormat
     if (size) fields.size = size
     if (quality) fields.quality = quality
     if (outputFormat !== 'png' && outputCompression != null) {
@@ -583,11 +701,45 @@ export const openaiImageService = {
       }
     }
 
-    const response = await comicProxy.proxy({
+    const startedAt = Date.now()
+    const logBody = {
+      multipart: true,
+      fields,
+      files: files.map(file => ({
+        field: file.field,
+        filename: file.filename,
+        mimetype: file.mimetype,
+        bytes: Math.round((file.base64.length * 3) / 4),
+      })),
+    }
+    let response: Awaited<ReturnType<typeof comicProxy.proxy>>
+    try {
+      response = await comicProxy.proxy({
+        method: 'POST',
+        targetUrl,
+        headers: createHeaders(apiKey),
+        formData: { fields, files },
+      })
+    } catch (error) {
+      log?.recordExchange({
+        method: 'POST',
+        url: targetUrl,
+        requestHeaders: createHeaders(apiKey),
+        requestBody: logBody,
+        startedAt,
+        error: error instanceof Error ? error.message : '请求失败',
+      })
+      throw error
+    }
+
+    log?.recordExchange({
       method: 'POST',
-      targetUrl,
-      headers: createHeaders(apiKey),
-      formData: { fields, files },
+      url: targetUrl,
+      requestHeaders: createHeaders(apiKey),
+      requestBody: logBody,
+      status: response.status,
+      responseBody: response.data,
+      startedAt,
     })
 
     if (response.status < 200 || response.status >= 300) {
@@ -620,12 +772,14 @@ export const openaiImageService = {
     n: number
     moderation: string
     outputCompression?: number
+    responseFormat?: 'url' | 'b64_json'
     baseUrl?: string
     signal?: AbortSignal
+    log?: ImageRequestLogSink
   }): Promise<OpenAITaskResult> {
     const {
       apiKey, model, prompt, images, size, quality,
-      outputFormat, n, moderation, outputCompression, baseUrl, signal,
+      outputFormat, n, moderation, outputCompression, responseFormat, baseUrl, signal, log,
     } = params
 
     signal?.throwIfAborted()
@@ -639,17 +793,42 @@ export const openaiImageService = {
       output_format: outputFormat,
       moderation,
     }
+    if (responseFormat) body.response_format = responseFormat
     if (size) body.size = size
     if (quality) body.quality = quality
     if (outputFormat !== 'png' && outputCompression != null) {
       body.output_compression = outputCompression
     }
 
-    const response = await comicProxy.proxy({
+    const startedAt = Date.now()
+    let response: Awaited<ReturnType<typeof comicProxy.proxy>>
+    try {
+      response = await comicProxy.proxy({
+        method: 'POST',
+        targetUrl,
+        headers: createHeaders(apiKey),
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      log?.recordExchange({
+        method: 'POST',
+        url: targetUrl,
+        requestHeaders: createHeaders(apiKey),
+        requestBody: body,
+        startedAt,
+        error: error instanceof Error ? error.message : '请求失败',
+      })
+      throw error
+    }
+
+    log?.recordExchange({
       method: 'POST',
-      targetUrl,
-      headers: createHeaders(apiKey),
-      body: JSON.stringify(body),
+      url: targetUrl,
+      requestHeaders: createHeaders(apiKey),
+      requestBody: body,
+      status: response.status,
+      responseBody: response.data,
+      startedAt,
     })
 
     if (response.status < 200 || response.status >= 300) {

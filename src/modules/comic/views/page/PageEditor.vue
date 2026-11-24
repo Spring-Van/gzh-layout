@@ -784,6 +784,10 @@ const retryPendingTasks = async () => {
             `[页面恢复] 任务 ${taskId} 进度: ${progress}%, 状态: ${status}`,
           );
         },
+        undefined,
+        undefined,
+        undefined,
+        { projectId },
       );
 
       console.log(`[页面恢复] 任务 ${taskId} 查询结果:`, result);
@@ -870,6 +874,9 @@ const generateImage = async (
         void upsertPendingTask(pageIndex);
       }
     },
+    undefined,
+    undefined,
+    { source: "comic-page", projectId },
   );
 
   generatingPageIndices.value.delete(pageIndex);
@@ -955,6 +962,10 @@ const handleRecoverTask = async (pageIndex?: number) => {
           `[重新查询] 任务 ${taskId} 进度: ${progress}%, 状态: ${status}`,
         );
       },
+      undefined,
+      undefined,
+      undefined,
+      { projectId },
     );
 
     if (result.success && result.imageUrl) {

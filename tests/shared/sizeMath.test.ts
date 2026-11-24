@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_RATIOS,
   PRESET_LONG_EDGE,
+  RATIO_PRESET_SIZES,
+  SIZE_LIMITS,
   parseOptionList,
   parseRatio,
   presetForLongEdge,
@@ -62,7 +64,23 @@ describe('resolveSize', () => {
 
   it('超出长边上限时按比例缩小', () => {
     const size = resolveSize({ mode: 'custom', customWidth: 9000, customHeight: 9000 })
-    expect(Math.max(size.width!, size.height!)).toBeLessThanOrEqual(6144)
+    expect(Math.max(size.width!, size.height!)).toBeLessThanOrEqual(SIZE_LIMITS.maxLongEdge)
+    expect(size.width! * size.height!).toBeLessThanOrEqual(SIZE_LIMITS.maxPixels)
+    // 9000x9000 是 1:1，按总像素上限收敛后就是 4K 方图
+    expect([size.width, size.height]).toEqual([2880, 2880])
+  })
+
+  it('自定义尺寸过小会放大到最小总像素', () => {
+    const size = resolveSize({ mode: 'custom', customWidth: 100, customHeight: 100 })
+    expect(size.width! * size.height!).toBeGreaterThanOrEqual(SIZE_LIMITS.minPixels)
+    expect(size.width! % SIZE_LIMITS.step).toBe(0)
+    expect(size.height! % SIZE_LIMITS.step).toBe(0)
+  })
+
+  it('长宽比超过 3:1 时压缩短边', () => {
+    const size = resolveSize({ mode: 'custom', customWidth: 9000, customHeight: 1000 })
+    const ratio = Math.max(size.width!, size.height!) / Math.min(size.width!, size.height!)
+    expect(ratio).toBeLessThanOrEqual(SIZE_LIMITS.maxAspectRatio + 0.01)
   })
 
   it('auto 模式不产出像素，交给接口决定', () => {
@@ -74,12 +92,67 @@ describe('resolveSize', () => {
   })
 })
 
+describe('常用比例推荐尺寸表', () => {
+  it.each([
+    ['1:1', '1K', 1024, 1024],
+    ['1:1', '2K', 2048, 2048],
+    ['1:1', '4K', 2880, 2880],
+    ['16:9', '1K', 1280, 720],
+    ['16:9', '2K', 2560, 1440],
+    ['16:9', '4K', 3840, 2160],
+    ['9:16', '1K', 720, 1280],
+    ['9:16', '2K', 1440, 2560],
+    ['9:16', '4K', 2160, 3840],
+    ['3:2', '1K', 1536, 1024],
+    ['3:2', '2K', 2160, 1440],
+    ['3:2', '4K', 3456, 2304],
+    ['2:3', '1K', 1024, 1536],
+    ['2:3', '2K', 1440, 2160],
+    ['2:3', '4K', 2304, 3456],
+    ['4:3', '1K', 1024, 768],
+    ['4:3', '2K', 2048, 1536],
+    ['4:3', '4K', 3200, 2400],
+    ['21:9', '1K', 1280, 544],
+    ['21:9', '2K', 2560, 1088],
+    ['21:9', '4K', 3840, 1600],
+  ])('%s %s → %ix%i', (ratio, preset, width, height) => {
+    const size = resolveSize({ mode: 'ratio', ratio, preset })
+    expect([size.width, size.height]).toEqual([width, height])
+    expect(size.normalized).toBe(false)
+  })
+
+  it('推荐尺寸都在 16 的倍数、长边与总像素限制内', () => {
+    for (const presets of Object.values(RATIO_PRESET_SIZES)) {
+      for (const { width, height } of Object.values(presets)) {
+        expect(width % SIZE_LIMITS.step).toBe(0)
+        expect(height % SIZE_LIMITS.step).toBe(0)
+        expect(Math.max(width, height)).toBeLessThanOrEqual(SIZE_LIMITS.maxLongEdge)
+        expect(width * height).toBeGreaterThanOrEqual(SIZE_LIMITS.minPixels)
+        expect(width * height).toBeLessThanOrEqual(SIZE_LIMITS.maxPixels)
+      }
+    }
+  })
+
+  it('未列出的比例会归一化后命中推荐表（6:9 → 2:3）', () => {
+    const size = resolveSize({ mode: 'ratio', ratio: '6:9', preset: '2K' })
+    expect([size.width, size.height]).toEqual([1440, 2160])
+    expect(size.ratio).toBe('2:3')
+  })
+
+  it('未收录的比例对齐后仍满足总像素下限', () => {
+    const size = resolveSize({ mode: 'ratio', ratio: '7:3', preset: '1K' })
+    expect(size.width! % SIZE_LIMITS.step).toBe(0)
+    expect(size.height! % SIZE_LIMITS.step).toBe(0)
+    expect(size.width! * size.height!).toBeGreaterThanOrEqual(SIZE_LIMITS.minPixels)
+  })
+})
+
 describe('presetForLongEdge', () => {
   it('把自定义长边吸附到最接近的预设', () => {
     expect(presetForLongEdge(1080)).toBe('1K')
     expect(presetForLongEdge(2160)).toBe('2K')
     expect(presetForLongEdge(4320)).toBe('4K')
-    expect(presetForLongEdge(3000)).toBe('2K')
+    expect(presetForLongEdge(3000)).toBe('4K')
   })
 })
 

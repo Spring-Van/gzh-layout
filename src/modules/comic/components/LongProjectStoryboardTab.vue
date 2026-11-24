@@ -3,7 +3,7 @@
   <div class="flex h-full min-h-0 flex-col overflow-hidden bg-app-bg text-text-primary">
     <!-- 顶部操作区：Teleport 到主页面 tab 行右侧容器（#storyboard-actions）
          动作组由内容阶段决定（页签行「分镜」下拉 / 右栏「分镜内容 | 提示词」共用同一状态）；资产常驻，绘图配置归属提示词阶段 -->
-    <Teleport to="#storyboard-actions">
+    <Teleport v-if="actionsTarget" :to="actionsTarget">
       <!-- 分镜内容阶段：生成分镜（与「原文 / 剧本」页签执行栏同构，导入入口在发送前确认弹窗内） -->
       <template v-if="stage === 'storyboard'">
         <div class="min-w-0 max-w-2xl">
@@ -20,7 +20,40 @@
             :build-prompt="buildStoryboardRunPrompt"
             @run="runStoryboardFromEditor"
             @import="storyboardImportVisible = true"
-          />
+          >
+            <!-- 原文分析是派生内容：长章节想省 token 时可在发送前确认弹窗里不带 -->
+            <template #preview-footer="{ setContent }">
+              <label
+                v-if="analysisDoc?.content?.trim()"
+                class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
+                title="勾选后本次提示词不带原文分析（分析由原文派生，剧情以漫画剧本为准）；点一下即按当前模型与模板重新生成提示词，会覆盖手动修改。原文分析数据本身不会被删除。"
+              >
+                <input
+                  type="checkbox"
+                  class="h-3.5 w-3.5 accent-amber-400"
+                  :checked="!carryAnalysis"
+                  @change="toggleCarryAnalysis(setContent)"
+                />
+                不携带原文分析
+                <span v-if="!carryAnalysis" class="text-[11px] text-amber-700 dark:text-amber-300">（已从提示词移除）</span>
+              </label>
+              <!-- 剧本已覆盖剧情时，整章原文只是视觉细节补充；长章节可手动摘掉 -->
+              <label
+                v-if="scriptDoc?.content?.trim() && currentChapter?.content?.trim()"
+                class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
+                title="勾选后本次提示词不带章节原文（剧情与画面以漫画剧本为准）；点一下即按当前模型与模板重新生成提示词，会覆盖手动修改。章节原文数据本身不会被删除。"
+              >
+                <input
+                  type="checkbox"
+                  class="h-3.5 w-3.5 accent-amber-400"
+                  :checked="!carryChapterOriginal"
+                  @change="toggleCarryChapterOriginal(setContent)"
+                />
+                不携带章节原文
+                <span v-if="!carryChapterOriginal" class="text-[11px] text-amber-700 dark:text-amber-300">（已从提示词移除）</span>
+              </label>
+            </template>
+          </PromptRunBar>
         </div>
       </template>
 
@@ -477,6 +510,20 @@ const emit = defineEmits<{
 const project = computed(() => props.project) as Ref<ComicProject | null>
 const chapterId = computed(() => props.chapterId)
 const projectId = computed(() => props.projectId)
+
+/**
+ * 顶部动作区的 Teleport 目标元素。
+ *
+ * 必须等组件挂载后再解析：#storyboard-actions 与当前组件可能在**同一次渲染**里首次落地
+ * （带 `?stage=draw` 冷启动、刷新后从导出页点「上一步」等），此时父级 section 的子树
+ * 还没插入文档，按选择器解析只能拿到 null。Vue 对 Teleport 目标只解析一次，target 为
+ * null 后动作按钮永远不会渲染，后续更新还会在空 target 上 patch 抛错，导致整个绘图页签
+ * 点不动（切分镜、切换阶段都无效）。放到 onMounted（DOM 已插入）再解析即可。
+ */
+const actionsTarget = ref<HTMLElement | null>(null)
+const resolveActionsTarget = () => {
+  actionsTarget.value = document.querySelector<HTMLElement>('#storyboard-actions')
+}
 
 // ========== 页面状态 ==========
 
@@ -1136,10 +1183,40 @@ function buildStoryboardRunPrompt(): string {
   return buildStoryboardPrompt(
     template?.content ?? '',
     storyboardSourceContent.value,
-    analysisDoc.value?.content ?? '',
-    currentChapter.value?.content ?? '',
+    carryAnalysis.value ? (analysisDoc.value?.content ?? '') : ANALYSIS_OMITTED_NOTE,
+    carryChapterOriginal.value ? (currentChapter.value?.content ?? '') : CHAPTER_ORIGINAL_OMITTED_NOTE,
     chapterAssetContexts.value,
   )
+}
+
+/**
+ * 本次分镜生成是否携带「原文分析」（默认带）。
+ * 剧情事实以漫画剧本为准，分析只作剧情核对；长章节想省 token 可在发送前确认弹窗里勾掉。
+ * 作用域 = 一次生成：`runStoryboardFromEditor` 用完即复位。
+ */
+const carryAnalysis = ref(true)
+/** 不携带分析时给模型的显式说明，避免退化成「尚未生成原文分析」的误导文案。 */
+const ANALYSIS_OMITTED_NOTE = '（本次不携带原文分析，请以漫画剧本与章节原文为准。）'
+
+/**
+ * 本次分镜生成是否携带「章节原文」（默认带）。
+ * 剧本已覆盖剧情与台词时，整章原文只承担视觉细节补足；长章节可手动摘掉。
+ * 无剧本时不允许摘：那时原文本身就是分镜主输入。
+ */
+const carryChapterOriginal = ref(true)
+/** 不携带原文时给模型的显式说明，避免退化成「本章无独立原文」的误导文案。 */
+const CHAPTER_ORIGINAL_OMITTED_NOTE = '（本次不携带章节原文，请以漫画剧本为准。）'
+
+/** 弹窗内勾选/取消「不携带原文分析」：改开关并按当前模型与模板重算提示词正文。 */
+function toggleCarryAnalysis(setContent: (content: string) => void) {
+  carryAnalysis.value = !carryAnalysis.value
+  setContent(buildStoryboardRunPrompt())
+}
+
+/** 弹窗内勾选/取消「不携带章节原文」：改开关并按当前模型与模板重算提示词正文。 */
+function toggleCarryChapterOriginal(setContent: (content: string) => void) {
+  carryChapterOriginal.value = !carryChapterOriginal.value
+  setContent(buildStoryboardRunPrompt())
 }
 
 /**
@@ -1208,6 +1285,9 @@ async function runStoryboardFromEditor(prompt: string) {  const model = llmModel
     toast.error('请选择分镜生成模型')
     return
   }
+  // 开关作用域只到这一次生成：提示词已定型，复位避免下次莫名其妙不带分析/原文
+  carryAnalysis.value = true
+  carryChapterOriginal.value = true
   const result = await runStoryboard({ model, templateId: storyboardTemplateId.value, prompt })
   notifyDroppedPrompts(result.droppedPromptCount)
 }
@@ -2018,6 +2098,11 @@ async function generatePanelImage(
       config.aspectRatio,
       config.resolution,
       config.quality,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { source: 'comic-storyboard', projectId: props.projectId },
     )
     if (result.success && result.imageUrl) {
       const latest = artworkMap.value.get(panel.id)
@@ -2468,6 +2553,7 @@ async function handleSaveImageConfig(next: ImageGenConfig) {
 // ========== 初始化 ==========
 
 onMounted(() => {
+  resolveActionsTarget()
   loadConfig()
   // 分镜生成环节的模型/模板默认选择
   initStoryboardDefaults(props.models, props.templates)

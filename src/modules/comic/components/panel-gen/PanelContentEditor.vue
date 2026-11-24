@@ -13,9 +13,10 @@
 
         <!-- 空态 -->
         <div v-else class="flex h-full flex-col items-center justify-center text-center">
-          <ListTree :size="26" class="text-text-muted" />
-          <h3 class="mt-3 text-sm font-medium text-text-primary">{{ runStatus === 'running' ? '分镜生成中' : '本章尚未生成分镜' }}</h3>
-          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">在顶部选择模型与模板执行「生成分镜」，按漫画剧本拆出一页页分镜（一页 = 一张漫画图；切几格由画面描述环节决定），生成后在此逐页编辑。</p>
+          <LoaderCircle v-if="runStatus === 'running'" :size="26" class="animate-spin text-cyan-400" />
+          <ListTree v-else :size="26" class="text-text-muted" />
+          <h3 class="mt-3 text-sm font-medium text-text-primary">{{ runStatus === 'running' ? '分镜生成中…' : '本章尚未生成分镜' }}</h3>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">{{ runStatus === 'running' ? '正在按漫画剧本拆分分镜，请稍候；生成完成后会在这里逐页显示。' : '在顶部选择模型与模板执行「生成分镜」，按漫画剧本拆出一页页分镜（一页 = 一张漫画图；切几格由画面描述环节决定），生成后在此逐页编辑。' }}</p>
         </div>
       </div>
     </div>

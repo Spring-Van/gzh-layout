@@ -785,6 +785,7 @@ async function generate() {
       undefined,
       controller.signal,
       requestedSize.value,
+      { source: 'comic-cover' },
     )
     const urls = result.imageUrls?.length ? result.imageUrls : result.imageUrl ? [result.imageUrl] : []
     if (!urls.length) {

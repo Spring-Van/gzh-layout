@@ -43,7 +43,7 @@
     </button>
 
     <!-- 发送前确认：可临时修改最终提示词；「导入外部 AI 结果」经 import 事件交由父组件打开对应环节的导入弹窗 -->
-    <PromptPreviewDialog :visible="previewVisible" :content="previewContent" @update:content="previewContent = $event" @confirm="handleConfirm" @import="emit('import')" @close="previewVisible = false">
+    <PromptPreviewDialog :visible="previewVisible" :content="previewContent" @update:content="previewContent = $event" @confirm="handleConfirm" @import="handleImport" @close="previewVisible = false">
       <!-- 环节自定义快捷操作（透传）：拿到正文与改写正文的方法；未提供插槽时不渲染任何内容 -->
       <template #footer-extra="slotProps">
         <slot name="preview-footer" v-bind="slotProps" />
@@ -208,6 +208,13 @@ function handleRun() {
 
 /** 弹窗确认后以（可能已修改的）最终提示词执行 */
 function handleConfirm(content: string) { previewVisible.value = false; emit('run', content) }
+
+/**
+ * 点「导入外部 AI 结果」：先关掉提示词预览弹窗再交给父组件开导入弹窗。
+ * 🔴 不关的话预览弹窗（z-[130] 全屏遮罩）会一直盖在页面上，导入完成、确认覆盖之后
+ * 用户看到的仍是那层遮罩，看起来像「点了没有任何反应」（导入成功的内容被压在下面）。
+ */
+function handleImport() { previewVisible.value = false; emit('import') }
 </script>
 
 <style scoped>

@@ -25,16 +25,41 @@ export interface RemoteImageResult {
   error?: string;
 }
 
+/** 判断是否网络层失败（而不是明确的 HTTP 状态/体积问题） */
+function isTransportError(error?: string): boolean {
+  if (!error) return false;
+  return /timeout|timed out|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|network|TLS|SSL|certificate|连接/i.test(error);
+}
+
 export class ImageFetchService {
   async fetchAsBase64(url: string): Promise<RemoteImageResult> {
     if (!/^https?:\/\//i.test(url)) {
       return { success: false, error: '只支持 http(s) 图片地址' };
     }
 
+    const result = await this.download(url, 15_000);
+    // 只有网络层失败才尝试 HTTP：HTTP 403/404、空响应等问题换协议也没用
+    if (result.success || !/^https:\/\//i.test(url) || !isTransportError(result.error)) return result;
+
+    // 部分 CDN 的 HTTPS 入口会被网络层干扰（TLS 握手超时），但 HTTP 入口正常
+    // （2026-11-17 实报：img.tuba.ink 的 https 超时、http 200）。图床图片不含凭证，
+    // 这里对同一地址做一次 HTTP 回退，避免生成成功却读不到图。
+    const httpUrl = `http://${url.slice('https://'.length)}`;
+    const fallback = await this.download(httpUrl);
+    if (fallback.success) return fallback;
+
+    return {
+      ...result,
+      error: `${result.error || '下载失败'}；HTTP 回退也失败：${fallback.error || '未知原因'}`,
+    };
+  }
+
+  /** 实际下载：主进程直连，不受渲染层 CORS 限制 */
+  private async download(url: string, timeoutMs = 30_000): Promise<RemoteImageResult> {
     try {
       const response = await axios.get<ArrayBuffer>(url, {
         responseType: 'arraybuffer',
-        timeout: 30_000,
+        timeout: timeoutMs,
         maxContentLength: MAX_REMOTE_IMAGE_BYTES,
         maxBodyLength: Infinity,
         validateStatus: () => true,

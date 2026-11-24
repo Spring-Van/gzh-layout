@@ -199,6 +199,18 @@
             <span class="mb-1.5 block">压缩质量 (0-100)</span>
             <input v-model.number="form.openaiOutputCompression" type="number" min="0" max="100" class="field-control" />
           </label>
+          <div class="mt-3 grid grid-cols-3 gap-3">
+            <label class="text-xs text-text-secondary">
+              <span class="mb-1.5 block">返回格式</span>
+              <select v-model="form.openaiResponseFormat" class="field-control">
+                <option value="b64_json">Base64（b64_json）</option>
+                <option value="url">图片链接（url）</option>
+              </select>
+            </label>
+            <p class="col-span-2 self-end text-[11px] leading-relaxed text-text-muted">
+              对应请求体的 response_format 字段，默认 b64_json，接口直接返回 Base64；官方 gpt-image 系列固定返回 Base64。
+            </p>
+          </div>
           <label class="flex items-center gap-2 text-xs text-text-secondary">
             <input v-model="form.openaiCompatibleMode" type="checkbox" class="h-4 w-4 rounded border-border-default bg-input-bg text-accent" />
             兼容模式
@@ -278,6 +290,7 @@ function defaultForm() {
     openaiOutputFormat: 'png' as 'png' | 'jpeg' | 'webp', openaiN: 1,
     openaiModeration: 'auto' as 'auto' | 'low', openaiOutputCompression: 50,
     openaiCompatibleMode: false,
+    openaiResponseFormat: 'b64_json' as 'url' | 'b64_json',
     agnesResponseFormat: 'url' as 'url' | 'b64_json',
   };
 }
@@ -355,6 +368,8 @@ function fillForm() {
       openaiOutputFormat: openaiParams.outputFormat || 'png', openaiN: openaiParams.n || 1,
       openaiModeration: openaiParams.moderation || 'auto', openaiOutputCompression: openaiParams.outputCompression ?? 50,
       openaiCompatibleMode: openaiParams.compatibleMode || false,
+      // OpenAI 默认 b64_json；Agnes 默认 url（两个来源共用同一个 responseFormat 字段）
+      openaiResponseFormat: openaiParams.responseFormat === 'url' ? 'url' : 'b64_json',
       agnesResponseFormat: openaiParams.responseFormat === 'b64_json' ? 'b64_json' : 'url',
     });
   }
@@ -492,6 +507,7 @@ function submit() {
         moderation: form.value.openaiModeration,
         outputCompression: form.value.openaiOutputFormat === 'png' ? undefined : form.value.openaiOutputCompression,
         compatibleMode: form.value.openaiCompatibleMode,
+        responseFormat: form.value.openaiResponseFormat,
       })
     : form.value.apiSource === 'agnes'
       ? JSON.stringify({ responseFormat: form.value.agnesResponseFormat })
