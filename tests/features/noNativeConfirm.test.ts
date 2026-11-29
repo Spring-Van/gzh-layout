@@ -29,15 +29,14 @@ describe('漫画模块：确认弹窗不使用原生 window.confirm', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('分镜导入/重新生成的覆盖确认挂在 ConfirmDialog 上，且层级高于导入弹窗', () => {
+  it('分镜页的破坏性确认挂在 ConfirmDialog 上，且层级高于导入弹窗', () => {
     const storyboard = readFileSync(path.resolve(COMIC_ROOT, 'components/LongProjectStoryboardTab.vue'), 'utf8');
-    // 覆盖确认状态 + 封装弹窗
-    expect(storyboard).toContain('v-model="coverConfirmVisible"');
+    // 删除一页 = 删掉剧本那一行，是最需要确认的动作
+    expect(storyboard).toContain('v-model="deleteDialogVisible"');
     // z-[150] 必须高于手动导入弹窗的 z-[140]，否则确认框被遮罩盖住点不到
     expect(storyboard).toContain('z-index-class="z-[150]"');
-    // 两条覆盖链路都要走确认：导入分镜、资产变更后重新生成
-    expect(storyboard).toContain('askCoverConfirm(');
-    expect(storyboard).toContain('applyStoryboardImport(content)');
+    // 分镜不再生成 / 不再导入分镜（剧本行即分镜），覆盖类确认整体下线
+    expect(storyboard).not.toContain('askCoverConfirm(');
   });
 
   it('资产导入覆盖确认同样走 ConfirmDialog', () => {

@@ -7,13 +7,7 @@
         class="fixed z-[60] w-56 rounded-lg border border-border-subtle bg-elevated py-1 text-text-primary shadow-xl shadow-black/40"
         :style="menuStyle"
       >
-        <!-- 页序调整 -->
-        <button class="menu-item w-full text-left" :disabled="order <= 1" @click="emitAction({ action: 'move-up' })"><ArrowUp :size="13" />上移一页</button>
-        <button class="menu-item w-full text-left" :disabled="order >= total" @click="emitAction({ action: 'move-down' })"><ArrowDown :size="13" />下移一页</button>
-        <button class="menu-item w-full text-left" @click="emitAction({ action: 'add-above' })"><Plus :size="13" />在上方新增页</button>
-        <button class="menu-item w-full text-left" @click="emitAction({ action: 'add-below' })"><Plus :size="13" />在下方新增页</button>
-
-        <div class="my-1 border-t border-border-subtle" />
+        <!-- 页序调整已移除：分镜顺序 = 剧本行顺序，顺序调整请直接改剧本 -->
 
         <!-- 合并：行内数字框直接指定合并页数（默认 1，可编辑），点行或回车执行 -->
         <div
@@ -63,17 +57,15 @@
 
         <div class="my-1 border-t border-border-subtle" />
 
-        <button class="menu-item w-full text-left" @click="emitAction({ action: 'split' })"><Scissors :size="13" />拆分此分镜…</button>
-        <button class="menu-item w-full text-left" :disabled="order <= 1" @click="emitAction({ action: 'split-up' })"><ArrowUpToLine :size="13" />向上拆分…</button>
-        <button class="menu-item w-full text-left" :disabled="order >= total" @click="emitAction({ action: 'split-down' })"><ArrowDownToLine :size="13" />向下拆分…</button>
+        <button class="menu-item w-full text-left" @click="emitAction({ action: 'split' })"><Scissors :size="13" />拆分这一行…</button>
 
         <div class="my-1 border-t border-border-subtle" />
 
-        <button class="menu-item w-full text-left" @click="emitAction({ action: 'copy' })"><Copy :size="13" />复制分镜内容</button>
+        <button class="menu-item w-full text-left" @click="emitAction({ action: 'copy' })"><Copy :size="13" />复制这一行文本</button>
 
         <div class="my-1 border-t border-border-subtle" />
 
-        <button class="menu-item menu-item--danger w-full text-left" :disabled="total <= 1" :title="total <= 1 ? '至少保留一页分镜' : ''" @click="emitAction({ action: 'delete' })"><Trash2 :size="13" />删除这一页</button>
+        <button class="menu-item menu-item--danger w-full text-left" :disabled="total <= 1" :title="total <= 1 ? '至少保留一页分镜' : ''" @click="emitAction({ action: 'delete' })"><Trash2 :size="13" />删除这一行</button>
       </div>
     </Transition>
   </Teleport>
@@ -82,19 +74,18 @@
 <script setup lang="ts">
 /**
  * 分镜列表行右键菜单（分镜结构操作的唯一入口）：
- * 上移/下移一页、上方/下方新增页、向上/向下合并（行内数字框指定页数）、
- * 原地拆分/向上拆分/向下拆分、复制分镜内容、删除这一页。
+ * 向上/向下合并（行内数字框指定行数）、原地拆分、复制这一行文本、删除这一行。
+ * 页序调整与「新增页」已移除 —— 分镜顺序 = 剧本行顺序，加页走拆分或在剧本里加行。
  * 菜单始终贴住光标展开：下方空间不足时自动向上翻转，避免被视口底部遮挡。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, Copy, Merge, Plus, Scissors, Trash2 } from 'lucide-vue-next'
+import { Copy, Merge, Scissors, Trash2 } from 'lucide-vue-next'
 import type { LongProjectStoryboardPanel } from '@comic/types'
 
-/** 菜单动作（向上/向下合并 count = 与相邻分镜合并的个数）。 */
+/** 菜单动作（向上/向下合并 count = 与相邻页合并的行数）。 */
 export type StoryboardMenuAction =
   | { action: 'merge-up' | 'merge-down'; count: number }
-  | { action: 'move-up' | 'move-down' | 'add-above' | 'add-below' }
-  | { action: 'split' | 'split-up' | 'split-down' | 'copy' | 'delete' }
+  | { action: 'split' | 'copy' | 'delete' }
 
 const props = defineProps<{
   visible: boolean
@@ -115,7 +106,7 @@ const emit = defineEmits<{
 
 /** 菜单尺寸估算（px）：宽度与最大高度，用于视口边界避让与上下翻转判定。 */
 const MENU_WIDTH = 224
-const MENU_HEIGHT = 356
+const MENU_HEIGHT = 232
 
 const windowWidth = ref(window.innerWidth)
 const windowHeight = ref(window.innerHeight)
@@ -130,7 +121,6 @@ const maxUp = computed(() => Math.min(props.panel.order - 1, props.maxMerge ?? 3
 const maxDown = computed(() => Math.min(props.total - props.panel.order, props.maxMerge ?? 3))
 const canMergeUp = computed(() => maxUp.value > 0)
 const canMergeDown = computed(() => maxDown.value > 0)
-const order = computed(() => props.panel.order)
 
 /** 行内合并页数（默认 1，可编辑；实际执行时会按可用相邻页数收敛）。 */
 const upCount = ref(1)

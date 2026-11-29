@@ -196,6 +196,7 @@
           :script-doc="scriptDoc"
           :source-changed="scriptSourceChanged"
           :script-only="selectedChapter?.startMode === 'script'"
+          :image-lines="scriptImageLines"
           @save-script="saveScript"
         />
 
@@ -303,6 +304,7 @@ import { useLongProjectPersistence } from "@comic/composables/useLongProjectPers
 import { useChapterDocRun } from "@comic/composables/useChapterDocRun";
 import { buildAnalysisPrompt, buildScriptPrompt } from "@comic/services/chapterDocService";
 import { stageAfterSourceEdit } from "@comic/utils/chapterStage";
+import { collectImageLines } from "@comic/services/storyboardSync";
 import { cleanupChapterData, hasSweepWork, sweepProjectData } from "@comic/services/projectDataCleanup";
 import type { LongChapterStartMode, LongProjectNode, LongProjectNodeType, ModelConfig, PromptTemplate } from "@comic/types";
 
@@ -381,7 +383,7 @@ const assetFocusTarget = ref<{ assetId: string; variantId?: string } | null>(nul
 /**
  * 分镜 tab 内的「内容阶段」：分镜（剧本 → 分镜）| 绘图（分镜 → 画面描述、生图）。
  * 由页签行的「分镜」下拉持有，通过 v-model:stage 注入 LongProjectStoryboardTab；
- * 右栏标题栏的「分镜内容 | 提示词」按钮写的是同一个状态，两处入口永远一致。
+ * 右栏标题栏的「分镜 | 绘画」按钮写的是同一个状态，两处入口永远一致。
  */
 const storyboardStage = ref<"storyboard" | "draw">("storyboard");
 const stageMenuOpen = ref(false);
@@ -414,6 +416,21 @@ const analysisTemplates = computed(() => promptTemplates.value.filter((template)
 const scriptTemplates = computed(() => promptTemplates.value.filter((template) => template.type === "script").sort((a, b) => a.sortOrder - b.sortOrder));
 const analysisDoc = computed(() => selectedChapter.value ? getDoc("analysis", selectedChapter.value.id) : undefined);
 const scriptDoc = computed(() => selectedChapter.value ? getDoc("script", selectedChapter.value.id) : undefined);
+/**
+ * 本章「已出图」的剧本行号（0 基）：这些行的合并 / 拆分 / 删除只能在「分镜」页签做。
+ *
+ * 口径与分镜页完全一致（最近一次 completed 的分镜 run + 本章 canvas 里有候选图或已选中图），
+ * 判据算法共用 `collectImageLines`，两边不会各算各的。
+ */
+const scriptImageLines = computed(() => {
+  const data = project.value?.longProjectData;
+  const chapterId = selectedChapterId.value;
+  if (!data || !chapterId) return [];
+  const run = (data.storyboardRuns ?? [])
+    .filter((item) => item.chapterId === chapterId && item.status === "completed")
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  return collectImageLines(run, data.panelArtworks ?? []);
+});
 /** 分析生成后原文已变更（与当前草稿比对，用于"原文已变更"徽标）。 */
 const analysisSourceChanged = computed(() => Boolean(analysisDoc.value && analysisDoc.value.status === "completed" && analysisDoc.value.sourceContent !== draftContent.value));
 const scriptSourceChanged = computed(() => Boolean(scriptDoc.value && scriptDoc.value.status === "completed" && scriptDoc.value.sourceContent !== draftContent.value));
@@ -459,7 +476,7 @@ function goAssets(payload?: { assetId: string; variantId?: string }) {
 /** 页签样式（选中 = 青色高亮）；分镜页签的按钮半与下拉半共用同一套。 */
 const tabClass = (key: ChapterTabKey) => activeTab.value === key ? "bg-cyan-500/15 text-cyan-400" : "text-text-muted hover:bg-app-bg hover:text-text-secondary";
 
-/** 页签下拉选定内容阶段：切到分镜页签并写入 stage（右栏「分镜内容 | 提示词」同步）。 */
+/** 页签下拉选定内容阶段：切到分镜页签并写入 stage（右栏「分镜 | 绘画」同步）。 */
 const pickStoryboardStage = (id: "storyboard" | "draw") => {
   storyboardStage.value = id;
   stageMenuOpen.value = false;
@@ -605,7 +622,11 @@ async function confirmManualImport(content: string) {
   const existing = getDoc(kind, chapter.id);
   if (existing) {
     pendingImport.value = { kind, chapterId: chapter.id, content };
-    importConfirmContent.value = `本章已有${kind === 'analysis' ? '原文分析' : '漫画剧本'}，导入将覆盖原内容，是否继续？`;
+    // 覆盖剧本会按新行重建分镜：对不上的页连同成图一起不再显示，章里有图时先把话说清楚
+    const imageNote = kind === 'script' && scriptImageLines.value.length
+      ? ` 本章已有 ${scriptImageLines.value.length} 行出图：覆盖后分镜按新剧本重建，对不上的成图将不再显示。`
+      : '';
+    importConfirmContent.value = `本章已有${kind === 'analysis' ? '原文分析' : '漫画剧本'}，导入将覆盖原内容，是否继续？${imageNote}`;
     importConfirmVisible.value = true;
     return;
   }

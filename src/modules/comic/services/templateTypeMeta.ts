@@ -58,7 +58,7 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     label: '漫画剧本模板',
     shortLabel: '漫画剧本',
     module: 'long-story',
-    hint: '以章节原文为准、原文分析为辅，按场景改编为九模块漫画剧本：剧情演出＋旁白／对白／内心独白分流。',
+    hint: '把章节原文按语义完整性切成一行一个语义单元：只调整分段，不改写、不删减、不补写、不调序，输出一行一段的纯文本（后续按行分镜）。',
   },
   {
     type: 'extract',
@@ -80,6 +80,13 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     shortLabel: '分镜',
     module: 'long-story',
     hint: '将章节拆分为可绘制的分镜序列。',
+  },
+  {
+    type: 'panel-cast',
+    label: '分镜资产绑定模板',
+    shortLabel: '资产绑定',
+    module: 'long-story',
+    hint: '拿已确认的本章资产（含视觉状态）去判定每一镜画面里到底出现了哪些资产、各处于哪个状态；输出 JSON 供程序落绑定。',
   },
   {
     type: 'panel-prompt',

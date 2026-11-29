@@ -167,8 +167,9 @@
  *   没有生成图的资产不出占位卡（不做建档，建档在信息 tab）。
  * - 生图工作台：资产视觉状态的提示词/参考图生产，批量操作按钮经 #actions 插槽注入子 tab 行右侧。
  * 工作台进度（提示词/生成图）以小字收纳在「生图工作台」tab 标签上。
- * 提取底稿 = 章节原文（无原文时以漫画剧本兜底，页面顶栏提示）；
- * 提取上下文 = 原文分析 + 漫画剧本 + 已有资产（分镜仅用于候选出现次数统计）；
+ * 提取输入 = 漫画剧本（2026-11-26 起）：剧本一行 = 一个分镜页，提示词带「本章共 N 镜」的行号说明头，
+ * 出处里的「分镜 N」就是这个行号；章节原文与原文分析不再进入提取（剧本已承担出场范围与视觉事实）；
+ * 已有资产作连续性基准；分镜仅用于候选出现次数统计。
  * 确认后写回资产与章节引用，并按文本自动回填本章分镜绑定。
  * 确认只有唯一行为：本次结果为准 —— 同名视觉状态复用原 id（保住已生成的参考图/生成图与分镜绑定），
  * 本次未出现的旧状态删除；删除后额外修复分镜上指向已删状态的悬空绑定（全项目范围）。
@@ -185,8 +186,9 @@ import AssetCreateModal from "@comic/components/AssetCreateModal.vue";
 import ConfirmDialog from "@comic/components/ConfirmDialog.vue";
 import { useToast } from "@comic/composables/useToast";
 import { countCandidatesAppearances, sortAssetsByExtractionOrder } from "@comic/services/assetExtractionService";
-import { backfillPanelAutoBindings, buildExtractionConfirmResult, findOrphanEntries, pruneOrphanEntries, repairDanglingBindings, repairDanglingChapterAssets } from "@comic/services/assetExtractionConfirm";
+import { backfillPanelAutoBindings, buildExtractionConfirmResult, findOrphanEntries, pruneOrphanEntries, releaseMutedBindingsByEvidence, repairDanglingBindings, repairDanglingChapterAssets, resetModelBindings } from "@comic/services/assetExtractionConfirm";
 import { buildAssetUsageIndex } from "@comic/services/assetUsageService";
+import { findPanelsWithoutAssets, findPanelsWithoutScene } from "@comic/services/panelEvidenceService";
 import { LONG_CHAPTER_STAGE_ORDER } from "@comic/types";
 import type {
   AssetGenConfig,
@@ -212,7 +214,7 @@ const props = defineProps<{
   view: AssetView;
   /** 本章分镜（用于提取上下文与出现次数统计）。 */
   panels: LongProjectStoryboardPanel[];
-  analysisContent: string;
+  /** 本章漫画剧本（资产提取的唯一内容输入；一行 = 一个分镜）。 */
   scriptContent: string;
   models: ModelConfig[];
   templates: PromptTemplate[];
@@ -517,8 +519,15 @@ async function confirmExtraction() {
     return;
   }
   const chapterId = props.chapter.id;
+  /** 确认后仍然是「一个资产都没有」的分镜序号：出处漏了哪几镜，这里必须让用户看见 */
+  let emptyOrders: number[] = [];
+  /** 没有场景参考图的分镜序号（场景不再按最近锚点兜底，出处没写到就是不绑） */
+  let sceneEmptyOrders: number[] = [];
   await props.mutateLongProjectData((data) => {
-    const result = buildExtractionConfirmResult(run, chapterId, data.assets ?? [], data.chapterAssets ?? []);
+    // 本章剧本正文用于校验状态出处（模型数错的行号按原句纠正、对不上的作废）：
+    // 绑定默认就是靠这些出处对位出来的，出处脏了后面全错。
+    const scriptContent = (data.chapterScripts ?? []).find((doc) => doc.chapterId === chapterId)?.content;
+    const result = buildExtractionConfirmResult(run, chapterId, data.assets ?? [], data.chapterAssets ?? [], scriptContent);
     const chapterOrders = chapterOrderMap(data);
     // 覆盖只重建本章引用；其他章节引用了被删状态的话会留下悬空 variantId，这里一并修掉
     const repairedChapterAssets = repairDanglingChapterAssets(result.chapterAssets, result.assets, chapterOrders);
@@ -534,16 +543,34 @@ async function confirmExtraction() {
         : { ...node, updatedAt: Date.now() };
     });
     data.storyboardRuns = (data.storyboardRuns ?? []).map((item) => {
-      // 本章已完成分镜：按文本重算 auto-text 绑定
+      // 本章已完成分镜：先解除按本次出处的静音、清掉旧的 AI 判定（判定优先级高于出处，
+      // 不清就永远压着新出处，表现为「出处写高中、绑的却是成年」），再按文本重算绑定
       const panels = item.chapterId === chapterId && item.status === "completed"
-        ? backfillPanelAutoBindings(item.panels, result.assets, chapterId, chapterOrders)
+        ? backfillPanelAutoBindings(
+          resetModelBindings(releaseMutedBindingsByEvidence(item.panels, result.assets, chapterId)),
+          result.assets,
+          chapterId,
+          chapterOrders,
+        )
         : item.panels;
       // 覆盖会删除视觉状态，分镜上指向已删状态的绑定会悬空 → 全项目范围兜底修复
       const repaired = repairDanglingBindings(panels, result.assets, item.chapterId, chapterOrders);
       return repaired === item.panels ? item : { ...item, panels: repaired, updatedAt: Date.now() };
     });
+    // 回填完再看哪些镜一张参考图都没有（要看**修复后**的结果）
+    const targetRun = (data.storyboardRuns ?? []).find((item) => item.chapterId === chapterId && item.status === "completed");
+    emptyOrders = targetRun ? findPanelsWithoutAssets(targetRun.panels) : [];
+    sceneEmptyOrders = targetRun ? findPanelsWithoutScene(targetRun.panels, data.assets ?? []) : [];
   });
-  toast.success("已确认本章资产，分镜绑定已重算");
+  toast.success("已确认本章资产，AI 判定已重置、绑定按出处重算");
+  if (emptyOrders.length) {
+    const head = emptyOrders.slice(0, 12).join("、");
+    toast.warning(`有 ${emptyOrders.length} 个分镜没有绑定任何资产（第 ${head}${emptyOrders.length > 12 ? "…" : ""} 镜），这些镜出图时没有参考图`);
+  }
+  if (sceneEmptyOrders.length) {
+    const head = sceneEmptyOrders.slice(0, 12).join("、");
+    toast.warning(`有 ${sceneEmptyOrders.length} 个分镜没有场景参考图（第 ${head}${sceneEmptyOrders.length > 12 ? "…" : ""} 镜）：场景出处只绑写到的分镜，漏掉的补进出处再确认，或对这几镜跑一次「重判绑定」`);
+  }
 }
 
 // ========== 生图工作台回写 ==========

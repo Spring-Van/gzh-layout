@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStoryboardResponse, parsePanelBlock, parsePageLevelBlock, serializePanelBlock, summarizeCells, cellCountLabel, resolvePanelCellLabel } from '../../src/modules/comic/services/storyboardService';
-import { parseAssetExtractionResponse, countCandidatesAppearances, buildAssetExtractionPrompt, buildExtractionSourceText } from '../../src/modules/comic/services/assetExtractionService';
+import { parseAssetExtractionResponse, countCandidatesAppearances, buildAssetExtractionPrompt } from '../../src/modules/comic/services/assetExtractionService';
 import { sanitizeExternalAiResult } from '../../src/modules/comic/services/manualImportService';
 
 describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
@@ -330,19 +330,15 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(candidates[1]).toMatchObject({ name: '示例地点', type: 'scene' });
   });
 
-  it('资产：无原文（剧本兜底）时提示词不重复渲染整份剧本', () => {
+  it('资产：提取输入只有剧本，正文带「一行 = 一个分镜」说明头且只出现一次', () => {
     const script = '## 场景 S01\n- 剧情 1：角色C推门而入。';
-    const source = buildExtractionSourceText('', script);
-    const prompt = buildAssetExtractionPrompt('', source, { script });
-    // 剧本正文只出现一次（底稿里），{{漫画剧本}} 段替换为指路说明
+    const prompt = buildAssetExtractionPrompt('', script);
+    expect(prompt).toContain('本章剧本共 2 个分镜');
+    // 剧本正文只出现一次（不会被「底稿 + 剧本段」渲染两遍）
     expect(prompt.split('角色C推门而入').length - 1).toBe(1);
-    expect(prompt).toContain('此处不再重复');
-  });
-
-  it('资产：有原文时剧本正常单独渲染，不被去重逻辑误伤', () => {
-    const prompt = buildAssetExtractionPrompt('', '原文独有内容', { script: '剧本独有内容' });
-    expect(prompt).toContain('原文独有内容');
-    expect(prompt).toContain('剧本独有内容');
+    // 2026-11-26 起提取不再吃章节原文 / 原文分析
+    expect(prompt).not.toContain('【章节原文】');
+    expect(prompt).not.toContain('【原文分析】');
   });
 
   it('资产：无有效资产结构时抛错（导入弹窗据此红字提示格式不符）', () => {

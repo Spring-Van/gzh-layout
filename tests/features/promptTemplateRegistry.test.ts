@@ -217,17 +217,56 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     }
   });
 
-  it('剧本模板：旁白独立成行（不再折进剧情），声音字段含可画的拟声词', () => {
+  // 2026-11-25：剧本环节改为「原文语义切分」——不改编、不改写，只按语义把原文切成一行一段，
+  // 下游「一行 = 一个画面」直接消费。旧的九模块编剧协议整体下线。
+  it('剧本模板：只做原文语义切分，不改写、不删减、不调序', () => {
     const content = RECOMMENDED_TEMPLATES.script!.content;
-    expect(content).toContain('旁白独立成行');
-    expect(content).toContain('旁白逐字保留');
-    expect(content).toContain('拟声词');
-    // 旧口径「旁白叙述直接写进「剧情」」已翻转
-    expect(content).not.toContain('旁白叙述直接写进「剧情」');
+
+    // 任务目标与切分依据（按语义完整性，不按字数/句数/标点）
+    expect(content).toContain('小说文本分析与语义切分助手');
+    expect(content).toContain('按照语义完整性划分');
+    expect(content).toContain('不要机械地按照句号、逗号、问号或感叹号切分');
+
+    // 原文零改写：本环节的立身之本
+    expect(content).toContain('严禁修改原文中的任何措辞');
+    expect(content).toContain('严禁删减原文内容');
+    expect(content).toContain('严禁自行补充原文没有出现的内容');
+    expect(content).toContain('严禁调整原文的先后顺序');
+    expect(content).toContain('只能通过调整原文内容的分段位置来完成语义划分');
+
+    // 旧编剧协议必须彻底下线，否则模型会继续写场景与九模块
+    for (const stale of ['九模块', '## 场景 S01', '改编备注', '开场与收尾', '章末钩子', '人物对白：角色名']) {
+      expect(content, `旧编剧协议残留：${stale}`).not.toContain(stale);
+    }
+
+    // 两个输入变量都要落成占位符
+    expect(content).toContain('{{章节原文}}');
+    expect(content).toContain('{{原文分析}}');
+  });
+
+  it('剧本格式段：一行一个语义单元、纯文本、零装饰', () => {
     const format = outputFormatSpec('script');
-    expect(format).toContain('旁白');
-    expect(format).toContain('原文叙述逐字');
-    expect(format).not.toContain('旁白叙述直接写进「剧情」，不进「对白」');
+    expect(format).toContain('纯文本');
+    expect(format).toContain('每个语义单元独占一行');
+    expect(format).toContain('不添加序号、编号、项目符号');
+    expect(format).toContain('只调整原文的分段位置');
+    // 不能再追加任何 Markdown / 表格结构要求
+    expect(format).not.toContain('## ');
+    expect(format).not.toContain('### ');
+    expect(format).not.toContain('| 编号 |');
+  });
+
+  it('剧本模板：正文与格式段同源，输出口径不冲突', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+    const format = outputFormatSpec('script');
+    // 两处都必须要求「一行一个语义单元」
+    expect(content).toContain('每个语义单元独占一行');
+    expect(format).toContain('每个语义单元独占一行');
+    // 两处都必须禁止编号与解释
+    expect(content).toContain('不添加序号、编号或项目符号');
+    expect(content).toContain('不解释为什么在某个位置进行切分');
+    expect(format).toContain('不添加序号、编号、项目符号');
+    expect(format).toContain('也不解释为什么在某个位置切分');
   });
 
   // 2026-11-09：用户反馈分析报告列了太多实体（含"苏梨私人物品：沙发/散放衬衣/发夹…"），
@@ -294,159 +333,6 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     const order = listed.map((item) => format.indexOf(item));
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-  });
-
-  it('剧本模板：伏笔动作不得删减、高潮不得压缩，剧情目的含伏笔与高潮取值', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-    expect(content).toContain('伏笔动作不得当作过渡删减');
-    expect(content).toContain('高潮不得压缩成结果');
-    expect(content).toContain('伏笔埋设／伏笔回收／高潮');
-    expect(content).toContain('供下游分镜判断该场景不可压缩');
-    const format = outputFormatSpec('script');
-    expect(format).toContain('伏笔埋设/伏笔回收/高潮');
-  });
-
-  // 2026-10-07：爆款开头 + 章末留人（用户实报要求：把小说爆点前置吸引人、结尾留足悬念）
-  it('剧本模板：开场与收尾——爆点前置三禁、章末六类钩子、禁止收干净', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-    const format = outputFormatSpec('script');
-
-    // 结构节与「先定两端」的流程步骤必须存在，否则模型仍从日常铺垫写起
-    expect(content).toContain('【开场与收尾】');
-    expect(content).toContain('先定两端，再写中间');
-    expect(content).toContain('连载内容的留人节奏');
-
-    // 开场：禁铺垫 + 允许前置
-    expect(content).toContain('开场——本章第一场的第一件事就要有冲击力');
-    expect(content).toContain('**禁止**用环境交代、天气、日常起居、人物出场介绍、身世与世界观说明开场');
-
-    // 前置的三条硬约束（缺任何一条都会出事：编造 / 剧透 / 资产状态错乱）
-    expect(content).toContain('不得新增原文没有的事件');
-    expect(content).toContain('只给入口，不给答案');
-    expect(content).toContain('不得跨越服装或时期的状态切换点');
-    expect(content).toContain('下游分镜无法判断该格该声明哪个资产状态');
-
-    // 章末：禁止收干净 + 六类钩子齐备 + 只调落点不调内容
-    expect(content).toContain('禁止把情绪收干净');
-    expect(content).toContain('不得只写「收束」');
-    for (const hook of ['危机降临', '真相前一秒', '反转暗示', '新威胁入场', '倒计时']) {
-      expect(content, `章末钩子缺少类型：${hook}`).toContain(hook);
-    }
-    expect(content).toContain('钩子**只调落点，不调内容**');
-    expect(content).toContain('平静之下最不对劲的那一处');
-    expect(content).toContain('必须是能画出来的具体动作、表情或画面');
-    expect(content).toContain('不写「气氛变得紧张」');
-
-    // 中段：每 3~5 场一个爆点
-    expect(content).toContain('每 3~5 场安排一次明确的信息爆点');
-
-    // 字段契约：钩子进场景信息模块，且只在首尾两场出现（防退化成每场都挂一句的固定尾段）
-    expect(format).toContain('### 1 场景信息');
-    expect(format).toContain('### 5 旁白设计');
-    expect(format).toContain('### 7 内心独白');
-    expect(format).toContain('- 场景：地点｜时间');
-    expect(format).toContain('钩子：**只有第 1 场与最后一场写，其余场景整行省略**');
-    expect(format).toContain('开场·前置');
-    expect(format).toContain('取自第 N 场');
-    expect(format).toContain('不揭示结果');
-    expect(format).toContain('开场·切入');
-    expect(format).toContain('危机降临/真相前一秒/反转暗示/新威胁入场/倒计时');
-    // 正文与格式段同源：两处都要有「只在首尾场」的约束
-    expect(content).toContain('只有第 1 场与最后一场写');
-  });
-
-  // 2026-11-07：剧本重设计——两份输入有优先级、五类文字各归其位、九模块
-  it('剧本模板：输入优先级（原文最高，冲突以原文为准）', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-
-    expect(content).toContain('【输入与优先级】');
-    expect(content).toContain('章节原文优先级最高');
-    expect(content).toContain('分析报告与原文冲突时，一律以原文为准');
-    expect(content).toContain('改编备注」里写明按原文改回了什么');
-    // 分析报告只作剧情辅助：不再给实体清单，人物场景道具要自己从原文读
-    expect(content).toContain('不含人物、场景、道具清单');
-    expect(content).toContain('人物、场景、道具一律以原文为准');
-    // 未生成分析时不得凭空编造
-    expect(content).toContain('不要凭空编造分析结论');
-    // 两份输入都必须在模板里落成变量
-    expect(content).toContain('{{章节原文}}');
-    expect(content).toContain('{{原文分析}}');
-  });
-
-  it('剧本模板：原文文字五种去向，旁白／对白／内心独白三栏分离', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-    const format = outputFormatSpec('script');
-
-    expect(content).toContain('【原文的文字有五种，去向各不相同】');
-    for (const kind of ['叙述性旁白', '人物对白', '内心独白', '心理描写', '声音描述']) {
-      expect(content, `正文缺少文字类型：${kind}`).toContain(kind);
-    }
-    // 两条最容易混的分辨线
-    expect(content).toContain('心理描写 ≠ 内心独白');
-    expect(content).toContain('叙述性旁白 ≠ 人物说话');
-    expect(content).toContain('旁白 / 对白 / 内心独白三栏分开写');
-    // 三栏在格式段各有独立字段，不许合并成一个「文字」字段
-    expect(format).toContain('### 5 旁白设计');
-    expect(format).toContain('### 6 人物对白');
-    expect(format).toContain('### 7 内心独白');
-    expect(format).toContain('- 内心独白：角色名：“心里的话”');
-  });
-
-  it('剧本模板：原文信息完整性八条规则，且旁白对白只允许截取不允许改写', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-
-    expect(content).toContain('【原文信息完整性规则】');
-    expect(content).toContain('必须完整读原文');
-    expect(content).toContain('逐条判断它要不要以旁白框呈现');
-    expect(content).toContain('不允许把所有叙述一律转成画面');
-    expect(content).toContain('不得因为视觉化改编而消失');
-    expect(content).toContain('只允许截取原话的连续片段（段内逐字不动）');
-    expect(content).toContain('不得删词、改写、概括、合并两句、换掉说法');
-    expect(content).toContain('画面说不清的信息');
-    expect(content).toContain('优先保留为旁白或内心独白');
-    expect(content).toContain('不得擅自编造原著没有的剧情事实');
-  });
-
-  it('剧本模板：九个模块顺序固定，剧情衔接与改编备注各自落位', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-    const format = outputFormatSpec('script');
-
-    const modules = ['场景信息', '剧情演出', '人物行为', '人物情绪', '旁白设计', '人物对白', '内心独白', '音效设计', '改编备注'];
-    for (const [index, name] of modules.entries()) {
-      const title = `### ${index + 1} ${name}`;
-      expect(content, `正文缺少模块：${title}`).toContain(`${index + 1}. **${name}**`);
-      expect(format, `格式段缺少模块：${title}`).toContain(title);
-    }
-    // 恒写模块 vs 可省略模块
-    expect(format).toContain('1 / 2 / 5 / 6 恒写');
-    expect(format).toContain('- 旁白：无');
-    expect(format).toContain('- 对白：无');
-    // 场景之间要有衔接行，供分镜补跨场旁白
-    expect(format).toContain('- 衔接：');
-    expect(content).toContain('让分镜知道跨场处该补哪一句旁白');
-    // 本环节不写镜头语言，格式段与正文都要有这条边界
-    expect(format).toContain('不写景别、机位、镜头角度、构图');
-    expect(content).toContain('不定每一格的景别、机位、镜头角度与构图');
-  });
-
-  it('剧本模板：末尾不再输出文字呈现清单，自检只在脑内完成', () => {
-    const content = RECOMMENDED_TEMPLATES.script!.content;
-    const format = outputFormatSpec('script');
-
-    // 清单表已下线：正文与格式段都不得再出现表格输出要求
-    expect(content).not.toContain('文字呈现清单');
-    expect(content).not.toContain('| 编号 | 场景 |');
-    expect(format).not.toContain('文字呈现清单');
-    // 但「按原文逐条核对」的自检职责不能一起丢，只是改为脑内
-    expect(content).toContain('【全章自检】');
-    expect(content).toContain('不要写进输出');
-    expect(format).toContain('不要追加总结、自检清单、表格或任何尾句');
-    // 改编备注仍是处理方式的唯一落点（原先由清单表承担的追溯职责）
-    expect(content).toContain('必须在「改编备注」里记录处理方式');
-    // 分镜不再需要「不要从清单表取词」这条防御
-    const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(storyboard).not.toContain('文字呈现清单');
-    expect(storyboard).toContain('「- 内心独白：」行对应本环节的「心声」');
   });
 
   it('分镜模板：旁白有来源/用量/字数/分配规则，台词四选一与画外判据写清', () => {
@@ -558,11 +444,13 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(spec).not.toContain('{{章节原文}}');
     expect(spec).not.toContain('{{原文分析}}');
     const recommended = RECOMMENDED_TEMPLATES.extract?.content ?? '';
-    // 输入四段各一次
-    expect(recommended.match(/\{\{章节原文\}\}/g)?.length).toBe(1);
-    expect(recommended.match(/\{\{原文分析\}\}/g)?.length).toBe(1);
+    // 输入两段各一次（2026-11-26：章节原文 / 原文分析不再是提取输入）
     expect(recommended.match(/\{\{漫画剧本\}\}/g)?.length).toBe(1);
     expect(recommended.match(/\{\{已有资产\}\}/g)?.length).toBe(1);
+    expect(recommended).not.toContain('{{章节原文}}');
+    expect(recommended).not.toContain('{{原文分析}}');
+    expect(recommended).not.toContain('【章节原文】');
+    expect(recommended).not.toContain('【原文分析】');
     // 人物资产级 8 个字段行——正文与格式段两处同源
     for (const field of ['性别年龄', '身高体型', '脸型', '眉眼', '鼻唇', '皮肤头发', '标志', '面部张力']) {
       expect(recommended, `人物字段缺失：${field}`).toContain(field);
@@ -634,16 +522,19 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
   });
 
   // 2026-11-09：提取筛选从「剧情重要性」改为「复用预期」——钥匙与台灯是反例
-  it('资产筛选：实体由提取环节自己从原文识别，不照抄分析清单', () => {
+  // 2026-11-26：提取输入收敛为剧本（一行 = 一个分镜），原文与分析退出
+  it('资产筛选：实体由提取环节自己从剧本识别，输入不含原文与分析', () => {
     const analysis = RECOMMENDED_TEMPLATES.analysis?.content ?? '';
     const extract = RECOMMENDED_TEMPLATES.extract?.content ?? '';
-    // 分析层不再产出任何实体清单与复用标注
+    // 分析层不产出任何实体清单与复用标注（它已不是提取输入，但仍不得越界）
     expect(analysis).not.toContain('复用预期');
     expect(analysis).not.toContain('固定视觉形象');
-    // 提取层明确宣布自己识别，并点名分析里没有清单（这是用户报的根因）
-    expect(extract).toContain('不含任何实体清单');
-    expect(extract).toContain('由你自己从【章节原文】和【漫画剧本】里识别');
-    expect(extract).toContain('分析没列到的不等于原文没有');
+    // 提取层只吃剧本，且把「一行 = 一个分镜」写死在输入规则与出处规则里
+    expect(extract).toContain('本次唯一的内容输入是【漫画剧本】');
+    expect(extract).toContain('本章不提供章节原文、也不提供原文分析');
+    expect(extract).toContain('剧本一行 = 一个分镜页');
+    expect(extract).toContain('第 1 个非空行就是分镜 1');
+    expect(extract).toContain('必须落在 1~N 内');
     // 三条判据取代「看分析标的复用预期」
     expect(extract).toContain('会不会被认出来');
     expect(extract).toContain('会不会再次出现');

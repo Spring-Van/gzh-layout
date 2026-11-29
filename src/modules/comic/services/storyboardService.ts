@@ -377,6 +377,12 @@ function splitSpeech(value: string): [string | undefined, string] {
 }
 
 /**
+ * ⚠️ **页块协议已退役（2026-11-25）**：分镜不再由 LLM 生成，一页 = 剧本的一行，
+ * 文本就是那一行原文（见 `services/storyboardSync`）。本文件里
+ * `parseStoryboardResponse` / `parsePanelBlock` / `parsePageLevelBlock` / `panelBlockText` /
+ * `patchBlockTextAssetLines` / `polishPanelBlock` 这些「画面：／对白：／出场资产：」页块函数
+ * **不再有生产调用方**，只为读历史数据而保留；不要再往新代码里接。
+ *
  * 解析 LLM 返回的 Markdown 分镜文本为结构化分镜数组。
  *
  * 主格式为「页头 Markdown、格内普通文本」格式：

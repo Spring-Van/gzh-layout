@@ -1,12 +1,14 @@
 import { v4 as uuidv4 } from 'uuid'
 import { llmService } from './llmService'
 import { defaultTemplateContent, renderPromptTemplate } from './promptTemplateRegistry'
+import { formatScriptLineWithNumber, readScriptLines, SCRIPT_LINE_SEPARATOR, stripScriptLineNumberPrefix } from './storyboardSync'
 import { stripMarkdownEmphasis } from '@comic/utils/markdown'
 import type {
   LongProjectAsset,
   LongProjectAssetExtractionCandidate,
   LongProjectAssetExtractionRun,
   LongProjectAssetType,
+  LongProjectEvidenceRef,
   LongProjectExtractedState,
   LongProjectStoryboardCell,
   LongProjectStoryboardPanel,
@@ -77,13 +79,92 @@ export interface ParsedCandidateFields {
 }
 
 /**
+ * 「分镜 N」或「分镜 N-M」前缀。区间分隔符模型会写成 - ~ ～ — – 至 到 之一，一律认；
+ * 数字后的「镜」「行」是口语写法，允许出现在两端。
+ */
+const EVIDENCE_PREFIX_PATTERN = /^(?:分镜|镜|第)\s*([^｜|:：]+)[｜|:：]\s*(.+)$/
+
+// 号段解析与「只有号段」判定放在 `utils/evidenceSpec`：对位层（panelEvidenceService）也要用，
+// 但不能反向依赖本文件（这里拉着 LLM 服务）。重新导出保持既有调用点与测试不变。
+import { looksLikeLineSpecsOnly, parseEvidenceLineSpecs } from '@comic/utils/evidenceSpec'
+export { looksLikeLineSpecsOnly, parseEvidenceLineSpecs }
+
+/**
+ * 解析「- 出处：」字段值 → 状态出处列表。
+ *
+ * 协议：`分镜 3、4、5、6｜她把外套甩在椅背上…；分镜 12-20｜甲片上的血已经干了`，号段可省略。
+ * **逐镜列举优先**：让模型写区间（`3-11`）它会概括、边界数错，一漏就是一大段；
+ * 让它把分镜号逐个报出来，它必须一镜一镜核对，漏的只会是单镜 —— 而且「漏哪镜」是能看出来的。
+ * 条目切分只认「；后接『分镜…｜』或含『｜』」的片段 —— 原文片段自己带分号（「她说；然后走了」）
+ * 时不能凭分号硬切，否则一句原文会被拆成两条废证据。
+ */
+export function parseEvidenceValue(value: string): LongProjectEvidenceRef[] {
+  const parts = String(value ?? '').split(/[；;]/).map((part) => part.trim()).filter(Boolean)
+  const merged: string[] = []
+  for (const part of parts) {
+    const startsNew = /^(?:分镜|镜|第)\s*\d+/.test(part) || part.includes('｜') || !merged.length
+    if (startsNew) merged.push(part)
+    else merged[merged.length - 1] = `${merged[merged.length - 1]}；${part}`
+  }
+  return merged.flatMap((item) => {
+    const matched = item.match(EVIDENCE_PREFIX_PATTERN)
+    if (matched) {
+      // 模型会把剧本行首的「12｜」顺手抄进原句：行号是提示词里的坐标，不属于原文，
+      // 落库前必须剥掉，否则归一时永远带一个竖线，全章任何一行都匹配不上（出处整条作废）。
+      const text = stripScriptLineNumberPrefix(matched[2]).trim()
+      if (!text) return []
+      const specs = parseEvidenceLineSpecs(matched[1])
+      // 一段一个 ref：每段都有自己的起点行，校验时各段按自己的原句定位
+      return specs.map((spec) => ({
+        scriptLine: spec.start,
+        endLine: spec.end > spec.start ? spec.end : undefined,
+        text,
+      }))
+    }
+    const bare = stripScriptLineNumberPrefix(item.replace(/^[｜|:：\s]+/, '')).trim()
+    if (!bare) return []
+    // 只有号段、没写「｜原句」：落成**没有原句的声明**（行号即依据）。
+    // 不能当成原句 —— 那样 scriptLine 为空，绑定层没有锚点，整条状态一镜都绑不上。
+    if (looksLikeLineSpecsOnly(bare)) {
+      return parseEvidenceLineSpecs(bare).map((spec) => ({
+        scriptLine: spec.start,
+        endLine: spec.end > spec.start ? spec.end : undefined,
+        text: '',
+      }))
+    }
+    return [{ text: bare }]
+  })
+}
+
+/**
+ * 出处列表 → 一行「- 出处：」字段值（与 `parseEvidenceValue` 互逆，供审核页编辑后回写）。
+ *
+ * 三种形态都要能写出来并原样读回：
+ * - 有号有句 `分镜 3-5｜原句`；
+ * - 只有号段 `分镜 1-3、15-25`（模型/用户常这么写，落库后 `text` 为空）；
+ * - 只有原句 `｜原句` —— 不加前缀会被当成上一条后半句并回去（原句自己可能带分号）。
+ */
+export function serializeEvidenceValue(refs: LongProjectEvidenceRef[] | undefined): string {
+  return (refs ?? [])
+    .map((ref) => {
+      const text = (ref.text ?? '').trim()
+      const end = ref.scriptLine && ref.endLine && ref.endLine > ref.scriptLine ? `-${ref.endLine}` : ''
+      const spec = ref.scriptLine ? `分镜 ${ref.scriptLine}${end}` : ''
+      if (!text) return spec
+      return spec ? `${spec}｜${text}` : `｜${text}`
+    })
+    .filter(Boolean)
+    .join('；')
+}
+
+/**
  * 解析单个资产候选的 Markdown 正文（## 标题之后的内容），提取字段与视觉状态。
  * 供审核页在编辑资产信息后同步下方结构化数据；与 serializeCandidateContent 可互相往返。
  */
 export function parseCandidateContent(content: string): ParsedCandidateFields {
   let currentState: LongProjectExtractedState | undefined
   /** 状态字段出现在 ### 视觉状态 标题之前时先缓冲，待标题创建状态后回填 */
-  let pendingStateFields: { description?: string; imagePrompt?: string; tags?: string[]; anchor?: string } = {}
+  let pendingStateFields: { description?: string; imagePrompt?: string; tags?: string[]; anchor?: string; evidence?: LongProjectEvidenceRef[] } = {}
   const result: ParsedCandidateFields = { aliases: [], description: '', evidence: [], attributes: {}, states: [] }
   /**
    * 按名称取视觉状态，不存在时新建。
@@ -103,6 +184,7 @@ export function parseCandidateContent(content: string): ParsedCandidateFields {
     if (pendingStateFields.imagePrompt && !state.imagePrompt) state.imagePrompt = pendingStateFields.imagePrompt
     if (pendingStateFields.tags?.length && !state.tags) state.tags = pendingStateFields.tags
     if (pendingStateFields.anchor && !state.anchor) state.anchor = pendingStateFields.anchor
+    if (pendingStateFields.evidence?.length && !state.evidence?.length) state.evidence = pendingStateFields.evidence
     pendingStateFields = {}
   }
   for (const rawLine of content.replace(/\r/g, '').split('\n')) {
@@ -142,10 +224,17 @@ export function parseCandidateContent(content: string): ParsedCandidateFields {
     } else if (key === '状态标签') {
       if (currentState) currentState.tags = splitValue(value)
       else pendingStateFields.tags = splitValue(value)
+    } else if (key === '出处') {
+      // 状态级出处（「分镜 N｜原句」）：分镜绑定的默认依据。与资产级「原文依据」分开，
+      // 前者用于绑定、后者是审核页给人看的资产存在依据，混用会把整章的资产级证据塞进第一条状态。
+      const refs = parseEvidenceValue(value)
+      if (!refs.length) continue
+      if (currentState) currentState.evidence = [...(currentState.evidence ?? []), ...refs]
+      else pendingStateFields.evidence = [...(pendingStateFields.evidence ?? []), ...refs]
     } else if (value) result.attributes = { ...result.attributes, [key]: value }
   }
   // 前导字段未被任何标题消费：落到默认状态，避免数据丢失
-  if (pendingStateFields.description || pendingStateFields.imagePrompt || pendingStateFields.tags?.length || pendingStateFields.anchor) {
+  if (pendingStateFields.description || pendingStateFields.imagePrompt || pendingStateFields.tags?.length || pendingStateFields.anchor || pendingStateFields.evidence?.length) {
     applyPendingFields(getOrCreateState('默认状态'))
   }
   return result
@@ -167,6 +256,7 @@ export function serializeCandidateContent(candidate: LongProjectAssetExtractionC
     if (state.description) lines.push(`- 视觉描述：${state.description}`)
     if (state.anchor) lines.push(`- 剧情锚点：${state.anchor}`)
     if (state.tags?.length) lines.push(`- 状态标签：${state.tags.join('、')}`)
+    if (state.evidence?.length) lines.push(`- 出处：${serializeEvidenceValue(state.evidence)}`)
     if (state.imagePrompt) lines.push(`- 绘画提示词：${state.imagePrompt}`)
   }
   return lines.join('\n')
@@ -289,12 +379,8 @@ export function parseAssetExtractionResponse(content: string, existingAssets: Lo
   })
 }
 
-/** 资产提取提示词的管线上下文：新管线下汇总原文分析、剧本与已有资产。 */
+/** 资产提取提示词的管线上下文：以漫画剧本为唯一内容输入，另带已有资产作连续性基准。 */
 export interface AssetExtractionContext {
-  /** 原文分析文档内容（管线第一环节产物） */
-  analysis?: string
-  /** 漫画剧本文档内容（管线第二环节产物） */
-  script?: string
   /** 项目已有资产，用于状态名沿用与归属建议 */
   existingAssets?: LongProjectAsset[]
   /**
@@ -307,24 +393,29 @@ export interface AssetExtractionContext {
 }
 
 /**
- * 剧本兜底底稿的说明头：与 buildExtractionSourceText 同源。
- * 提示词组装时据此判断「剧本是否已经整份进入章节底稿」，避免同一份剧本被渲染两遍。
+ * 剧本行数说明头的标记：`buildScriptSourceText` 写入，测试与调用方据此判断当前底稿口径。
+ * 行号必须与绑定层同一口径（`readScriptLines`：逐行切、空行不计、从 1 数起），
+ * 否则模型写「分镜 N」、程序按第 N 行去对位，会整体错开。
  */
-const SCRIPT_FALLBACK_HEADER = '（说明：本章从剧本开始创作，无原文；以下为漫画剧本全文，请以此作为提取底稿。）'
-/** 无原文时，{{漫画剧本}} 段改为一句指路说明，不再重复整份剧本。 */
-const SCRIPT_IN_SOURCE_NOTE = '（本章无原文：剧本全文已作为上方【章节原文】底稿提供，此处不再重复。）'
+const SCRIPT_LINE_HEADER_PREFIX = '（本章剧本共 '
 
 /**
- * 组装资产提取的"章节底稿"：原文优先；本章从剧本开始（无原文）时以漫画剧本兜底，
- * 并加说明头告知模型底稿来源，避免误把剧本当作原文。
- * 两者皆空时返回空串（调用方以此判定是否允许提取）。
+ * 组装资产提取的内容输入：**带行号的漫画剧本 + 口径说明头**（2026-11-26 起不再吃原文/原文分析）。
+ *
+ * 只写说明头不够 —— 实测模型会按情节段落**估**位置（真实数据里 50 行剧本，
+ * 高中段实际 14~25 被写成 18~31、办公室实际 37~41 被写成 42~46，整体漂 4~6 行），
+ * 于是出处错、绑定的资产跟分镜全对不上。所以这里把行号**直接印在每一行开头**：
+ * 模型只需要引用看得见的数字，不需要（也不允许）自己数行。
+ *
+ * 行号口径与绑定层完全一致（`readScriptLines`：逐行切、空行不计、从 1 数起），
+ * 否则模型写「分镜 N」、程序按第 N 行对位，还是会整体错开。
  */
-export function buildExtractionSourceText(original: string, script: string): string {
-  const trimmedOriginal = original.trim()
-  if (trimmedOriginal) return trimmedOriginal
-  const trimmedScript = script.trim()
-  if (!trimmedScript) return ''
-  return `${SCRIPT_FALLBACK_HEADER}\n\n${trimmedScript}`
+export function buildScriptSourceText(script: string): string {
+  const lines = readScriptLines(script)
+  if (!lines.length) return ''
+  const numbered = lines.map(formatScriptLineWithNumber).join('\n')
+  const header = `${SCRIPT_LINE_HEADER_PREFIX}${lines.length} 个分镜：剧本一行就是一个分镜页，从上往下第 1 个非空行 = 分镜 1，第 ${lines.length} 个非空行 = 分镜 ${lines.length}。**每行开头的数字就是这一行的分镜号**（下面每一行都写成「行号${SCRIPT_LINE_SEPARATOR}正文」）；写「出处」时**直接引用行首那个数字**，不要自己数、不要按情节推算，号必须是 1~${lines.length} 之间的整数；抄原句时抄「${SCRIPT_LINE_SEPARATOR}」后面的正文，**不要带行首数字和这个竖线**。）`
+  return `${header}\n\n${numbered}`
 }
 
 /** 一格「人物」字段 → 角色名数组（支持 、／，／, 分隔）。 */
@@ -341,14 +432,17 @@ export function panelCastNames(panel: LongProjectStoryboardPanel): string[] {
 }
 
 /**
- * 组装"资产提取"提示词：章节底稿（原文，无原文时剧本兜底）+ 原文分析 + 漫画剧本 + 已有资产。
- * 变量：{{章节原文}} / {{原文分析}} / {{漫画剧本}} / {{已有资产}}；
- * 新管线（2026-09-18）资产提取先于分镜生成，不再提供 {{分镜概要}} 变量（模板侧注册同步移除）。
+ * 组装"资产提取"提示词：**漫画剧本（带行号说明头）+ 已有资产**（2026-11-26 起）。
+ *
+ * 章节原文与原文分析不再是提取输入：新管线的资产提取发生在剧本之后，
+ * 剧本已经承担了「出场范围 + 视觉事实」两件事；同时带三份文本会让模型在
+ * 「原文有、剧本删了」的对象上反复纠结，也让出处行号失去唯一口径。
+ *
+ * 变量：{{漫画剧本}} / {{已有资产}}（模板没写的变量不会进入提示词）。
  */
-export function buildAssetExtractionPrompt(templateContent: string, chapterContent: string, context: AssetExtractionContext = {}): string {
+export function buildAssetExtractionPrompt(templateContent: string, script: string, context: AssetExtractionContext = {}): string {
   const existingAssets = context.existingAssets ?? []
-  // 无原文时剧本已整份拼进「章节原文」底稿：这里再渲染一遍等于同一份剧本双倍占 token
-  const scriptInSource = Boolean(context.script?.trim()) && chapterContent.trimStart().startsWith(SCRIPT_FALLBACK_HEADER)
+  const scriptText = buildScriptSourceText(script)
   const existingAssetsText = context.withoutExistingAssets
     ? '（本次不携带已有资产清单：请把本章出现的人物、场景、道具当作全新资产识别，不要沿用任何已有资产名或视觉状态名。）'
     : existingAssets.length
@@ -367,9 +461,7 @@ export function buildAssetExtractionPrompt(templateContent: string, chapterConte
     type: 'extract',
     content: templateContent.trim() || defaultTemplateContent('extract'),
     values: {
-      章节原文: chapterContent,
-      原文分析: context.analysis,
-      漫画剧本: scriptInSource ? SCRIPT_IN_SOURCE_NOTE : context.script,
+      漫画剧本: scriptText,
       已有资产: existingAssetsText,
     },
   })
@@ -458,17 +550,14 @@ export function sortAssetsByExtractionOrder(assets: LongProjectAsset[], run: Lon
 export async function extractChapterAssets(options: {
   model: ModelConfig
   template: PromptTemplate
-  chapterContent: string
+  /** 本章漫画剧本（提取的唯一内容输入；含行号说明由 `buildScriptSourceText` 生成） */
+  script: string
   existingAssets: LongProjectAsset[]
-  /** 新管线上下文：原文分析 / 剧本 / 分镜（用于提示词与出现次数统计） */
-  analysis?: string
-  script?: string
+  /** 分镜仅用于候选出现次数统计（提取先于分镜时为空） */
   panels?: LongProjectStoryboardPanel[]
   prompt?: string
 }) {
-  const prompt = options.prompt ?? buildAssetExtractionPrompt(options.template.content, options.chapterContent, {
-    analysis: options.analysis,
-    script: options.script,
+  const prompt = options.prompt ?? buildAssetExtractionPrompt(options.template.content, options.script, {
     existingAssets: options.existingAssets,
   })
   const result = await llmService.call({ modelConfig: options.model, userMessage: prompt })

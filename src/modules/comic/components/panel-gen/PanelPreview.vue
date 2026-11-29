@@ -1,7 +1,17 @@
 <template>
   <div class="flex h-full flex-col overflow-hidden">
     <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-      <p class="truncate text-xs font-medium text-text-primary">分镜 {{ panel.order }} 成图</p>
+      <div class="flex min-w-0 items-center gap-1.5">
+        <p class="truncate text-xs font-medium text-text-primary">分镜 {{ panel.order }}</p>
+        <span class="shrink-0 text-[11px] text-text-muted">·</span>
+        <!-- 本镜资产入口：跟标题同一行（原在中栏底部「资产」tab 行右侧）。
+             数量在前，一眼知道这一镜绑了几项；0 项时写成动作「绑定资产」，不显示「0 项资产」 -->
+        <button
+          class="shrink-0 text-[11px] text-text-secondary transition-colors hover:text-cyan-400"
+          :title="assetCount ? `本镜已绑 ${assetCount} 项资产，点击查看 / 替换（换状态、补绑、移除）` : '本镜还没有绑定资产，点击从全章名册里选'"
+          @click="$emit('open-assets')"
+        >{{ assetCount ? `${assetCount} 项资产` : '绑定资产' }}</button>
+      </div>
       <!-- 生图入口统一在右栏「单镜操作」；「图片编辑」贴着成图放这里，看到图就能就手改 -->
       <div class="flex shrink-0 items-center gap-1.5">
         <span v-if="isGenerating" class="flex items-center gap-1 text-[11px] text-cyan-400"><LoaderCircle :size="12" class="animate-spin" />生成中</span>
@@ -101,6 +111,8 @@ const props = defineProps<{
   panel: LongProjectStoryboardPanel
   artwork?: LongProjectPanelArtwork
   isGenerating?: boolean
+  /** 本镜已绑定的资产项数（`assetBindings.length`，与右栏「已绑定 N 项资产」同口径）。 */
+  assetCount?: number
 }>()
 
 defineEmits<{
@@ -111,6 +123,8 @@ defineEmits<{
   /** 打开「单图调整」弹窗（AI 调整 + 自由编辑）。 */
   (e: 'edit-image'): void
   (e: 'preview', payload: { images: string[]; index: number }): void
+  /** 打开「本镜资产」弹层（补绑 / 换状态 / 移除），写库由父级处理。 */
+  (e: 'open-assets'): void
 }>()
 
 /** 本镜全部生成图（按生成顺序）。 */

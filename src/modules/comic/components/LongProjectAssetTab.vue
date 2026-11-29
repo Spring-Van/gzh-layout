@@ -9,7 +9,6 @@
         v-model:view="assetView"
         :chapter="currentChapter"
         :panels="panels"
-        :analysis-content="analysisDoc?.content ?? ''"
         :script-content="scriptDoc?.content ?? ''"
         :models="models"
         :templates="templates"
@@ -43,21 +42,6 @@
             >
               <!-- 重新提取时不想被上一次的识别结果影响：弹窗内一键让提示词不携带已有资产 -->
               <template #preview-footer="{ setContent }">
-                <!-- 分析是原文派生的二次产物：长章节想省 token 时可只带原文 + 剧本 -->
-                <label
-                  v-if="analysisDoc?.content?.trim()"
-                  class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
-                  title="勾选后本次提示词不带原文分析（分析由原文派生，主要作用是剧情核对）；点一下即按当前模型与模板重新生成提示词，会覆盖手动修改。原文分析数据本身不会被删除。"
-                >
-                  <input
-                    type="checkbox"
-                    class="h-3.5 w-3.5 accent-amber-400"
-                    :checked="!carryAnalysis"
-                    @change="toggleCarryAnalysis(setContent)"
-                  />
-                  不携带原文分析
-                  <span v-if="!carryAnalysis" class="text-[11px] text-amber-700 dark:text-amber-300">（已从提示词移除）</span>
-                </label>
                 <label
                   v-if="assets.length"
                   class="flex shrink-0 cursor-pointer select-none items-center gap-1.5 text-xs text-text-secondary"
@@ -76,10 +60,15 @@
             </PromptRunBar>
           </div>
           <span
-            v-if="scriptFallbackHint"
+            v-if="missingScriptHint"
             class="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-1 text-[11px] text-amber-300"
-            title="本章无原文（从剧本开始创作），提取将以漫画剧本作为底稿"
-          >剧本兜底</span>
+            title="资产提取以漫画剧本为唯一输入（一行 = 一个分镜）；请先在「剧本」页签生成或编写剧本"
+          >缺剧本</span>
+          <span
+            v-else-if="staleExtractTemplate"
+            class="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-1 text-[11px] text-amber-300"
+            title="当前提取模板还是旧版：里面引用了【章节原文】【原文分析】，而提取输入现在只有漫画剧本，这两段会是空的。请到「设置 → 提示词模板 → 长篇章节资产提取」点「填入推荐模板」。"
+          >模板待更新</span>
 
           <!-- 确认本章资产：唯一行为（本次结果为准），跨章影响在确认弹窗里列明细；已确认过的可重复执行 -->
           <!-- 顶部「尚未确认」提示条已去掉：待确认状态用琥珀实心（confirm-pending-button）表达，已确认过则退回次要描边 -->
@@ -164,9 +153,9 @@
 /**
  * 长篇项目「资产」顶级页签（2026-09-18 起与分镜平级，位于其左侧）：资产提取 + 审核 + 资产生图工作台（PanelGenAssetTab 三子视图）。
  * 新管线顺序为 原文 → 分析 → 剧本 → 资产 → 分镜：先在此确认本章资产与视觉状态（含参考图），分镜生成时注入本章资产清单。
- * 提取底稿 = 章节原文优先，无原文（从剧本开始）时以漫画剧本兜底并加说明头；
- * 提取上下文 = 原文分析 + 漫画剧本 + 已有资产，
- * 由提示词模板决定插入哪些（模板没写的变量不会进入提示词）。
+ * **提取输入 = 漫画剧本**（2026-11-26 起）：剧本一行 = 一个分镜页，提示词在正文前带行号说明头（本章共 N 镜），
+ * 出处里的「分镜 N」就是这个行号；章节原文与原文分析不再进入提取（新管线里剧本已承担出场范围与视觉事实）。
+ * 未生成剧本时提取禁用并提示——没有剧本就没有分镜口径，提取出来的出处无处可落。
  * 确认后写回资产与章节引用，并按文本自动回填本章分镜绑定（旧顺序章节有分镜时）。
  * 顶部操作按钮经 #actions 插槽注入子 tab 行右侧（信息 = 提取 + 确认；生图工作台 = 批量提示词/生图/配置）。
  */
@@ -181,7 +170,7 @@ import ConfirmDialog from '@comic/components/ConfirmDialog.vue'
 import PanelGenAssetTab from '@comic/components/panel-gen/PanelGenAssetTab.vue'
 import {
   buildAssetExtractionPrompt,
-  buildExtractionSourceText,
+  buildScriptSourceText,
   countCandidatesAppearances,
   extractChapterAssets,
   parseAssetExtractionResponse,
@@ -302,8 +291,7 @@ const assetGenConfig = computed(() => project.value?.longProjectData?.assetGenCo
 /** 批量生图并发数：与分镜共用项目级绘图配置（缺省 15，抽屉里可调）。 */
 const batchConcurrency = computed(() => project.value?.imageGenConfig?.concurrency ?? DEFAULT_BATCH_GEN_CONCURRENCY)
 
-/** 本章原文分析 / 漫画剧本文档（资产提取的管线上下文）。 */
-const analysisDoc = computed(() => (project.value?.longProjectData?.chapterAnalyses ?? []).find((doc) => doc.chapterId === chapterId.value))
+/** 本章漫画剧本文档（资产提取的唯一内容输入）。 */
 const scriptDoc = computed(() => (project.value?.longProjectData?.chapterScripts ?? []).find((doc) => doc.chapterId === chapterId.value))
 
 /** 本章最近一次已完成分镜（提取出现次数统计与确认后回填绑定的数据源，与分镜页签同口径）。 */
@@ -349,20 +337,28 @@ const chapterExtractRuns = computed(() =>
 const latestExtractRun = computed(() => chapterExtractRuns.value[0] ?? null)
 const extractBusy = computed(() => latestExtractRun.value?.status === 'running')
 
-/** 提取底稿：原文优先，无原文（从剧本开始）时以剧本兜底。 */
-const extractionSourceText = computed(() => buildExtractionSourceText(currentChapter.value?.content ?? '', scriptDoc.value?.content ?? ''))
-/** 无原文且剧本非空：顶栏显示「剧本兜底」提示。 */
-const scriptFallbackHint = computed(() =>
-  !(currentChapter.value?.content ?? '').trim() && Boolean(scriptDoc.value?.content?.trim()))
-const extractDisabled = computed(() => !extractionSourceText.value.trim() || !extractModelId.value || !extractTemplateId.value)
+/** 提取输入 = 漫画剧本 + 行号说明头（一行 = 一个分镜；2026-11-26 起不再用章节原文与原文分析）。 */
+const extractionScriptText = computed(() => buildScriptSourceText(scriptDoc.value?.content ?? ''))
+/** 无剧本：提取无处可提（剧本是唯一内容输入），顶栏给出提示而不是静默禁用。 */
+const missingScriptHint = computed(() => !scriptDoc.value?.content?.trim())
+/**
+ * 当前提取模板是否仍是旧版（还引用 {{章节原文}} / {{原文分析}}）。
+ *
+ * 提取输入在 2026-11-26 收敛为「只有漫画剧本」：这两个变量已从注册表移除，
+ * 旧模板里会出现两个空段 + 一堆「必须读原文」「分析只给结构」的指令，模型会挑空段较劲。
+ * 模板没有版本机制，只能在这里点名让用户去填推荐模板（否则表现为「改完反而更差」）。
+ */
+const staleExtractTemplate = computed(() => {
+  const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
+  return Boolean(template && /\{\{\s*(?:章节原文|原文分析)\s*\}\}/.test(template.content))
+})
+const extractDisabled = computed(() => !extractionScriptText.value.trim() || !extractModelId.value || !extractTemplateId.value)
 const extractActionLabel = computed(() => chapterExtractRuns.value.length ? '重新提取' : '提取资产')
 
-/** 生成最终发送提示词：底稿（原文/剧本兜底）+ 分析 + 剧本 + 已有资产。 */
+/** 生成最终发送提示词：漫画剧本（带行号说明头）+ 已有资产。 */
 function buildExtractPrompt(): string {
   const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
-  return buildAssetExtractionPrompt(template?.content ?? '', extractionSourceText.value, {
-    analysis: carryAnalysis.value ? (analysisDoc.value?.content ?? '') : ANALYSIS_OMITTED_NOTE,
-    script: scriptDoc.value?.content ?? '',
+  return buildAssetExtractionPrompt(template?.content ?? '', scriptDoc.value?.content ?? '', {
     existingAssets: carryExistingAssets.value ? assets.value : [],
     withoutExistingAssets: !carryExistingAssets.value,
   })
@@ -378,22 +374,6 @@ function buildExtractPrompt(): string {
  * 作用域 = 一次提取：`runExtraction` 用完即复位，不在顶栏留常驻状态（顶栏放不下也不该放）。
  */
 const carryExistingAssets = ref(true)
-
-/**
- * 本次提取是否携带「原文分析」（默认带）。
- * 分析是从原文派生的二次产物，信息量约为原文三成；原文与剧本都已在场时，
- * 它只承担剧情轻重核对。长章节想省 token 可在发送前确认弹窗里勾掉。
- * 作用域同样是一次提取：`runExtraction` 用完即复位。
- */
-const carryAnalysis = ref(true)
-/** 不携带分析时给模型的显式说明，避免退化成「尚未生成原文分析」的误导文案。 */
-const ANALYSIS_OMITTED_NOTE = '（本次不携带原文分析，请只依据原文与剧本核对剧情轻重。）'
-
-/** 弹窗内勾选/取消「不携带原文分析」：改开关并按当前模型与模板重算提示词正文。 */
-function toggleCarryAnalysis(setContent: (content: string) => void) {
-  carryAnalysis.value = !carryAnalysis.value
-  setContent(buildExtractPrompt())
-}
 
 /** 弹窗内勾选/取消「不携带已有资产」：改开关并按当前模型与模板重算提示词正文。 */
 function toggleCarryExistingAssets(setContent: (content: string) => void) {
@@ -415,10 +395,9 @@ async function runExtraction(prompt: string) {
   const model = llmModels.value.find((item) => item.id === extractModelId.value)
   const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
   if (!model || !template) return
-  const sourceText = extractionSourceText.value
-  // 开关作用域只到这一次提取：本次提示词已经定型，复位避免下次「重新提取」莫名其妙不带资产/分析
+  const sourceText = extractionScriptText.value
+  // 开关作用域只到这一次提取：本次提示词已经定型，复位避免下次「重新提取」莫名其妙不带资产
   carryExistingAssets.value = true
-  carryAnalysis.value = true
   const now = Date.now()
   const run: LongProjectAssetExtractionRun = {
     id: uuidv4(), chapterId: chapter.id, sourceContent: sourceText,
@@ -433,9 +412,9 @@ async function runExtraction(prompt: string) {
   })
   try {
     const result = await extractChapterAssets({
-      model, template, chapterContent: sourceText,
+      model, template,
+      script: scriptDoc.value?.content ?? '',
       existingAssets: assets.value,
-      analysis: analysisDoc.value?.content ?? '', script: scriptDoc.value?.content ?? '',
       panels: panels.value, prompt,
     })
     await updateExtractRun(run.id, { status: 'completed', candidates: result.candidates, rawResponse: result.rawResponse, error: undefined })
@@ -505,7 +484,7 @@ async function applyExtractionImport(content: string) {
     // 出现数统计：有分镜按分镜、无分镜按剧本行（新管线资产先于分镜提取，剧本为常态输入）
     const counts = countCandidatesAppearances(candidates, panels.value, scriptDoc.value?.content ?? '')
     for (const candidate of candidates) candidate.panelAppearances = counts[candidate.id] ?? 0
-    const sourceText = extractionSourceText.value
+    const sourceText = extractionScriptText.value
     const now = Date.now()
     const run: LongProjectAssetExtractionRun = {
       id: uuidv4(), chapterId: chapter.id, sourceContent: sourceText,

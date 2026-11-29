@@ -6,12 +6,23 @@
         <span v-if="scriptDoc?.source === 'manual'" class="shrink-0 rounded border border-violet-400/30 bg-violet-400/10 px-1.5 py-0.5 text-[10px] text-violet-300" title="由外部 AI 生成后手动导入">手动导入</span>
         <span v-else-if="scriptDoc?.source === 'handwritten'" class="shrink-0 rounded border border-violet-400/30 bg-violet-400/10 px-1.5 py-0.5 text-[10px] text-violet-300" title="在应用内直接编写，未经过 AI 生成">手动编写</span>
         <span v-if="sourceChanged" class="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[10px] text-amber-300" title="剧本生成后原文发生过修改，建议重新生成">原文已变更</span>
+        <span
+          v-if="lockedLineCount"
+          class="shrink-0 rounded border border-cyan-400/30 bg-cyan-400/10 px-1.5 py-0.5 text-[10px] text-cyan-600 dark:text-cyan-300"
+          title="这些行对应的分镜已经出图：合并 / 拆分 / 删除请在「分镜」页签做，成图会随操作一起迁移；在剧本里直接改会让那一页的图变成孤儿"
+        >{{ lockedLineCount }} 行已出图</span>
       </div>
       <div class="flex min-w-0 shrink-0 items-center gap-2">
         <p class="truncate text-xs text-text-muted">{{ wordCount }} 字 · {{ paragraphCount }} 段 · 失焦自动保存</p>
         <div class="mode-switch">
           <button class="mode-btn" :class="{ on: mode === 'table' }" title="一行一行，左输入右操作" @click="setMode('table')">表格</button>
-          <button class="mode-btn" :class="{ on: mode === 'text' }" title="整篇纯文本" @click="setMode('text')">纯文本</button>
+          <button
+            class="mode-btn"
+            :class="{ on: mode === 'text' }"
+            :disabled="textModeBlocked"
+            :title="textModeBlocked ? '本章已有出图的行：整篇文本编辑会绕过成图保护，请用表格逐行编辑' : '整篇纯文本'"
+            @click="setMode('text')"
+          >纯文本</button>
         </div>
       </div>
     </div>
@@ -61,6 +72,8 @@
                 :paragraph="paragraph"
                 :index="index"
                 :can-merge="index > 0"
+                :locked="locks[index]?.locked ?? false"
+                :merge-locked="locks[index]?.mergeLocked ?? false"
                 @update-text="(text: string) => updateText(index, text)"
                 @merge="mergeUp(index)"
                 @split="(offset: number) => splitAt(index, offset)"
@@ -81,16 +94,22 @@
       </div>
     </template>
 
-    <!-- 纯文本模式 -->
-    <textarea
-      v-else
-      ref="plainRef"
-      v-model="plainDraft"
-      class="custom-scrollbar min-h-0 flex-1 resize-none bg-transparent px-6 pb-6 pt-1 text-sm leading-7 text-text-primary outline-none placeholder:text-text-muted"
-      aria-label="漫画剧本"
-      :placeholder="scriptOnly ? '直接编写本章漫画剧本…' : '尚未生成剧本。可在顶部执行栏生成、导入，或直接在这里编写。一行一段。'"
-      @input="schedulePersist"
-    />
+    <!-- 纯文本模式：有出图的行时降级为**只读视图**（整篇编辑会绕过逐行锁），给一条明示 + 回表格入口 -->
+    <template v-else>
+      <div v-if="textModeBlocked" class="mx-6 mb-1 flex shrink-0 items-center justify-between gap-3 rounded border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
+        <span class="min-w-0">本章有 {{ lockedLineCount }} 行已出图：纯文本仅供查看，改文字请切回表格；合并 / 拆分 / 删除请在「分镜」页签做。</span>
+        <button class="shrink-0 rounded border border-amber-400/40 px-2 py-0.5 text-[11px] transition-colors hover:bg-amber-400/15" @click="setMode('table')">切回表格</button>
+      </div>
+      <textarea
+        ref="plainRef"
+        v-model="plainDraft"
+        class="custom-scrollbar min-h-0 flex-1 resize-none bg-transparent px-6 pb-6 pt-1 text-sm leading-7 text-text-primary outline-none placeholder:text-text-muted"
+        aria-label="漫画剧本"
+        :readonly="textModeBlocked"
+        :placeholder="scriptOnly ? '直接编写本章漫画剧本…' : '尚未生成剧本。可在顶部执行栏生成、导入，或直接在这里编写。一行一段。'"
+        @input="schedulePersist"
+      />
+    </template>
   </div>
 </template>
 
@@ -106,10 +125,15 @@
  * 往返必须逐字节一致（见 `utils/scriptParagraphs.ts`）。
  *
  * 不并排展示章节原文（原文在「原文」页签），也不做 Markdown 预览。
+ *
+ * 🔴 **已出图的行不许在这里改结构**（`imageLines` 由主页面按分镜成图算出来）：
+ * 合并 / 拆分 / 删除会让某一页的成图变成孤儿，这类操作只能去「分镜」页签做
+ * （那边会把图并集迁移、把过期描述标 stale、给 8 秒撤销）。改文字仍然可以，图不动。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { LoaderCircle, ScrollText, TriangleAlert } from 'lucide-vue-next'
 import ScriptParagraphCard from '@comic/components/long-script/ScriptParagraphCard.vue'
+import { resolveScriptLineLock } from '@comic/services/storyboardSync'
 import type { LongProjectChapterDoc } from '@comic/types'
 import {
   appendParagraph,
@@ -133,7 +157,16 @@ const props = withDefaults(defineProps<{
   sourceChanged: boolean;
   /** script 起笔模式：本章无原文，隐藏分析提示 */
   scriptOnly?: boolean;
-}>(), { scriptOnly: false });
+  /**
+   * 已出图的行号（0 基）。
+   *
+   * 这些行对应的分镜已经有成图，**合并 / 拆分 / 删除只能在「分镜」页签做** ——
+   * 只有那边会把图并集迁移到保留页、把过期描述标 stale、给 8 秒撤销。
+   * 在剧本页签直接改结构，被吃掉的那一页的图会变成孤儿（界面上再也看不到）。
+   * 改文字不受限制（同步按行号兜底认回同一页，图不动）。
+   */
+  imageLines?: number[];
+}>(), { scriptOnly: false, imageLines: () => [] });
 
 const emit = defineEmits<{
   (e: "save-script", content: string): void;
@@ -168,6 +201,23 @@ const wordCount = computed(() => {
   if (mode.value === 'text') return plainDraft.value.replace(/\s/g, '').length
   return doc.value.paragraphs.reduce((total, paragraph) => total + paragraphWordCount(paragraph), 0)
 })
+
+// ========== 已出图行的结构锁定 ==========
+
+const lockedLines = computed(() => new Set(props.imageLines))
+const lockedLineCount = computed(() => lockedLines.value.size)
+/**
+ * 有出图的行时禁止切「纯文本」：那是整篇自由编辑，
+ * 删个换行就等于合并两行、清掉一行就等于删除 —— 全部绕过成图保护。
+ * 逐行编辑（表格模式）才能精确锁住具体行，所以这里只留表格；
+ * 已经在纯文本模式下（切页签期间刚好出了图）则降级为**只读视图**，并给「切回表格」入口。
+ */
+const textModeBlocked = computed(() => lockedLineCount.value > 0)
+
+/** 与段落一一对应的锁定状态（没有出图行时为空数组，等于全部放开）。 */
+const locks = computed(() => (lockedLineCount.value
+  ? doc.value.paragraphs.map((_, index) => resolveScriptLineLock(lockedLines.value, index))
+  : []))
 
 // ========== 保存 ==========
 
@@ -232,18 +282,27 @@ async function startWriting() {
 function updateText(index: number, text: string) {
   const paragraph = doc.value.paragraphs[index]
   if (!paragraph) return
+  // 已出图的行不能被清空（清空 = 删掉这一页，成图会成孤儿）；卡片里也会把草稿退回去
+  if (locks.value[index]?.locked && !text.trim()) return
   if (setParagraphText(paragraph, text)) schedulePersist()
 }
 
+/**
+ * 合并 / 拆分 / 删除在「有出图的行」上必须被拦下 —— 卡片已经把按钮置灰，
+ * 这里是第二道闸（键盘、程序触发、样式失效都不至于绕过）。
+ */
 function mergeUp(index: number) {
+  if (locks.value[index]?.mergeLocked) return
   if (mergeParagraphUp(doc.value, index)) schedulePersist()
 }
 
 function splitAt(index: number, offset: number) {
+  if (locks.value[index]?.locked) return
   if (splitParagraph(doc.value, index, offset)) schedulePersist()
 }
 
 function removeAt(index: number) {
+  if (locks.value[index]?.locked) return
   if (removeParagraph(doc.value, index)) schedulePersist()
 }
 
@@ -275,6 +334,13 @@ async function addParagraph() {
 }
 .mode-btn:hover {
   color: var(--text-primary);
+}
+.mode-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.mode-btn:disabled:hover {
+  color: var(--text-secondary);
 }
 .mode-btn.on {
   background: color-mix(in srgb, #0891b2 14%, transparent);

@@ -150,6 +150,19 @@ describe('promptAssetService · 逐格自动绑定', () => {
     expect(synced.assetBindings).toEqual([])
   })
 
+  it('已有 AI 判定（model）的资产：扫描不再给同一资产追加 auto-text 状态', () => {
+    // cells 已退役（分镜 = 剧本行），实际走的就是这条页级路径：判定说「便装」，
+    // 画面描述里出现「战斗服」时不能又生成一条 auto-text，否则参考图会变成两张。
+    const panel = {
+      id: 'p1', order: 1, content: '她把外套甩在椅背上',
+      imagePrompt: '林小雨穿战斗服站在门口',
+      assetBindings: [{ assetId: 'a1', assetName: '林小雨', visualVersionId: 'v1', visualVersionName: '便装', matchSource: 'model' }],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
+    expect(synced.assetBindings.map((item) => [item.visualVersionId, item.matchSource]))
+      .toEqual([['v1', 'model']])
+  })
+
   it('同一资产在格内容与画面描述写出不同状态时保留两个状态来源', () => {
     const panel = {
       id: 'p1', order: 1, content: '换装', imagePrompt: '林小雨穿战斗服冲出门',
@@ -174,5 +187,27 @@ describe('promptAssetService · 逐格自动绑定', () => {
     const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
     expect(synced.assetBindings.map((item) => [item.visualVersionId, item.matchSource]))
       .toEqual([['v1', 'manual'], ['v2', 'auto-text']])
+  })
+
+  it('手动移除过的「资产::状态」不会被自动绑定重新加回来', () => {
+    const panel = {
+      id: 'p1', order: 1, content: '林小雨走进训练场',
+      assetBindings: [],
+      // 本镜资产弹层里移除过「林小雨 · 便装」
+      mutedBindingKeys: ['a1::v1'],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
+    expect(synced.assetBindings.map((item) => item.assetId)).toEqual(['a2'])
+  })
+
+  it('静音只作用于被移除的那一个状态，同资产其它状态照常自动绑定', () => {
+    const panel = {
+      id: 'p1', order: 1, content: '林小雨换上战斗服',
+      assetBindings: [],
+      mutedBindingKeys: ['a1::v1'],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
+    expect(synced.assetBindings.map((item) => [item.assetId, item.visualVersionId]))
+      .toEqual([['a1', 'v2']])
   })
 })

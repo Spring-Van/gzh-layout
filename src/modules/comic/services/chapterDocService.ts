@@ -28,9 +28,10 @@ export function buildAnalysisPrompt(templateContent: string, chapterContent: str
 }
 
 /**
- * 组装"漫画剧本"提示词：模板（{{章节原文}} / {{原文分析}}）+ 章节原文 + 原文分析。
+ * 组装"剧本"提示词：模板（{{章节原文}} / {{原文分析}}）+ 章节原文 + 原文分析。
  * 未选/未配模板时用内置默认模板（与推荐模板同源，自带全部变量）。
- * 产物回答"这一章改成漫画后要讲什么"（场景/剧情/人物/动作/情绪/对白/心理外化/声音/剧情目的）。
+ * 产物不再改编：按语义把原文切成一行一个语义单元（只调分段，不改写），
+ * 剧本页签按行成卡片，后续「一行 = 一个画面」直接消费。
  */
 export function buildScriptPrompt(templateContent: string, chapterContent: string, analysis?: string): string {
   return renderPromptTemplate({

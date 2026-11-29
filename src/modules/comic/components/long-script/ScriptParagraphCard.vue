@@ -1,6 +1,6 @@
 <template>
-  <div class="para-card">
-    <span class="para-no" :title="`第 ${index + 1} 行`" @click="focusInput">{{ index + 1 }}</span>
+  <div class="para-card" :class="{ 'is-locked': locked }">
+    <span class="para-no" :title="locked ? `第 ${index + 1} 行 · 已出图（合并 / 拆分 / 删除请在「分镜」页签做）` : `第 ${index + 1} 行`" @click="focusInput">{{ index + 1 }}</span>
 
     <!-- 始终是同一个 textarea：不再「点一下把 p 换成 textarea」，
          点击定位、光标、换行全部交给浏览器原生处理，没有重建也就没有闪动 -->
@@ -20,19 +20,19 @@
     <div class="para-actions">
       <button
         class="para-act"
-        :disabled="!canMerge"
-        :title="canMerge ? '与上一行合并' : '第一行没有上一行'"
+        :disabled="!canMerge || mergeLocked"
+        :title="mergeLocked ? '这一行或上一行已出图，合并请在「分镜」页签做' : canMerge ? '与上一行合并' : '第一行没有上一行'"
         @click="emit('merge')"
       >
         <CornerLeftUp :size="13" />
       </button>
-      <button class="para-act" title="在光标处拆成两行" @mousedown.prevent @click="onSplit">
+      <button class="para-act" :disabled="locked" :title="locked ? '这一行已出图，拆分请在「分镜」页签做' : '在光标处拆成两行'" @mousedown.prevent @click="onSplit">
         <Scissors :size="13" />
       </button>
       <button class="para-act" title="在下面插入一行" @click="emit('insert')">
         <Plus :size="13" />
       </button>
-      <button class="para-act is-danger" title="删除这一行" @click="emit('remove')">
+      <button class="para-act is-danger" :disabled="locked" :title="locked ? '这一行已出图，删除请在「分镜」页签做' : '删除这一行'" @click="emit('remove')">
         <Trash2 :size="13" />
       </button>
     </div>
@@ -62,6 +62,10 @@ const props = defineProps<{
   paragraph: ScriptParagraph
   index: number
   canMerge: boolean
+  /** 本行对应的分镜已经出图：拆分 / 删除只能在「分镜」页签做（成图要跟着迁移） */
+  locked?: boolean
+  /** 本行或上一行已出图：合并只能在「分镜」页签做（合并会吃掉其中一页的图） */
+  mergeLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -136,6 +140,12 @@ function commit() {
     return
   }
   const next = draft.value.replace(/\s+$/, '')
+  // 🔴 已出图的行不能被清空：清空 = 删掉这一页，成图会变成孤儿。
+  // 删除要走分镜页签（那边会把图一并移除、并给 8 秒撤销）。
+  if (props.locked && !next.trim()) {
+    draft.value = props.paragraph.text
+    return
+  }
   if (next !== props.paragraph.text) emit('update-text', next)
   else if (next !== draft.value) draft.value = next
 }
@@ -186,6 +196,11 @@ function onKeydown(event: KeyboardEvent) {
 .para-card:hover,
 .para-card:focus-within {
   background: color-mix(in srgb, var(--bg-elevated) 45%, transparent);
+}
+/* 已出图的行：极淡底色标记（不能太抢眼，但扫列表时能看出哪些行被锁）。
+   hover / focus 优先级更高，所以这两个状态下让位给交互底色。 */
+.para-card.is-locked:not(:hover):not(:focus-within) {
+  background: color-mix(in srgb, #0891b2 6%, transparent);
 }
 .para-card:focus-within {
   box-shadow: inset 2px 0 0 rgb(6 182 212 / 0.55);

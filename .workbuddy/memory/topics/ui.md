@@ -157,3 +157,15 @@
   e2e 用 `head.right ≈ 外框 right - clientLeft`、`body.top = head.bottom`、`table.scrollTop === 0`（外框不滚）
   三条锁死，别再改回「外框自己滚 + 负 margin 盖住滚动条槽」。
 - 🔴 **textarea 自动高度在 `display:none` 的页签里挂载会读出 `scrollHeight === 0`** → 写进 `height:0px`，切过来时整行文字不可见（用户会报"文字没了"）。修法三件套：`scrollHeight` 为 0 就不写 inline 高度、CSS 兜 `min-height: 1.7em`、`ResizeObserver` 只在**宽度**变化时重算（只看高度会自激循环）。
+
+## 分镜左列表**不显示资产标签**（2026-11-26 用户否决）
+
+- 列表每项只有三件：缩略图 / `P01` + 生图状态 / 剧本行摘要。**不要往列表里塞资产标签**——
+  用户明确说「左侧列表每一个不显示标签」；`panelAssetSummary.ts` 与 `open-assets` emit 已一并删除。
+- 资产反查/替换只有两个入口：中栏「＋资产」、右栏底部「已绑定 N 项 · 查看/替换」，
+  都走 `openPanelAssets(index)`（先切当前镜，再开 `PanelAssetsModal`）。
+- `PanelAssetsModal`：全章名册**人物/场景/道具 三个 tab 切换**（+ 有名册外绑定时多一个「名册外」tab），
+  每条 tab 上带「已绑/可用」计数；搜索跨分类，当前 tab 无匹配但别处有时给「其他分类还有 N 项匹配」。
+  勾选框 = 绑默认状态/清空该资产，状态 chip 独立开关（多状态各一张参考图）；名册外绑定单独一组可移除。
+  打开时默认落在「已绑数 > 0」的分类（否则第一个有资产的），切镜会重置。
+  **本地预选 + 底部保存**（用户选的口径，与参考图抽屉一致），保存一次写库。

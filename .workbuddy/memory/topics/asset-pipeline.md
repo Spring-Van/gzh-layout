@@ -6,6 +6,17 @@
 
 **重新提取 ≠ 覆盖旧结果**：`LongProjectAssetTab.runExtraction()` 每次 push 一条新 run，旧 run 原样留着；信息 tab 固定展示 `chapterRuns[0]`（updatedAt 倒序）。真正生效只在点「确认」那一刻。
 
+### 提取输入 = 漫画剧本（2026-11-26 定稿）
+
+- **只有两个变量**：`{{漫画剧本}}` / `{{已有资产}}`。章节原文与原文分析**已从 `VARIABLE_REGISTRY.extract` 移除**（新管线里资产提取在剧本之后，剧本已承担「出场范围 + 视觉事实」；三份文本同时在场会让模型在「原文有、剧本删了」的对象上反复纠结，也让出处行号失去唯一口径）。
+- **剧本段 = 口径说明头 + 每行印好行号**（`buildScriptSourceText`）：头是 `（本章剧本共 N 个分镜：… 每行开头的数字就是这一行的分镜号，直接引用行首那个数字，不要自己数 … 抄原句抄「｜」后面的正文。）`，正文是 `12｜正文` 形态（`SCRIPT_LINE_SEPARATOR`，`formatScriptLineWithNumber`）。N 取 `readScriptLines(script).length`，**与 `panel.scriptLine` 同口径**（实测 50 行剧本 = 50 个 panel）。
+  - 🔴 **只写说明头不够**（2026-11-26 用户报「绑定的资产跟分镜没啥关系」后实测）：模型不数行，它**按情节段落估**位置 —— 真实 50 行剧本里高中段实际 `14~25` 被写成 `18~31`、办公室实际 `37~41` 写成 `42~46`、会议室 `42~49` 写成 `47~50`，整体漂 4~6 行。出处一错绑定全错。所以行号必须**印在行首**，让模型只做「引用」不做「计数」。
+  - 解析侧必须**反向剥号**：`stripScriptLineNumberPrefix`（`storyboardSync.ts`）在 `parseEvidenceValue` 落库前和 `normalizeEvidenceText` 归一化前各剥一次 —— 模型会把 `12｜` 顺手抄进原句，不剥则归一后带竖线，全章任何一行都匹配不上（出处整条作废 → 绑定全空）。兼容 `分镜 12｜`、`第12行｜`、半角 `|`；正文自己以数字开头（`2020年的冬天`）不误剥。
+- `buildExtractionSourceText(原文, 剧本)` 已删除 → `buildScriptSourceText(剧本)`；`extractChapterAssets` 的 `chapterContent/analysis` 参数改为单个 `script`。
+- **无剧本时提取禁用**（顶栏「缺剧本」提示）：没有剧本就没有分镜口径，提取出来的出处无处可落。
+- **旧自定义模板检测**：模板若仍含 `{{章节原文}}`/`{{原文分析}}`，顶栏显示「模板待更新」——这两段会渲染成空，模型会挑空段较劲。模板没有版本机制，必须让用户去「设置 → 提示词模板 → 长篇章节资产提取」点「填入推荐模板」。
+- `chapter_content` 这个 legacy 变量已迁到「漫画剧本」槽位（那本来就是本章底稿的位置）。
+
 ## 二、归属匹配算法（`assetExtractionService.ts`，解析时自动跑，只产"建议"不落库）
 
 **资产级** `matchExistingAsset`：候选 `name` + `aliases` 归一化（trim + 小写 + 去所有空白）后与已有资产的 name/aliases **任一相等**，且 `type` 相同 → `suggestedAssetId`；否则视为新建。别名参与比对（"小张"能命中「张三」），**类型必须一致**（person 提取成 scene 不会命中）。

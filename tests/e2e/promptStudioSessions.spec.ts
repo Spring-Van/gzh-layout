@@ -10,9 +10,13 @@ import path from 'node:path'
  */
 test('deleting sessions never locks the editors', async () => {
   const userDataDirectory = await mkdtemp(path.join(os.tmpdir(), 'gzh-layout-sessions-'))
+  // 工作台宿主会带 ELECTRON_RUN_AS_NODE=1，Electron 会以纯 node 模式启动（不认 --remote-debugging-port）
+  const env = { ...process.env } as Record<string, string | undefined>
+  delete env.ELECTRON_RUN_AS_NODE
   const application = await electron.launch({
     args: ['.', `--user-data-dir=${userDataDirectory}`],
     cwd: path.resolve('.'),
+    env: env as Record<string, string>,
   })
 
   try {

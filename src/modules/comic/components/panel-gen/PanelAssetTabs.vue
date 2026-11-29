@@ -15,6 +15,7 @@
             {{ tab.label }}
             <span class="ml-0.5 text-[10px]">({{ countOf(tab.type) }})</span>
           </button>
+          <!-- 「＋资产」入口在中栏顶部标题后面（PanelPreview），这里只留参考图抽屉 -->
           <button
             class="ml-auto flex shrink-0 items-center gap-0.5 text-[11px] text-text-secondary transition-colors hover:text-cyan-400"
             title="打开参考图抽屉（切换视觉状态 / 参考图）"

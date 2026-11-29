@@ -1,4 +1,5 @@
 import type { LongProjectAsset, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel } from '@comic/types'
+import { buildAppearanceSpans, matchEvidenceBindings, type EvidenceAssetEntry } from './panelEvidenceService'
 
 /**
  * 文本资产自动绑定引擎：
@@ -7,6 +8,10 @@ import type { LongProjectAsset, LongProjectStoryboardAssetBinding, LongProjectSt
  * 3. 对有分格的分镜逐格扫描并写入格级绑定，再由格级绑定汇总页级绑定；
  * 4. 按规则增删文本绑定：出现名称且未绑定 → 自动添加；自动/手动绑定的名称消失 → 自动移除；
  * 5. 文字明确写出视觉状态时覆盖旧状态；手选状态仅作为仍在画面中的资产的初始锚点。
+ *
+ * **默认路径是「出处对位」**（2026-11-25）：资产提取时每个视觉状态已标好「出自哪一镜、原文哪一句」，
+ * 分镜绑定先按它查表（零成本、状态确定），名字扫描与状态延续只补它没覆盖的资产。
+ * AI 判定（`panel-cast`）不是必经步骤，只作为「觉得默认绑定不准」时的重判工具，结果记 `model` 来源压在上面。
  */
 
 /** 名称索引条目：一个名称对应一个资产（长名优先排序用）。 */
@@ -175,6 +180,172 @@ function sameBinding(a: LongProjectStoryboardAssetBinding, b: LongProjectStorybo
     && a.visualVersionId === b.visualVersionId
     && a.visualVersionName === b.visualVersionName
     && a.matchSource === b.matchSource
+}
+
+/**
+ * 强绑定（`manual` / `model`）是否已经替这个资产**定下了视觉状态**。
+ *
+ * 只有「定了状态」才让出处/区间让位。**无状态**的强绑定（判定只说「这个人在场」、
+ * 手绑时没选状态）等于没回答「穿什么」—— 出处正好知道，应该由它补上，而不是继续挡住。
+ * 早期一律「有 manual/model 就 continue」，结果出处写了 `分镜 20-40｜高中校服`，
+ * 分镜 20 却因为一条无状态的判定绑定而永远拿不到状态（用户实报的「状态绑不上」同族问题）。
+ */
+function resolveStrongBinding(
+  bindings: LongProjectStoryboardAssetBinding[],
+  indexes: number[],
+): { decided: boolean; statelessIndex?: number } {
+  let statelessIndex: number | undefined
+  for (const index of indexes) {
+    const binding = bindings[index]
+    if (binding.matchSource !== 'manual' && binding.matchSource !== 'model') continue
+    if (binding.visualVersionId) return { decided: true }
+    if (statelessIndex === undefined) statelessIndex = index
+  }
+  return { decided: false, statelessIndex }
+}
+
+/**
+ * 把「出处对位」的结果合进这一镜的绑定（重算口径：**每次先清掉旧的 evidence 层再重来**）。
+ *
+ * 优先级规则（与 `types` 里 `matchSource` 注释一致）：
+ * - 该资产已有 `manual` / `model` → 出处让位（人工点选与 AI 重判都高于默认对位）；
+ *   但**无状态**的强绑定只算「在场」，状态由出处补上（见 `resolveStrongBinding`）；
+ * - 同资产同状态已有绑定 → 只把来源改标 `evidence`，**位置不变**（参考图图号不跳）；
+ * - 同资产不同状态 → 追加一条（一镜多状态是合法的，不能被折叠成一个）；
+ * - 该资产已被出处定过状态 → 这一镜的 `auto-text` 一律清掉。不清会出现「出处说是战斗服、
+ *   扫描按延续又留了一条便装」，同一人物同一镜挂两套衣服两张参考图。
+ */
+function applyEvidenceLayer(
+  existing: LongProjectStoryboardAssetBinding[],
+  evidence: LongProjectStoryboardAssetBinding[],
+): { bindings: LongProjectStoryboardAssetBinding[]; appliedAssetIds: Set<string> } {
+  const appliedAssetIds = new Set<string>()
+  if (!evidence.length) {
+    // 没有任何出处命中：清掉上一轮的 evidence 绑定（文本改过了，出处已不再支撑它）
+    const stripped = existing.filter((binding) => binding.matchSource !== 'evidence')
+    return { bindings: stripped.length === existing.length ? existing : stripped, appliedAssetIds }
+  }
+  const next = [...existing]
+  const appended: LongProjectStoryboardAssetBinding[] = []
+  for (const incoming of evidence) {
+    const indexes = next.reduce<number[]>((acc, binding, index) => {
+      if (binding.assetId === incoming.assetId) acc.push(index)
+      return acc
+    }, [])
+    // 出处证明「这个资产在这一镜」，与它是否让位给 manual/model 无关：让位时这条证明依然成立，
+    // `computeAutoBindings` 要靠它保住用户手选的绑定（剧本行常只写动作，名字没出现）。
+    if (incoming.assetId) appliedAssetIds.add(incoming.assetId)
+    const strong = resolveStrongBinding(next, indexes)
+    if (strong.decided) continue
+    if (strong.statelessIndex !== undefined && incoming.visualVersionId) {
+      // 只在场没状态：保留原来源（在场结论是它下的），把「穿什么」补上
+      next[strong.statelessIndex] = {
+        ...next[strong.statelessIndex],
+        visualVersionId: incoming.visualVersionId,
+        visualVersionName: incoming.visualVersionName,
+        referenceImageIds: incoming.referenceImageIds,
+      }
+      continue
+    }
+    const sameState = indexes.find((index) => next[index].visualVersionId === incoming.visualVersionId)
+    if (sameState !== undefined) {
+      if (next[sameState].matchSource !== 'evidence') {
+        next[sameState] = {
+          ...next[sameState],
+          assetName: incoming.assetName,
+          visualVersionName: incoming.visualVersionName,
+          matchSource: 'evidence',
+        }
+      }
+      continue
+    }
+    appended.push(incoming)
+  }
+  const kept = next.filter((binding) => {
+    if (binding.matchSource === 'evidence') {
+      return evidence.some((item) => item.assetId === binding.assetId && item.visualVersionId === binding.visualVersionId)
+    }
+    if (binding.matchSource === 'auto-text' && binding.assetId && appliedAssetIds.has(binding.assetId)) return false
+    return true
+  })
+  return { bindings: appended.length ? [...kept, ...appended] : kept, appliedAssetIds }
+}
+
+/**
+ * 把「出处锚点展开的出场区间」合进这一镜的绑定（`panelEvidenceService.buildAppearanceSpans`）。
+ *
+ * 让位规则与出处层一致（manual / model 优先），另有两条必须做：
+ * - **先清旧 span**：区间每次按当前文本重算，改字 / 合并 / 拆分后旧结果不能残留；
+ * - **auto-text 同状态改标 span**：auto-text 在「名字消失」时会被清掉（那一镜只写代词就会被删），
+ *   而区间已经证明他在场，改标后不再参与名字清理。
+ */
+function applySpanLayer(
+  existing: LongProjectStoryboardAssetBinding[],
+  spans: LongProjectStoryboardAssetBinding[],
+): LongProjectStoryboardAssetBinding[] {
+  const base = existing.filter((binding) => binding.matchSource !== 'span')
+  if (!spans.length) return base.length === existing.length ? existing : base
+  const next = [...base]
+  let changed = base.length !== existing.length
+  /**
+   * 区间已经定了这个资产的视觉状态：本镜其余 `auto-text` 状态一律清掉。
+   *
+   * 不清理会「一镜两套衣服」：分镜 25 的池年由区间绑成「高中·校园装」，
+   * 但历史扫描留下的一条 `auto-text`「成年·家居衬衫装」还在，两条同时挂着，
+   * 生图就取到两张互斥的参考图。区间是声明，扫描只是兜底 —— 声明在场时兜底必须让位。
+   */
+  const dropOtherAutoStates = (assetId: string | undefined, keepVariantId: string | undefined) => {
+    if (!assetId) return
+    const kept = next.filter((binding) => !(
+      binding.assetId === assetId
+      && binding.matchSource === 'auto-text'
+      && binding.visualVersionId !== keepVariantId
+    ))
+    if (kept.length === next.length) return
+    next.splice(0, next.length, ...kept)
+    changed = true
+  }
+  for (const incoming of spans) {
+    const indexes = next.reduce<number[]>((acc, binding, index) => {
+      if (binding.assetId === incoming.assetId) acc.push(index)
+      return acc
+    }, [])
+    // 人工点选与 AI 重判都高于区间推断；但**无状态**的强绑定只算「在场」，状态由区间补上
+    const strong = resolveStrongBinding(next, indexes)
+    if (strong.decided) continue
+    if (strong.statelessIndex !== undefined && incoming.visualVersionId) {
+      next[strong.statelessIndex] = {
+        ...next[strong.statelessIndex],
+        visualVersionId: incoming.visualVersionId,
+        visualVersionName: incoming.visualVersionName,
+        referenceImageIds: incoming.referenceImageIds,
+      }
+      dropOtherAutoStates(incoming.assetId, incoming.visualVersionId)
+      changed = true
+      continue
+    }
+    const sameState = indexes.find((index) => next[index].visualVersionId === incoming.visualVersionId)
+    if (sameState !== undefined) {
+      // 出处点命中比区间更强（留着 evidence）；只有 auto-text 需要改标，避免被名字清理误删
+      if (next[sameState].matchSource === 'auto-text') {
+        next[sameState] = {
+          ...next[sameState],
+          matchSource: 'span',
+          referenceImageIds: next[sameState].referenceImageIds?.length
+            ? next[sameState].referenceImageIds
+            : incoming.referenceImageIds,
+        }
+        changed = true
+      }
+      dropOtherAutoStates(incoming.assetId, incoming.visualVersionId)
+      continue
+    }
+    // 同资产不同状态：区间是合法的第二条（一镜多状态）
+    next.push(incoming)
+    dropOtherAutoStates(incoming.assetId, incoming.visualVersionId)
+    changed = true
+  }
+  return changed ? next : existing
 }
 
 /**
@@ -518,16 +689,34 @@ export function computeAutoBindings(
   panel: LongProjectStoryboardPanel,
   index: AssetNameEntry[],
   resolveVariant: (asset: LongProjectAsset, text?: string) => LongProjectAsset['variants'][number] | undefined,
+  /**
+   * 出处已证明在场的资产：这些资产的 manual 绑定不因「这一行没写名字」被移除（剧本常只写动作与代词）
+   */
+  evidenceAssetIds?: Set<string>,
+  /**
+   * 本镜**不许名字扫描补绑**的资产：本章按声明覆盖（`buildAppearanceSpans` 的 declared 模式）
+   * 而这一镜又不在声明区间内。
+   *
+   * 为什么需要：声明是清单，区间之间就是不在场。可台词里常常「提到」某个人
+   * （分镜 16「当然是池年了！」只是女同学在起哄，池年并没有出场），名字扫描会把他当成在场，
+   * 再挑一个章节默认状态（成年·通勤）绑上 —— 用户看到的就是「这一镜跟出处完全对不上」。
+   */
+  blockedAutoAssetIds?: Set<string>,
 ): LongProjectStoryboardAssetBinding[] | null {
   const text = panelScanText(panel)
   const detected = detectAssetsInText(text, index)
   const next = panel.assetBindings.filter((binding) => {
+    // 存量里已经挂错的扫描绑定同样要清掉，否则光「不再新增」永远修不干净
+    if (binding.assetId && binding.matchSource === 'auto-text' && blockedAutoAssetIds?.has(binding.assetId)) return false
     if (!['auto-text', 'manual'].includes(binding.matchSource) || !binding.assetId) return true
-    return detected.has(binding.assetId)
+    if (detected.has(binding.assetId)) return true
+    // 名字没出现，但出处证明这个状态就在这一镜 → 用户手选的绑定不能被当成「脏数据」清掉
+    return binding.matchSource === 'manual' && evidenceAssetIds?.has(binding.assetId) === true
   })
 
   let changed = next.length !== panel.assetBindings.length
   for (const [, asset] of detected) {
+    if (blockedAutoAssetIds?.has(asset.id)) continue
     const result = scanAssetBindingsForAsset(next, asset, variantsMentionedInText(asset, text), resolveVariant, text)
     if (result.changed) changed = true
     next.splice(0, next.length, ...result.next)
@@ -539,14 +728,71 @@ export function computeAutoBindings(
  * 对一组分镜执行自动绑定同步，返回新的分镜数组（未变化的分镜保持原引用）。
  * 视觉状态解析：文字明确状态 → 本镜/上一镜延续 → 当前镜手选初始状态 → 章节范围默认。
  */
+export interface SyncPanelsBindingsOptions {
+  /**
+   * 本章「视觉状态 → 出处」名册（`panelEvidenceService.buildEvidenceRoster`）。
+   * 给了就先按出处对位（默认路径），名字扫描与状态延续只补它没覆盖的资产；不给则退回纯扫描。
+   */
+  evidenceRoster?: EvidenceAssetEntry[]
+}
+
+/**
+ * 去掉用户手动移除过的身份（`panel.mutedBindingKeys`）。
+ *
+ * 自动层（出处 / 区间 / 名字扫描）是**每次重算**出来的，用户删掉一条绑定后下次改剧本
+ * 又会被算回来 —— 这里在出口统一滤掉，保证「移除」是一次性说完的事。
+ * 重新勾选同一身份由写入方把键从 `mutedBindingKeys` 里删掉，不在这里判断。
+ */
+function dropMutedBindings(panel: LongProjectStoryboardPanel): LongProjectStoryboardPanel {
+  const muted = panel.mutedBindingKeys
+  if (!muted?.length) return panel
+  const mutedSet = new Set(muted)
+  const filtered = panel.assetBindings.filter((binding) => !mutedSet.has(bindingIdentityKey(binding)))
+  return filtered.length === panel.assetBindings.length ? panel : { ...panel, assetBindings: filtered }
+}
+
 export function syncPanelsAutoBindings(
   panels: LongProjectStoryboardPanel[],
   index: AssetNameEntry[],
   fallbackVariant: (asset: LongProjectAsset) => LongProjectAsset['variants'][number] | undefined,
+  options?: SyncPanelsBindingsOptions,
 ): LongProjectStoryboardPanel[] {
+  const roster = options?.evidenceRoster ?? []
+  // 出处声明 → 每镜的绑定清单（场景／人物／道具都照声明，只绑写到的镜）。全章先算一次，逐镜只查表。
+  const spanMap = roster.length
+    ? buildAppearanceSpans({ panels, roster })
+    : new Map<string, LongProjectStoryboardAssetBinding[]>()
+  /**
+   * 本章「照声明覆盖」的资产：**只要写了出处号就是清单**（单点也算），声明之外的镜不算在场，
+   * 名字扫描（含画面描述扫描）不许补绑。三类资产统一这一条，区别只在 span 层：
+   * - 场景／道具：只绑声明写到的镜，不做任何延续；
+   * - 人物：有真区间（终 > 始）时同样只绑声明内；全是单点时才由 span 层做「首末之间连续」
+   *   （代词镜「他」的兜底，2026-11-26 的设计）。但那只是 span，不再让扫描在声明外另开一条。
+   *
+   * 为什么必须挡住扫描：台词/旁白「提到」名字不等于人物出场 —— 分镜 16「当然是池年了！」只是
+   * 女同学起哄（池年没出场）；池夫人只在第 32 镜露面，却被第 10 镜「池夫人闺蜜的女儿」、
+   * 第 31 镜「池夫人的理想儿媳」绑上了一条 auto-text。用户看到的都是「跟出处完全对不上」。
+   */
+  const declaredAssetIds = new Set(
+    roster
+      .filter((entry) => entry.variants.some((variant) => variant.ranges.length > 0))
+      .map((entry) => entry.assetId),
+  )
   // 记录每个资产最近一次绑定的视觉状态（跨分镜延续）
   const lastVariantByAsset = new Map<string, string>()
-  return panels.map((panel) => {
+  return panels.map((source) => {
+    const spanBindings = spanMap.get(source.id) ?? []
+    const blockedAutoAssetIds = declaredAssetIds.size
+      ? new Set([...declaredAssetIds].filter((assetId) => !spanBindings.some((binding) => binding.assetId === assetId)))
+      : undefined
+    // 出处对位（默认路径，零成本）：每次按当前文本重算一遍，结构操作（合并/拆分/删除）自动跟随。
+    const evidence = roster.length
+      ? matchEvidenceBindings({ panelText: source.content ?? '', scriptLine: source.scriptLine, roster })
+      : []
+    const { bindings: mergedBindings, appliedAssetIds } = applyEvidenceLayer(source.assetBindings, evidence)
+    // 区间层：点了名的镜由 evidence 定，没点名但人在段内的镜由 span 定
+    const withSpan = applySpanLayer(mergedBindings, spanBindings)
+    const panel = withSpan === source.assetBindings ? source : { ...source, assetBindings: withSpan }
     // 当前镜的手选状态是本镜初始锚点；一旦后续格文字明确切换状态，延续链随文字继续向后。
     const visibleAssets = detectAssetsInText([
       panelScanText(panel),
@@ -580,7 +826,7 @@ export function syncPanelsAutoBindings(
       const summarizedCellBindings = summarizeCellBindingsForSync(cells)
       const cellKeys = new Set(summarizedCellBindings.map(bindingIdentityKey))
       const pageScanPanel = { ...panel, content: '', dialogue: undefined, narration: undefined, cells: undefined }
-      const pageBindings = computeAutoBindings(pageScanPanel, index, resolveVariant)
+      const pageBindings = computeAutoBindings(pageScanPanel, index, resolveVariant, appliedAssetIds)
       const resolvedPageBindings = pageBindings ?? panel.assetBindings
       const pageAuto = resolvedPageBindings.filter((binding) => binding.matchSource === 'auto-text' && !cellKeys.has(bindingIdentityKey(binding)))
       const pageOverrideKeys = new Set(pageAuto.map(bindingIdentityKey))
@@ -596,16 +842,26 @@ export function syncPanelsAutoBindings(
       const nextBindings = [...cellBindings, ...retainedPage, ...pageAuto]
       const bindingsChanged = nextBindings.length !== panel.assetBindings.length
         || nextBindings.some((binding, i) => !sameBinding(binding, panel.assetBindings[i]))
-      if (!cellsChanged && !bindingsChanged) return panel
-      return { ...panel, cells: cellsChanged ? cells : panel.cells, assetBindings: nextBindings }
+      if (!cellsChanged && !bindingsChanged) return dropMutedBindings(panel)
+      return dropMutedBindings({ ...panel, cells: cellsChanged ? cells : panel.cells, assetBindings: nextBindings })
     }
 
-    const nextBindings = computeAutoBindings(panel, index, resolveVariant)
+    const nextBindings = computeAutoBindings(panel, index, resolveVariant, appliedAssetIds, blockedAutoAssetIds)
     // 无论是否变更，都更新延续状态（取该分镜绑定后的最新视觉状态）
     for (const binding of nextBindings ?? panel.assetBindings) {
       if (binding.assetId && binding.visualVersionId) lastVariantByAsset.set(binding.assetId, binding.visualVersionId)
     }
-    return nextBindings ? { ...panel, assetBindings: nextBindings } : panel
+    if (!nextBindings) return dropMutedBindings(panel)
+    // **AI 判定优先**（panel-cast）：某资产已由判定写进 model 绑定，扫描就不再给同一资产追加
+    // auto-text 状态 —— 「谁在场、哪个视觉状态」由判定一次说清，扫描只补判定没提的资产。
+    // 不做这一步，判定完一推导画面，自动扫描就会给同一人物再造一条 auto-text，参考图变两张。
+    const judgedAssetIds = new Set(
+      nextBindings.filter((binding) => binding.matchSource === 'model' && binding.assetId).map((binding) => binding.assetId),
+    )
+    const pruned = judgedAssetIds.size
+      ? nextBindings.filter((binding) => !(binding.matchSource === 'auto-text' && binding.assetId && judgedAssetIds.has(binding.assetId)))
+      : nextBindings
+    return dropMutedBindings({ ...panel, assetBindings: pruned })
   })
 }
 

@@ -12,18 +12,18 @@
             <h3 class="text-base font-semibold text-text-primary">{{ titleText }}</h3>
             <button class="rounded-md p-1 text-text-muted transition-colors hover:text-text-primary" @click="close"><X :size="16" /></button>
           </div>
-          <p class="mt-1 shrink-0 text-xs text-text-muted">{{ hint }}</p>
+          <p class="mt-1 shrink-0 text-xs text-text-muted">在要拆开的位置插入空行（可多处），下方实时预览拆成几页。第一段留在本页并保留成图，剧本同步写成多行。</p>
 
           <!-- 内容编辑区 -->
           <textarea
             v-model="draft"
             class="custom-scrollbar mt-3 min-h-0 flex-1 resize-none rounded-lg border border-border-subtle bg-app-bg p-3 text-sm leading-7 text-text-primary outline-none focus:border-cyan-500/50"
-            placeholder="编辑分镜画面内容，插入空行作为拆分点..."
+            placeholder="这一行就是剧本原文，插入空行作为拆分点…"
           />
 
           <!-- 拆分结果实时预览 -->
           <div class="mt-3 max-h-44 shrink-0 overflow-y-auto custom-scrollbar">
-            <p class="mb-1.5 text-xs font-medium text-text-secondary">拆分预览 · {{ parts.length }} 个分镜</p>
+            <p class="mb-1.5 text-xs font-medium text-text-secondary">拆分预览 · {{ parts.length }} 行</p>
             <div
               v-for="(part, index) in parts"
               :key="index"
@@ -57,11 +57,10 @@
 
 <script setup lang="ts">
 /**
- * 分镜拆分弹窗：编辑分镜画面内容，插入空行作为拆分点，实时预览拆分结果。
- * 三种模式：
- * - multi：原地拆成 N 段（第一段继承父分镜 ID，保留成图）；
- * - up：拆成 2 段，第一段作为新分镜插入当前分镜上方，当前分镜保留第二段（继承成图）；
- * - down：拆成 2 段，第二段作为新分镜插入当前分镜下方，当前分镜保留第一段（继承成图）。
+ * 分镜拆分弹窗：把**这一页对应的剧本行**拆成多行。
+ *
+ * 原文是单行，所以在要拆开的位置插入空行（可多处），下方实时预览会拆成几页。
+ * 第一段留在原分镜（继承成图，描述标 stale），其余按顺序成为新页，剧本同步写成多行。
  */
 import { computed, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -69,20 +68,17 @@ import type { LongProjectStoryboardPanel } from '@comic/types'
 
 const props = defineProps<{
   modelValue: boolean
-  /** 待拆分的分镜 */
+  /** 待拆分的分镜（其 content 就是剧本那一行） */
   panel?: LongProjectStoryboardPanel
-  /** 拆分模式：multi 原地拆多段；up 新镜插入上方；down 新镜插入下方 */
-  mode?: 'multi' | 'up' | 'down'
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  /** 确认拆分；payload 为拆分后的内容段数组 */
+  /** 确认拆分；payload 为拆分后的行文本数组 */
   (e: 'confirm', parts: string[]): void
 }>()
 
 const draft = ref('')
-const mode = computed(() => props.mode ?? 'multi')
 
 watch(() => props.modelValue, (visible) => {
   if (visible) draft.value = props.panel?.content ?? ''
@@ -93,37 +89,23 @@ const parts = computed(() =>
   draft.value.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean),
 )
 
-/** up/down 模式必须恰好拆成 2 段；multi 至少 2 段。 */
-const canConfirm = computed(() => parts.value.length === 2 || (mode.value === 'multi' && parts.value.length > 2))
+const canConfirm = computed(() => parts.value.length >= 2)
 
-const titleText = computed(() => ({ multi: `拆分分镜 ${props.panel?.order ?? ''}`, up: `向上拆分分镜 ${props.panel?.order ?? ''}`, down: `向下拆分分镜 ${props.panel?.order ?? ''}` })[mode.value])
-const hint = computed(() =>
-  mode.value === 'multi'
-    ? '在要拆开的位置插入空行（可多处），下方实时预览拆分结果。'
-    : '拆成 2 段：插入一个空行，新分镜将插入到当前分镜的' + (mode.value === 'up' ? '上方' : '下方') + '，当前分镜保留剩余内容与成图。',
-)
+const titleText = computed(() => `拆分分镜 ${props.panel?.order ?? ''} 这一行`)
 
-/** 该段是否保留父分镜 ID（从而继承成图）。 */
+const confirmTitle = computed(() =>
+  canConfirm.value ? `拆分为 ${parts.value.length} 行` : '至少插入一个空行拆成 2 段')
+
+/** 该段是否保留父分镜 ID（从而继承成图）。第一段保留。 */
 function keepsParent(index: number): boolean {
-  if (mode.value === 'multi') return index === 0
-  if (mode.value === 'up') return index === 1
   return index === 0
 }
 
-/** 预览标签：标注该段成为哪个分镜。 */
+/** 预览标签：标注该段成为哪一页。 */
 function partLabel(index: number): string {
   const order = props.panel?.order ?? 0
-  if (mode.value === 'multi') return `新分镜 ${order + index}`
-  if (mode.value === 'up') return index === 0 ? `新分镜 ${order}（插入上方）` : `分镜 ${order + 1}（当前）`
-  return index === 0 ? `分镜 ${order}（当前）` : `新分镜 ${order + 1}（插入下方）`
+  return `P${String(order + index).padStart(2, '0')}`
 }
-
-const confirmTitle = computed(() => {
-  if (parts.value.length === 2 || (mode.value === 'multi' && parts.value.length > 2)) {
-    return `拆分为 ${parts.value.length} 个分镜`
-  }
-  return mode.value === 'multi' ? '至少插入一个空行拆成 2 段' : '请插入一个空行拆成 2 段'
-})
 
 function close() {
   emit('update:modelValue', false)

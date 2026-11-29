@@ -42,3 +42,52 @@
   不要再各自读 `artwork.imagePrompt`（原先 5 处各读各的，导致「别人那页的描述」把资产绑到本页：
   实例 P02 绑上「中年测验员」，而该名字只在过期描述里）。
   `syncBindingsAfterPromptWrite` 的 `promptOverrides` 是本批刚写入的新描述，可越过该口径直接用。
+
+## 手动移除要留痕：`panel.mutedBindingKeys`（2026-11-26）
+
+- 自动层（出处 / 区间 / 名字扫描）**每次重算**，用户删掉的绑定下次改剧本还会被算回来。
+  因此在 `LongProjectStoryboardPanel` 上记 `mutedBindingKeys: string[]`（`bindingIdentityKey` = `资产::状态`）。
+- 出口统一滤：`promptAssetService.syncPanelsAutoBindings` 的三条返回都过 `dropMutedBindings`；
+  写方在「任何身份被重新绑上」时必须把它从静音表划掉（`applyBindingFix` 与保存弹层都做）。
+- 只影响自动层：`manual` / `model` 不受影响；名册外绑定（无 `assetId`）不记静音（自动层造不出来）。
+- 移除入口不止一处，**新增移除路径必须同时写静音键**，否则表现为「删了又回来」。
+- 全章名册弹层 `PanelAssetsModal.vue` 是批量入口：本地预选 → 一次 `mutateLongProjectData`
+  整份替换绑定 + 写静音 + 对有状态变化的资产跑 `reapplyVariantContinuation`。
+
+### 静音的出口与解除（2026-11-26 补）
+
+- **重新确认本章资产必须按本次出处解除静音**，否则「手改出处 → 重新确认」永远绑不上：
+  `assetExtractionConfirm.releaseMutedBindingsByEvidence` 只解除**真区间（终 > 始）明确覆盖**的静音键，
+  单点 / 名字扫描 / 状态延续推出来的身份继续静音（那些是推断，删过的不能白回来）。
+  ⚠️ 场景自 2026-11-27 起也是**声明清单**（不再有「段常驻」），它的声明同样算数。
+  调用点在 `PanelGenAssetTab.confirmExtraction`，顺序：清静音 → `backfillPanelAutoBindings` → `repairDanglingBindings`。
+- 静音对用户**必须可见**：`PanelAssetsModal` 里当前分类若有静音键，顶部显示「本镜已移除 N 项」+「全部恢复」，
+  对应状态 chip 用虚线删除线（`state-chip--muted`）。不显示的话用户只会看到「怎么没绑上」。
+- **无状态强绑定不能挡住出处**：`promptAssetService.resolveStrongBinding` —— `manual`/`model` 绑定
+  `visualVersionId` 为空时只算「在场」，状态由 evidence/span 补上（来源仍保留 manual/model）。
+  原实现「有 manual/model 就 continue」会让 `分镜 20-40｜高中校服` 永远落不到分镜 20。
+
+## AI 判定层（`model`）要能被显式退回（2026-11-27）
+
+- 优先级 `manual > model > evidence > span > auto-text` 是刻意的：model 是「觉得默认对位不准，
+  让模型重判一次」的工具。**但整章重建（重新确认本章资产）必须重置 model 层** ——
+  出处在这次重写，旧判定的前提（旧状态、旧出处）已不存在。
+  真实事故：沈简 `高中 1-3 / 15-25`、`成年 4-13 / 31-49` 落库完全正确，
+  分镜 3 却绑「成年·通勤」—— 分镜 3 上有一条旧 `model` 判定（压过 evidence/span），
+  而确认流程只重算后面两层，怎么重新确认都改不动。
+  修：`assetExtractionConfirm.resetModelBindings(panels)`（保留 `manual`），
+  调用顺序改为「清静音 → **重置判定** → `backfillPanelAutoBindings` → `repairDanglingBindings`」。
+- 分镜页顶栏加「**按出处重算**」（`LongProjectStoryboardTab.reapplyEvidenceBindings`）：
+  清本章 model 层 + 按出处重建，手选绑定不动。跑过「批量绑定资产」后觉得判错就用它退回，
+  不必为此重建一次资产。
+
+## 声明覆盖的两条边界（2026-11-27）
+
+- **区间定状态后，同镜多余 `auto-text` 状态必须清**（`applySpanLayer.dropOtherAutoStates`）：
+  否则一镜两套衣服。事故：分镜 25 池年由区间绑「高中·校园装」，历史扫描留的
+  `auto-text`「成年·家居衬衫装」还在，两条并存 → 生图取到两张互斥参考图。
+- **声明区间之外不算出场**（`syncPanelsAutoBindings` 的 `blockedAutoAssetIds`）：
+  该资产本章是 declared 模式（任一状态有真区间）且本镜不在区间内 → 名字扫描**不许补绑**，
+  存量挂错的 `auto-text` 也一并清掉。事故：分镜 16「当然是池年了！」只是台词起哄，
+  名字扫描把池年当出场，还挑了章节默认状态（成年）。
+  人物「全单点才整章连续」的回退不受影响（没有真区间就不进 declared 集合）。
