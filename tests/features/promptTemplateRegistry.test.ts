@@ -125,6 +125,9 @@ describe('promptTemplateRegistry · 推荐模板', () => {
       const template = RECOMMENDED_TEMPLATES[type];
       expect(template, `缺少推荐模板：${type}`).toBeTruthy();
       for (const spec of getTemplateVariables(type)) {
+        // panel-prompt 的「镜头」是 {{当前分镜}} 文本里的一个字段，模板不再单列它作为输入；
+        // 其余变量必须自己写进正文（不依赖运行时兜底）。
+        if (type === 'panel-prompt' && spec.name === '镜头') continue;
         expect(template!.content, `${type} 推荐模板缺少 {{${spec.name}}}`).toContain(`{{${spec.name}}}`);
       }
     }
@@ -180,38 +183,38 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
   it('画面描述模板内嵌漫画规则库与气泡规范（写模板正文，用户可改）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 规则库：结构 / 占比 / 景深 / 视角一致性 / 光线 / 连续性
-      expect(content).toContain('【漫画画面规则】');
-      expect(content).toContain('人物占比');
-      expect(content).toContain('浅景深');
-      expect(content).toContain('视角一致性');
-      // 气泡规范：含画外音的气尾指向（不得指向画面内人物）
-      expect(content).toContain('【文字元素与气泡】');
+      // 规则库：结构词表 / 景别占比 / 景深 / 视角轴线 / 光线 / 连续性
+      expect(content).toContain('分格结构词表');
+      expect(content).toContain('人物可见高度约占画格高度的 40%～60%');
+      expect(content).toContain('默认采用浅景深');
+      expect(content).toContain('视角轴线');
+      expect(content).toContain('光源方向');
+      expect(content).toContain('人物连续性');
+      // 气泡规范：画外音的气尾不得指向画面内人物
+      expect(content).toContain('文字元素与气泡设计');
       expect(content).toContain('气尾');
-      expect(content).toContain('不得指向画面内的任何人物');
-      expect(content).toContain('旁白');
-      // 资产名指代：绑定扫描靠它，外观交给参考图
-      expect(content).toContain('不要描写人物外貌、服装、发型、配饰与颜色');
-      // 表现元素：拟声词艺术字 / 速度线 / 情绪符号 / 气氛网点 / 留白 / 情绪背景
-      // 节标题与输出行标签必须是同一个 token（旧节标题叫「漫画表现元素」、输出行叫「表现元素：」→ 已统一）
-      expect(content).toContain('【表现元素】');
-      expect(content).not.toContain('漫画表现元素');
+      expect(content).toContain('气尾不得指向当前格中的任何人物');
+      expect(content).toContain('旁白框');
+      // 人物外观交给参考图；只用剧本里的称呼指代
+      expect(content).toContain('不得重复描写人物固定的外貌、发型、服装、配饰与颜色');
+      expect(content).toContain('人物一律使用剧本中的姓名或称谓指代');
+      // 表现元素：拟声词艺术字 / 速度线 / 情绪符号 / 网点 / 情绪背景
+      expect(content).toContain('漫画表现元素与音效设计');
       expect(content).toContain('拟声词');
       expect(content).toContain('速度线');
       expect(content).toContain('情绪符号');
       expect(content).toContain('留白');
       // 拟声词属于画面艺术字，不进气泡
-      expect(content).toContain('拟声词不进气泡');
-      // 页面结构（漫画排版）与要素齐全要求
+      expect(content).toContain('手绘艺术字');
+      // 页面结构与逐格要素齐全要求
       expect(content).toContain('页面结构');
-      expect(content).toContain('一个都不能缺');
+      expect(content).toContain('每格必须能独立理解');
       // 输出协议：气泡层是画面的一部分（不再禁止写台词）
       const format = outputFormatSpec(type);
       expect(format).toContain('气泡');
-      expect(format).toContain('版面：');
+      expect(format).toContain('漫画版面：');
       expect(format).toContain('表现元素');
       expect(format).toContain('文字元素：');
-      expect(format).toContain('一个都不能缺');
       expect(format).not.toContain('不要写对白或旁白');
       expect(content).not.toContain('不写对白与旁白');
     }
@@ -394,44 +397,38 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
   it('画面描述模板：动态版式、文字铁律、反 AI 味与页尾钩子（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 动态版式硬性：禁整齐 2×2 / 大小差 / 错位格底 / 出血 / splash 稀缺
-      expect(content).toContain('禁止等宽等高的整齐方格阵列');
-      expect(content).toContain('4%~8%');
-      expect(content).toContain('出血到页缘');
-      expect(content).toContain('单格满版是稀缺资源');
-      // 页尾钩子（条漫「继续往下滑」）——归画面描述层，靠构图而非改台词
+      // 动态版式硬性：禁整齐 2×2 / 大小差 / 错位 / 出血稀缺
+      expect(content).toContain('禁止整齐的等宽等高方格阵列');
+      expect(content).toContain('4%～8%');
+      expect(content).toContain('满版出血');
+      expect(content).toContain('单格满版和满版出血属于稀缺版式');
+      // 页尾钩子（条漫「继续往下滑」）——靠构图而非改台词
       expect(content).toContain('页尾钩子');
-      expect(content).toContain('不要把情绪收干净');
-      expect(content).toContain('不改动也不删减给定的台词与旁白文字');
-      // 2026-10-07：章末页强化（本章最后一镜是追更/付费卡点，比普通页高一档）
-      expect(content).toContain('章末页强化');
-      expect(content).toContain('章末页要再高一档');
-      expect(content).toContain('清单里的最后一镜就是章末页');
-      expect(content).toContain('不要每页都上最强悬念');
-      expect(content).toContain('绝不允许在本页把情绪或事件收干净');
+      expect(content).toContain('不要强行制造悬念');
+      expect(content).toContain('钩子必须基于原文既有剧情，不得擅自添加新事件或角色');
+      // 章末页强化（本章最后一镜是追更/付费卡点，比普通页高一档）
+      expect(content).toContain('章末页面');
+      expect(content).toContain('章末页的最后 1～2 格必须采用全章最高一级的悬念表现');
+      expect(content).toContain('严格禁止用事件完成、人物收尾、结论揭示或普通环境空镜作为章末收尾');
+      expect(content).toContain('不得擅自创造原文不存在的反转');
       // 跨镜延续时首格重复定位
-      expect(content).toContain('本镜第一格必须重复定位信息');
+      expect(content).toContain('第一格必须重新交代必要的空间定位信息');
       // 文字铁律：单泡字数 / 手写感笔迹 / 可读优先
-      expect(content).toContain('单个气泡内文字尽量 ≤ 12 字');
-      expect(content).toContain('手写感笔迹');
-      expect(content).toContain('不要印刷体');
-      expect(content).toContain('文字的清晰可读优先级最高');
+      expect(content).toContain('每个气泡尽量控制在 8～12 个汉字左右');
+      expect(content).toContain('自然手写感笔迹');
+      expect(content).toContain('不使用难以辨认的艺术字体');
+      expect(content).toContain('保证文字清晰、完整、可读');
       // 反 AI 味：非居中构图 + 不完美细节 + 不重复描述媒介质感（那是共用属性块的职责）
-      expect(content).toContain('【反 AI 味】');
       expect(content).toContain('非居中构图');
-      expect(content).toContain('至少给 2 处不完美');
-      expect(content).toContain('重复描述会互相打架');
-    }
-    // 格式段硬约束（两份同源）：章末页 + 「不要把这句判断写进输出」（防变成新的固定尾段）
-    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
-      const spec = outputFormatSpec(type);
-      expect(spec).toContain('章末页（本章最后一个分镜）的最后 1~2 格必须写成最强悬念');
-      expect(spec).toContain('禁止收束式画面（情绪落地、事情讲完、平静空镜）');
-      expect(spec).toContain('不要把这句判断写进输出');
+      expect(content).toContain('两处自然的不完美细节');
+      expect(content).toContain('肩线不对称');
+      expect(content).toContain('不得重复描述全局画风、参考图信息与媒介质感');
+      // 格式段：不许把内部分析写进输出
+      expect(outputFormatSpec(type)).toContain('不要写分析过程');
     }
     // 分镜模板仍然不碰钩子：待在这里会触碰「备注被绑定扫描」的已知坑
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
-    expect(storyboard).not.toContain('章末页强化');
+    expect(storyboard).not.toContain('章末页面');
     expect(storyboard).not.toContain('页尾钩子');
   });
 
@@ -743,155 +740,146 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(spec).not.toContain('页尾钩子');
   });
 
-  // 2026-10-05 三轮收敛：画面描述层为连打页补节奏排布 + 气泡字数随格数收紧（两份同源）
+  // 2026-11-29：画面描述两份模板换成用户整理的《专业漫画分镜画面描述提示词》——
+  // 连打页节奏排布与气泡字数收敛（两份同源）
   it('画面描述模板：连打页节奏排布与气泡字数收敛（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 连打页走悬浮散格：格子尺寸与水平位置逐格变化，冲击格放大（旧的「平均分配格高」说法已废弃）
-      expect(content).toContain('5 格以上的连打页');
-      expect(content).toContain('优先用悬浮散格');
-      expect(content).toContain('冲击格明显放大并对准动作顶点');
-      expect(content).toContain('不要沿同一条页边平铺成一列等宽窄条');
+      // 连打页走悬浮散格：格子尺寸与水平位置逐格变化，冲击格放大
+      expect(content).toContain('5 格以上的非动作连续页面，优先采用悬浮散格');
+      expect(content).toContain('设置明显更大的冲击格');
+      expect(content).toContain('拼成整齐的瓷砖阵列');
+      expect(content).toContain('不要连续三格使用相同宽度');
       // 格数 ≥5 时逐格声明阅读顺序
-      expect(content).toContain('格数 ≥5 时必须逐格写明');
-      // 气泡字数随格数收紧
-      expect(content).toContain('连打页气泡控制在 ≤ 8 字');
+      expect(content).toContain('5 格以上必须额外写明');
+      expect(content).toContain('阅读顺序按第1格→第2格→第3格');
+      // 气泡字数与数量收敛：单泡 8～12 字、每格最多 3 个、面积不超三分之一
+      expect(content).toContain('每个气泡尽量控制在 8～12 个汉字左右');
+      expect(content).toContain('每格最多 3 个气泡');
+      expect(content).toContain('气泡总面积不得超过该格面积的三分之一');
     }
   });
 
-  // 2026-10-05：统一「本格无文字」的终止符 —— 正文原写「无文字」，与格式段/写作要求的
-  // 「文字元素：无」不一致，模型会在两个 token 之间摇摆，导致输出形态不定。
-  // 2026-10-05 三轮：「文字气泡」升级为「文字元素」（含 音效 艺术字，不再只是气泡）。
+  // 本格无文字的终止符统一为「文字元素：无」（两份同源）
   it('画面描述模板：本格无文字的终止符统一为「文字元素：无」（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       const spec = outputFormatSpec(type);
       expect(content).not.toContain('写「无文字」');
-      expect(content).toContain('本格没有任何文字元素时整段写「文字元素：无」');
+      expect(content).toContain('文字元素：无');
       // 正文与格式段必须写同一个 token
       expect(spec).toContain('文字元素：无');
       // 旧 token 必须归零（两份模板都不许残留）
-      // 2026-10-05：节标题原叫「漫画表现元素」、输出行叫「表现元素：」—— 同一模板两个 token 会让模型摇摆，
-      // 已统一为「表现元素」（情绪背景也并进这一行），正文与格式段一起归零。
-      for (const dead of ['文字气泡：无', '本格没有文字的写', '页面结构：', '漫画表现元素']) {
+      for (const dead of ['文字气泡：无', '本格没有文字的写', '页面结构：']) {
         expect(content, `${type} 仍残留旧 token：${dead}`).not.toContain(dead);
       }
       // 正文与格式段必须写同一个 token（节标题 ↔ 输出行标签）
-      expect(content).toContain('【表现元素】');
       expect(content).toContain('表现元素：');
+      expect(content).toContain('漫画表现元素与音效设计');
       expect(spec).toContain('表现元素：');
       // 格式段：旧 token 全清
-      for (const dead of ['文字气泡：无', '页面结构：', '漫画表现元素']) {
+      for (const dead of ['文字气泡：无', '页面结构：']) {
         expect(spec, `${type} 格式段仍残留旧 token：${dead}`).not.toContain(dead);
       }
     }
   });
 
-  // 2026-10-05 二轮收敛：版式声明具体化 / 阅读顺序 / 文字铁律 / 禁止项 / 写法原则（画面描述层）
-  it('画面描述模板：版式声明具体化、阅读顺序、文字铁律、禁止项与写法原则（两份同源）', () => {
+  // 2026-10-05 二轮收敛：版式声明具体化 / 阅读顺序 / 文字边界 / 内容边界 / 正向写法（画面描述层）
+  it('画面描述模板：版式声明具体化、阅读顺序、文字边界、内容边界与正向写法（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 版式声明必须写成具体布局语言，不能只抄结构名
-      expect(content).toContain('具体的布局语言');
-      expect(content).toContain('只抄结构名不算落地');
+      // 版式声明必须能还原成版面，不能只写结构名
+      expect(content).toContain('必须能够根据文字直接还原页面排版');
+      expect(content).toContain('不能随意命名，也不能只写结构名而不解释具体布局');
       // 阅读顺序声明（不规则布局必须写）
-      expect(content).toContain('阅读顺序不能乱');
+      expect(content).toContain('阅读顺序必须清楚');
       expect(content).toContain('阅读顺序：自上而下、自左而右');
       // 视线方向决定气泡顺序
-      expect(content).toContain('人物视线方向决定台词气泡的先后与摆放');
-      // 文字铁律：唯一允许的文字 + 禁止编号/水印
-      expect(content).toContain('【文字铁律】');
-      expect(content).toContain('唯一允许出现的文字');
-      expect(content).toContain('不得出现任何编号或序号');
+      expect(content).toContain('人物视线方向决定气泡的摆放顺序');
+      // 文字边界：唯一允许的文字 + 禁止编号/水印
+      expect(content).toContain('文字元素与气泡设计');
+      expect(content).toContain('画面中允许出现的文字包括');
+      expect(content).toContain('格子编号、画面编号、图注');
       expect(content).toContain('水印、签名、作者名、页码');
-      // 禁止项（2026-10-07：只禁「剧情角色」，给群众/背景让路）
-      expect(content).toContain('【禁止项】');
-      expect(content).toContain('不得添加分镜之外的**剧情角色**');
-      expect(content).toContain('不得改动分镜声明的格数、格序、主格位置');
-      // 写法原则（信噪比）
-      expect(content).toContain('【写法原则】');
-      expect(content).toContain('肯定句为主');
-      expect(content).toContain('最多 1 条');
-      // 情绪必须落成可画的动作，不写抽象情绪词
-      expect(content).toContain('情绪一律落成可见的肢体与表情动作');
-      expect(content).toContain('不写「在说话」「很难过」');
-      // 格式段同步：页面结构行要补布局与阅读顺序，且限定画面文字边界
+      // 内容边界：允许补背景与群众，禁止补剧情角色
+      expect(content).toContain('内容边界与禁止项');
+      expect(content).toContain('新的剧情角色');
+      expect(content).toContain('新的剧情事件');
+      // 正向写法：少负面清单、不写抽象情绪词
+      expect(content).toContain('每格最多保留一条真正必要的负面限制');
+      expect(content).toContain('正向画面描述');
+      expect(content).toContain('无法直接绘制的抽象描述');
+      expect(content).toContain('「正在交流」「正在思考」「很生气」');
+      // 格式段同步：版面 + 阅读顺序 + 文字边界
       const format = outputFormatSpec(type);
-      expect(format).toContain('具体的布局语言');
       expect(format).toContain('阅读顺序：自上而下、自左而右');
       expect(format).toContain('画面上唯一允许出现的文字');
-      expect(format).toContain('不得出现编号、序号、水印、签名');
+      expect(format).toContain('不得出现任何可辨认文字');
     }
   });
 
-  // 2026-10-05 四轮：漫画排版（不规则分栏）+ 气泡形状与放置规则 + 情绪背景
-  //（用户给了参考条漫页与一份期望的输出样例，据此定稿）
-  it('画面描述模板：不规则版面、气泡形状与放置规则、情绪背景（两份同源，且与分镜词表同源）', () => {
+  // 漫画排版（不规则分栏）+ 气泡形状与放置规则 + 情绪背景；结构名必须与分镜层词表同名
+  it('画面描述模板：不规则版面、气泡形状与放置规则、情绪背景（两份同源，结构与分镜词表同名）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       const format = outputFormatSpec(type);
-      // 版面段：用户样例的输出形状
-      expect(content).toContain('第一行写「版面：」');
+      // 版面段：输出形状
+      expect(content).toContain('漫画版面：');
       expect(content).toContain('表现元素：');
       expect(content).toContain('文字元素：');
-      // 分栏分组（用户样例：左栏 4 格堆叠 + 右栏 1 格贯通整栏）
+      // 分栏分组（左栏堆叠 + 右栏一格贯通整栏）
       expect(content).toContain('左栏分镜：');
       expect(content).toContain('右栏分镜：');
       expect(content).toContain('格号跨栏连续');
-      // 结构名 → 排布语义：必须与 storyboard 同一份常量（「分镜选的名字画面层认不出」是老病）
-      expect(content).toContain(PANEL_STRUCTURE_SEMANTICS);
-      expect(content).toContain(PANEL_LAYOUT_RULES);
-      // 悬浮散格规则：与 storyboard 同一份常量（多格页默认不拼满整页）
-      expect(content).toContain(PANEL_FLOAT_RULES);
+      // 结构名必须与 storyboard 同一份词表（「分镜选的名字画面层认不出」是老病）
+      for (const name of PANEL_STRUCTURE_NAMES.split('｜').flatMap((group) => group.split('：')[1]?.split('／') ?? [])) {
+        expect(content, `${type} 结构词表缺少：${name}`).toContain(name);
+      }
       expect(content).toContain('跨栏主格');
       expect(content).toContain('左右分栏');
       expect(content).toContain('悬浮散格');
       expect(content).not.toContain('条带连打');
-      // 版面展开必须交代「哪些格不占满页宽 / 落在左中右哪一处 / 谁压住谁」，且不许写成等宽窄条阵列
+      // 版面展开必须交代「哪些格不占满页宽」，且不许写成等宽窄条阵列
       expect(format).toContain('哪些格不占满页宽');
       expect(format).toContain('等宽窄条阵列');
-      // 气泡形状承载情绪
-      expect(content).toContain('气泡形状本身就在传情绪');
-      for (const shape of ['锯齿尖角', '虚线或抖动的细边气泡', '云朵边', '方角矩形框', '小圆点']) {
+      // 气泡形状承载情绪：按说话方式选形状
+      expect(content).toContain('根据文字来源与人物说话方式选择');
+      for (const shape of ['锯齿尖角', '虚线边缘', '云朵形', '方角矩形框', '小圆点']) {
         expect(content, `气泡形态缺失：${shape}`).toContain(shape);
       }
       // 放置规则（顺序 / 避让 / 溢出 / 引流）
       expect(content).toContain('从上到下、从左到右');
-      expect(content).toContain('一格最多 3 个气泡');
-      expect(content).toContain('不超过该格的 1/3');
-      expect(content).toContain('绝不遮挡角色的');
-      expect(content).toContain('眼睛与脸部表情');
-      expect(content).toContain('气泡可以溢出格线');
-      expect(content).toContain('用气泡把视线引向下一格');
+      expect(content).toContain('每格最多 3 个气泡');
+      expect(content).toContain('气泡总面积不得超过该格面积的三分之一');
+      expect(content).toContain('不遮挡人物眼睛、面部表情和关键道具');
+      expect(content).toContain('气泡和旁白框的位置不固定');
+      expect(content).toContain('下一格位于下方时');
       expect(content).toContain('沉默格');
       // 情绪背景
-      expect(content).toContain('【情绪背景】');
+      expect(content).toContain('情绪背景');
       expect(content).toContain('情绪焦点格');
-      expect(content).toContain('同一页最多 1~2 格');
-      expect(content).toContain('把写实背景整体替换');
-      expect(content).toContain('闪亮粉色');
-      // 情绪背景属于表现元素：必须写明它落到哪一行（否则模型会单开一段、漏进最终提示词）
-      expect(content).toContain('情绪背景属于表现元素');
-      expect(content).toContain('写进该格的「表现元素：」行');
+      expect(content).toContain('星形光斑');
+      expect(content).toContain('放射状集中线');
+      // 情绪背景只能落在情绪焦点格，且必须写进「表现元素」行
+      expect(content).toContain('情绪背景只允许出现在情绪焦点格');
+      expect(content).toContain('最终在每格的「表现元素」行中明确描述选用的效果');
       // 格式段同步
-      expect(format).toContain('左栏分镜：');
       expect(format).toContain('文字元素：');
-      expect(format).toContain('对话气泡／内心气泡／旁白框／说明框／音效');
+      expect(format).toContain('连续气泡组');
     }
-    // 结构词表现只归画面描述层（分镜不再选结构名）：画面两份模板的格式段必须带全词表
+    // 结构词表现只归画面描述层（分镜不再选结构名）
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
     expect(storyboard).not.toContain('单格满版');
     expect(outputFormatSpec('storyboard')).not.toContain('单格满版');
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
-      expect(outputFormatSpec(type), `${type} 格式段缺少结构词表`).toContain(PANEL_STRUCTURE_NAMES);
-      expect(RECOMMENDED_TEMPLATES[type]!.content, `${type} 缺少结构词表`).toContain(PANEL_STRUCTURE_NAMES);
+      expect(outputFormatSpec(type), `${type} 格式段未指向结构词表`).toContain('结构词表');
     }
     // 排版要有变化，不能再通篇同样的格子（这条约束留在排版执行者身上）
-    expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('同一章内相邻两页不要用同一个结构名');
+    expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('不要与前一镜（前一页）使用相同的结构名');
+    expect(RECOMMENDED_TEMPLATES['panel-prompt-chapter']!.content).toContain('相邻两页不能使用相同结构名');
   });
 
-  // 2026-10-05：用户否决「条带连打」（等占比窄条格沿同一条页边平铺，如「1~4 格各占约 12%、沿页面右侧纵向排列」），
-  // 改为悬浮散格 —— 格子大小与水平位置逐格变化、左右交替错开、浮在页面上，满宽格与偏窄格交替。
+  // 用户否决「条带连打」（等占比窄条格沿同一条页边平铺），改为悬浮散格
   it('版面模板：多格页走悬浮散格，不再排等宽窄条阵列（四份模板同源）', () => {
     // 规则常量本身：七条硬要求一条不少
     for (const key of [
@@ -914,77 +902,64 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 语义里要逐条交代「不占满页宽」这个新维度
     expect(PANEL_STRUCTURE_SEMANTICS).toContain('不占满页宽');
     expect(PANEL_STRUCTURE_SEMANTICS).toContain('分散浮在页面上');
-    // 连打页段落已下移给画面层：分镜不再写悬浮/冲击格，规则只留在画面层
+    // 连打页段落已下移给画面层：分镜不再写悬浮/冲击格
     const storyboard = RECOMMENDED_TEMPLATES.storyboard!.content;
     expect(storyboard).not.toContain('条带连打');
     expect(storyboard).not.toContain('跟着主格分散错落');
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       expect(content, `${type} 仍残留条带式排布描述`).not.toContain('沿动作方向依次递进');
-      expect(content, `${type} 未带上悬浮散格规则`).toContain(PANEL_FLOAT_RULES);
+      // 悬浮散格专项规则写进模板正文（不再插入常量）
+      expect(content, `${type} 未带上悬浮散格规则`).toContain('各格作为独立画框浮在页面上');
+      expect(content).toContain('单格宽度可以为页面宽度的 55%～85%');
+      expect(content).toContain('满宽格与偏窄格交替出现');
+      expect(content).toContain('每格水平起点不同');
+      expect(content).toContain('POV、物件特写和反应格优先设计成偏窄的悬浮格');
     }
   });
 
-  // 2026-10-05 用户实报：产出里出现「萧媚视线方向用一条极淡的细引导线穿过人群，指向画面右远处的背影，不压人物面部」。
-  // 病根是我上一轮在悬浮规则里写了「格与格之间可用一条细引导线、视线或气尾串起阅读路径」——
-  // 漫画里没有画在画面上的引导线，阅读引导只靠构图、视线方向、气尾指向与气泡摆放位置完成。
+  // 用户实报：产出里出现「用一条极淡的细引导线穿过人群」——漫画里没有画在画面上的引导线
   it('版面模板：不画引导线／指示线／视线连线（四份模板同源，旧措辞归零）', () => {
-    // 规则常量：正面禁止 + 旧写法归零
     expect(PANEL_FLOAT_RULES).toContain('不要在画面里画引导线');
     expect(PANEL_FLOAT_RULES).not.toContain('可用一条细引导线');
     expect(PANEL_FLOAT_RULES).not.toContain('串起阅读路径');
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 【表现元素】里的硬约束
-      expect(content, `${type} 缺少「不画引导线」规则`).toContain('**不画引导线**');
-      // 【禁止项】里的禁令
-      expect(content, `${type} 禁止项缺少引导线禁令`).toContain('不得出现引导线、指示线、视线连线、指向箭头');
+      // 禁止项里的硬约束 + 正面替代口径
+      expect(content, `${type} 缺少「不画引导线」规则`).toContain('不得出现画在画面上的引导线、指示线、视线连线、指向箭头或路径标记');
+      expect(content).toContain('阅读引导必须依靠构图、人物视线、动作方向和气泡位置自然形成');
       // 旧措辞归零
       expect(content, `${type} 仍残留旧措辞`).not.toContain('可用一条细引导线');
-      // 硬约束不得被要求逐格输出，否则又变成新的固定尾段
-      expect(content, `${type} 的引导线约束会被逐格抄进提示词`).toContain('不要写进「表现元素：」行');
     }
   });
 
-  // 2026-10-07 用户实报三件事（画面描述层）：
-  // ① 只写「人物低头看手机」→ 生图模型把手机屏幕翻向读者、屏幕内容也画出来：
-  //    一个镜头里不可能同时完成「看人」和「看屏幕」，模型只能把屏幕转过来。分镜层本来就要求
-  //    「看东西拆两格」，但画面描述层没有任何「物件背面朝外、内容另占 POV 格」的落地口径 → 补上。
-  // ② 没有场景的格留空 → 出来是纯色/虚化背景；群众也从来不写。
-  // ③ 分镜给足的旁白/台词被漏画 → 补一条「文字零遗漏」下限。
+  // 用户实报三件事（画面描述层）：看手机/信件时屏幕与内容同时正面出现；无场景格留空；台词旁白被漏画
   it('画面描述模板：主观视角、背景与群众补全、文字零遗漏（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
-      // 主观视角：与分镜层「看东西拆两格」配套，观看格只画背面/侧缘
-      expect(content, `${type} 未带上主观视角规则`).toContain(PANEL_POV_RULES);
-      expect(content).toContain('【主观视角】');
-      expect(content).toContain('物件只露背面或侧缘');
-      expect(content).toContain('屏幕内容、信纸字迹、书页图文一律不画');
-      expect(content).toContain('这一格不出现人物的脸和上半身');
-      // 分格下移后 POV 拆格由画面层自己决定（分镜只到页，不再给格）
-      expect(content).toContain('**是否拆出 POV 格由你决定**');
+      // 主观视角：观看格只画背面/侧缘，内容另占 POV 格
+      expect(content, `${type} 未带上主观视角规则`).toContain('主观视角与 POV 规则');
+      expect(content).toContain('手机只画后盖与侧边');
+      expect(content).toContain('该格不得出现观看者的脸和上半身');
+      expect(content).toContain('一格只能存在一个明确的观看方向');
+      expect(content).toContain('多人分别看不同物件时必须拆格');
 
       // 背景与群众：没有场景的格必须补，群众用群体词一笔带过
-      expect(content, `${type} 未带上背景与群众规则`).toContain(PANEL_BACKGROUND_RULES);
-      expect(content).toContain('【背景与群众】');
-      expect(content).toContain('禁止用「背景虚化」「纯色背景」「无背景」「留白」搪塞');
-      expect(content).toContain('群众是背景，不是角色');
-      expect(content).toContain('群众一律用**群体词**指代');
-      // 禁止项同步放开群众；旧口径「不得添加分镜之外的角色」与补背景直接打架，必须归零
-      expect(content).toContain('不得添加分镜之外的**剧情角色**');
-      expect(content).toContain('不得给群众与路人起名号');
+      expect(content, `${type} 未带上背景与群众规则`).toContain('场景背景与群众规则');
+      expect(content).toContain('禁止使用「背景虚化」「纯色背景」「无背景」「留白」替代背景描述');
+      expect(content).toContain('群众用于增加真实环境感，不属于剧情角色');
+      expect(content).toContain('一律使用群体词，不给姓名、名号或角色身份');
+      expect(content).toContain('不给面部特写');
+      // 内容边界同步放开背景与群众；旧口径「不得添加分镜之外的角色」必须归零
       expect(content).not.toContain('不得添加分镜之外的角色、道具或场景元素');
 
-      // 文字零遗漏：给定几条就写几条，交付前清点
-      expect(content).toContain('给定了几条就输出几条「文字元素」条目');
-      expect(content).toContain('**交付前做一次文字清点**');
-      // 自检不得被逐格输出（否则又变成新的固定尾段）
-      expect(content).toContain('不要写进输出');
-      // 旧口径归零：允许按情境补背景之后，「不要补写原文没有的细节」不再成立
+      // 文字零遗漏：一条原文一条记录，落笔前先清点
+      expect(content).toContain('每一条原文文字必须落到对应画格的文字元素中');
+      expect(content).toContain('规划文字与气泡');
+      expect(content).toContain('不得输出以上内部分析和审核过程');
+      // 允许按情境补背景之后，「不要补写原文没有的细节」不再成立
       expect(content).not.toContain('不要补写原文没有的细节');
-      expect(content).toContain('不要补写原文没有的**剧情**');
-      // 第 4 条指向新小节，避免两条 POV 口径各说各话
-      expect(content).toContain('POV 内容单独成格（细则见【主观视角】）');
+      expect(content).toContain('禁止补充');
     }
 
     // 分镜层：POV 拆格已随分格一起下移，分镜正文不再写格级拆法
@@ -994,12 +969,11 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     const storyboardSpec = outputFormatSpec('storyboard');
     expect(storyboardSpec).not.toContain('画面只写内容物正面特写');
 
-    // 画面描述格式段（硬约束层）：三件事都要有
+    // 画面描述格式段（硬约束层）：文字边界
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const format = outputFormatSpec(type);
-      expect(format).toContain('给定了几条就写几条，一条不少、一字不改');
-      expect(format).toContain('没有给出场景的格必须自己补出写实背景');
-      expect(format).toContain('观看格只画物件背面或侧缘、不画内容物正面');
+      expect(format).toContain('文字元素：');
+      expect(format).toContain('不得出现任何可辨认文字');
     }
   });
 });

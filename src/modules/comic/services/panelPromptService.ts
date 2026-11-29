@@ -15,9 +15,86 @@ import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAs
 /** 滑动窗口默认长度：推导第 i 镜时携带前 K 镜的上下文。 */
 export const DEFAULT_PREV_PANEL_WINDOW = 2
 
-/** 章节分镜概要：每镜一行剧情提要（静态拼接，不调模型）。 */
+/**
+ * 章节分镜清单：每镜一行 `分镜N：正文`（静态拼接，不调模型）。
+ *
+ * **逐镜模板的 `{{本章分镜概要}}` 与整章模板的 `{{全章分镜}}` 共用这一个拼法**（2026-11-29）：
+ * 分镜 = 剧本一行，`panel.content` 就是那一行原文，台词与旁白已经写在里面；
+ * 早期的「序号／建议格数／出场资产／本页文字／分镜说明书」多段拼装只适用于页块协议的分镜，
+ * 现在再拼一遍等于把同一句话拆成两份、还给模型塞一份过期的台词清单。
+ */
 export function buildChapterOutline(panels: LongProjectStoryboardPanel[]): string {
   return panels.map((panel) => `分镜${panel.order}：${panel.content}`).join('\n')
+}
+
+const ASSET_TYPE_LABEL: Record<LongProjectAsset['type'], string> = {
+  character: '人物',
+  scene: '场景',
+  prop: '道具',
+}
+
+/**
+ * 画面描述环节的「资产名册」：把资产库里**实际存在的规范名**提前交给模型。
+ *
+ * 为什么必须有这一段：资产提取与画面描述是两个互不相干的 LLM 环节，除了剧本原文
+ * 没有任何共享词汇 —— 资产侧把场景起成「池家住宅开放式餐厨起居区」，描述侧按人话写
+ * 「厨房」，生成完按名字绑定就是 0 命中（实测同一章 50 镜里只有 9 镜能对上，
+ * 其余全靠章节默认状态硬凑）。把规范名 + 别名当输入交下去，模型写出来的就是库里的名字，
+ * 绑定层零成本命中；别名同时兜住「剧本里叫上司、资产叫殷总」这类称谓差。
+ *
+ * 只列本章有绑定的资产；一条绑定都没有（还没绑定／刚提取完）时列全库，
+ * 因为此后的描述正是要用来建立绑定的。
+ */
+export function buildAssetGlossaryText(
+  assets: LongProjectAsset[],
+  panels?: LongProjectStoryboardPanel[],
+  options?: {
+    /**
+     * 逐镜推导时传当前镜：给「本镜要用哪个视觉状态」的资产打上〔本镜：状态名〕。
+     *
+     * 状态本来就是绑定层的结论（出处区间 + 覆盖行定出来的），描述层如果不看它，
+     * 就会按剧本自由写服装/年龄，写出来跟参考图打架：参考图是「高中·校园装」，
+     * 描述写「她穿着职业套装」。状态只在这一镜成立，所以整章版没有这个标注。
+     */
+    focusPanel?: LongProjectStoryboardPanel
+  },
+): string {
+  if (!assets.length) return '（本章尚未建立资产：人物、场景、道具按剧本原文的称呼写，不要另起专名。）'
+  const used = new Set<string>()
+  for (const panel of panels ?? []) {
+    for (const binding of panel.assetBindings ?? []) {
+      if (binding.assetId) used.add(binding.assetId)
+    }
+  }
+  const list = used.size ? assets.filter((asset) => used.has(asset.id)) : assets
+  // 当前镜已定的视觉状态（可能一镜多状态：换装过渡、变身前后同框）
+  const focusStates = new Map<string, string[]>()
+  for (const binding of options?.focusPanel?.assetBindings ?? []) {
+    if (!binding.assetId || !binding.visualVersionName) continue
+    const states = focusStates.get(binding.assetId) ?? []
+    if (!states.includes(binding.visualVersionName)) states.push(binding.visualVersionName)
+    focusStates.set(binding.assetId, states)
+  }
+  const groups: Array<[LongProjectAsset['type'], string[]]> = [['character', []], ['scene', []], ['prop', []]]
+  let hasStateNote = false
+  for (const asset of list) {
+    const aliases = asset.aliases.map((alias) => alias.trim()).filter((alias) => alias && alias !== asset.name)
+    const states = focusStates.get(asset.id)
+    const stateNote = states?.length ? `〔本镜：${states.join('／')}〕` : ''
+    if (stateNote) hasStateNote = true
+    const aliasNote = aliases.length ? `（别名：${aliases.join('／')}）` : ''
+    groups.find(([type]) => type === asset.type)?.[1].push(`${asset.name}${stateNote}${aliasNote}`)
+  }
+  const lines = groups
+    .filter(([, names]) => names.length)
+    .map(([type, names]) => `${ASSET_TYPE_LABEL[type]}：${names.join('、')}`)
+  if (!lines.length) return '（本章尚未建立资产：人物、场景、道具按剧本原文的称呼写，不要另起专名。）'
+  lines.push('名册内出现的资产，一律写规范名（不要用括号里的别名，也不要换成「上司」「那个女人」这类代称）。')
+  if (hasStateNote) {
+    lines.push('带〔本镜：状态名〕的资产，这一镜就按那个状态的外观画（年龄、服装、场地形态都以它为准），不要画成同一资产的其他状态。')
+  }
+  lines.push('名册外的次要对象（一次性路人、群众、只出现一次的临时地点或小物件）照常按画面需要画，但**不给姓名、不起专名、不写成资产名**，用「一个穿灰西装的中年男人」「街角便利店」这类可画但不可命名的写法；它们在剧本里有名字、有台词、承担剧情动作时，照剧本写，不要省略。')
+  return lines.join('\n')
 }
 
 /** 前文上下文条目：分镜 + 已推导的画面描述。 */
@@ -479,6 +556,10 @@ export function buildPanelPromptPrompt(options: {
   chapterOutline: string
   prevEntries: PrevPanelContextEntry[]
   targetImageModel?: string
+  /** 本章资产（渲染 `{{资产名册}}`）：名字对不上，描述与资产就永远绑不到一起。 */
+  assets?: LongProjectAsset[]
+  /** 名册过滤范围（默认只用当前镜的绑定，空则列全库）。 */
+  glossaryPanels?: LongProjectStoryboardPanel[]
 }): string {
   const { panel } = options
   return renderPromptTemplate({
@@ -489,6 +570,7 @@ export function buildPanelPromptPrompt(options: {
       镜头: panel.shot ?? '',
       前文分镜: buildPrevPanelsContext(options.prevEntries),
       本章分镜概要: options.chapterOutline,
+      资产名册: buildAssetGlossaryText(options.assets ?? [], options.glossaryPanels ?? [panel], { focusPanel: panel }),
       目标生图模型: options.targetImageModel ?? '',
     },
   })
@@ -501,19 +583,25 @@ export function buildPanelPromptPrompt(options: {
  * - `{{当前分镜}}` → `{{全章分镜}}`（全章所有镜，一次交给模型）；
  * - **不需要** `{{镜头}}` / `{{前文分镜}}` / `{{本章分镜概要}}`：全章分镜原文里已经包含全部镜头与上下文。
  *
+ * `{{全章分镜}}` 与逐镜模板的 `{{本章分镜概要}}` **同一拼法**（`buildChapterOutline`，每镜一行
+ * `分镜N：剧本原文`）：分镜就是剧本一行，不再按页块协议拼「建议格数／出场资产／本页文字／说明书」。
+ *
  * 与逐镜模板一致：**不含共用属性、参考图清单或图号**，这些内容在生图时动态拼接。
  */
 export function buildChapterPanelPromptPrompt(options: {
   templateContent: string
   panels: LongProjectStoryboardPanel[]
   targetImageModel?: string
+  /** 本章资产（渲染 `{{资产名册}}`）：与逐镜版同一份名册，保证两处用词一致。 */
+  assets?: LongProjectAsset[]
 }): string {
   const { panels } = options
   return renderPromptTemplate({
     type: 'panel-prompt-chapter',
     content: options.templateContent,
     values: {
-      全章分镜: panels.map((panel) => buildPanelInfoText(panel)).join('\n\n'),
+      全章分镜: buildChapterOutline(panels),
+      资产名册: buildAssetGlossaryText(options.assets ?? [], panels),
       目标生图模型: options.targetImageModel ?? '',
     },
   })

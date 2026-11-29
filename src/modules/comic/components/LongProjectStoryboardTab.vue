@@ -1516,6 +1516,9 @@ function buildPromptForPanel(panel: LongProjectStoryboardPanel, index: number, t
     chapterOutline: chapterOutline.value,
     prevEntries: prevEntriesOf(index),
     targetImageModel: imageModelName.value,
+    // 资产名册：描述里必须写库里的规范名，否则生成完按名字绑定对不上（两个环节唯一的共享词汇）
+    assets: toRaw(assets.value),
+    glossaryPanels: panels.value.map(toRaw),
   })
 }
 
@@ -1527,6 +1530,7 @@ function buildChapterPromptFor(template: PromptTemplate | null): string {
     templateContent: template.content,
     panels: chapterPanels,
     targetImageModel: imageModelName.value,
+    assets: toRaw(assets.value),
   })
 }
 
@@ -1548,7 +1552,7 @@ function buildChapterPromptPreview(template: PromptTemplate | null): string {
  */
 const COPY_FORMAT_NOTE = `【输出格式要求】
 为每一镜各输出一段，逐镜之间用 ## 分镜 N 标题行分段；N 必须与上面的分镜序号一致，按序号递增，不遗漏、不新增、不打乱顺序。
-每段只写该镜的纯画面内容，逐格用「第X格：」小节组织；不要输出参考图清单、图号、共用属性或全局画风。`
+每段只写该镜的纯画面内容：标题下面第一行「漫画版面：」，随后逐格用普通正文行「第1格：」「第2格：」组织（不要用 Markdown 标题），每格写「景别与镜头：」「画面内容：」「表现元素：」「文字元素：」；不要输出参考图清单、图号、共用属性或全局画风。`
 
 /** 复制到外部 AI 的文本：整章一次 → 与内置调用完全一致；逐镜依次 → 全章逐镜拼接 + 输出格式要求。 */
 function buildCopyText(template: PromptTemplate | null, source: 'per-panel' | 'chapter'): string {

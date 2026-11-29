@@ -5,6 +5,7 @@ import {
   groupManifestByType,
 } from '../../src/modules/comic/services/panelRefManifest';
 import {
+  buildChapterOutline,
   buildChapterPanelPromptPrompt,
   buildPanelPromptPrompt,
   composeFinalPrompt,
@@ -413,7 +414,7 @@ describe('逐镜与全章模板的变量差异', () => {
     expect(result).not.toContain('{{');
   });
 
-  it('全章模板只输出全章分镜，不注入逐镜参考图清单', () => {
+  it('全章模板与「本章分镜概要」同一拼法：每镜一行剧本原文，不注入逐镜参考图清单', () => {
     const panel2 = { ...panel, id: 'p2', order: 2 } as unknown as LongProjectStoryboardPanel;
     const template = '{{全章分镜}}';
     const result = buildChapterPanelPromptPrompt({
@@ -421,8 +422,10 @@ describe('逐镜与全章模板的变量差异', () => {
       panels: [panel, panel2],
       targetImageModel: '即梦',
     });
-    expect(result).toContain('分镜序号：1');
-    expect(result).toContain('分镜序号：2');
+    expect(result).toBe(buildChapterOutline([panel, panel2]));
+    expect(result).toContain('分镜1：');
+    expect(result).toContain('分镜2：');
+    expect(result).not.toContain('分镜序号：');
     expect(result).not.toMatch(/图\d+\s*=/);
     expect(result).not.toContain('综合参考图像的画风');
     expect(result).not.toContain('{{');

@@ -136,6 +136,43 @@ export function panelScanText(panel: LongProjectStoryboardPanel): string {
   return [panel.content, panel.imagePrompt].filter(Boolean).join('\n')
 }
 
+/**
+ * 画面描述里的「文字元素」段整段剔除：描述按格写成
+ * `第N格：景别与镜头／画面内容／表现元素／文字元素`，台词、旁白、心声全在最后一段。
+ *
+ * 必须剔掉才能拿描述做绑定扫描 —— 「当然是池年了！」只是台词里提到的人，
+ * 扫进来就会把一个没出场的角色绑上参考图。这是双源绑定里最容易踩的一脚。
+ */
+function stripPromptTextElements(prompt: string): string {
+  const kept: string[] = []
+  let skipping = false
+  for (const line of prompt.split('\n')) {
+    const trimmed = line.trim()
+    if (/^文字元素\s*[:：]/.test(trimmed)) { skipping = true; continue }
+    if (skipping && (/^第\s*\d+\s*格/.test(trimmed) || /^景别与镜头\s*[:：]/.test(trimmed) || /^##\s/.test(trimmed) || /^漫画版面\s*[:：]/.test(trimmed))) {
+      skipping = false
+    }
+    if (!skipping) kept.push(line)
+  }
+  return kept.join('\n')
+}
+
+/**
+ * 绑定扫描文本（**双源**，2026-11-29）：
+ *
+ * - 已经生成画面描述 → **只扫描述**（剔除文字元素）。描述是这一镜画面的唯一事实来源：
+ *   写了哪个场景、谁在场、手里拿什么，都在里面；而剧本原文里的台词「提到」谁并不等于出场。
+ * - 还没生成描述 → 退回剧本原文，行为与旧版一致（此时只能靠出处的声明区间）。
+ *
+ * 配合 `computeAutoBindings` 的阻断规则：有描述时不再用 `blockedAutoAssetIds` 挡新增
+ * （描述说了算），没描述时仍然挡（声明之外不算在场）——两条规则各管一个阶段，不互相污染。
+ */
+export function buildPanelBindingScanText(panel: LongProjectStoryboardPanel): string {
+  const prompt = panel.imagePrompt?.trim()
+  if (!prompt) return panel.content ?? ''
+  return stripPromptTextElements(prompt)
+}
+
 function bindingKey(binding: Pick<LongProjectStoryboardAssetBinding, 'assetId' | 'assetName'>): string {
   return binding.assetId ?? normalizedName(binding.assetName)
 }
@@ -703,7 +740,10 @@ export function computeAutoBindings(
    */
   blockedAutoAssetIds?: Set<string>,
 ): LongProjectStoryboardAssetBinding[] | null {
-  const text = panelScanText(panel)
+  const text = buildPanelBindingScanText(panel)
+  // 有画面描述 → 描述是画面真相，允许它补充出处没写到的资产（状态仍让位给出处/延续）；
+  // 没描述 → 只有剧本原文，声明之外不算在场（旧规则，防止台词里提到的名字被绑上参考图）。
+  const hasPrompt = Boolean(panel.imagePrompt?.trim())
   const detected = detectAssetsInText(text, index)
   const next = panel.assetBindings.filter((binding) => {
     // 存量里已经挂错的扫描绑定同样要清掉，否则光「不再新增」永远修不干净
@@ -716,7 +756,7 @@ export function computeAutoBindings(
 
   let changed = next.length !== panel.assetBindings.length
   for (const [, asset] of detected) {
-    if (blockedAutoAssetIds?.has(asset.id)) continue
+    if (!hasPrompt && blockedAutoAssetIds?.has(asset.id)) continue
     const result = scanAssetBindingsForAsset(next, asset, variantsMentionedInText(asset, text), resolveVariant, text)
     if (result.changed) changed = true
     next.splice(0, next.length, ...result.next)
@@ -795,7 +835,7 @@ export function syncPanelsAutoBindings(
     const panel = withSpan === source.assetBindings ? source : { ...source, assetBindings: withSpan }
     // 当前镜的手选状态是本镜初始锚点；一旦后续格文字明确切换状态，延续链随文字继续向后。
     const visibleAssets = detectAssetsInText([
-      panelScanText(panel),
+      buildPanelBindingScanText(panel),
       ...(panel.cells ?? []).map(cellScanText),
     ].join('\n'), index)
     for (const binding of panel.assetBindings) {

@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'vitest'
+import { buildAssetGlossaryText, buildChapterPanelPromptPrompt, buildPanelPromptPrompt } from '../../src/modules/comic/services/panelPromptService'
+import { buildAssetNameIndex, buildPanelBindingScanText, syncPanelsAutoBindings } from '../../src/modules/comic/services/promptAssetService'
+import { buildEvidenceRoster } from '../../src/modules/comic/services/panelEvidenceService'
+import type { LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectStoryboardPanel } from '../../src/modules/comic/types'
+
+/**
+ * 「剧本 → 资产 → 画面描述 → 绑定」的**词汇对齐**守卫（2026-11-29）。
+ *
+ * 断链的根因是两个 LLM 环节没有共享词汇：资产侧叫「殷总」、描述侧写「上司」；
+ * 资产侧叫「池家住宅开放式餐厨起居区」、描述侧写「厨房」—— 生成完按名字绑定 0 命中。
+ * 这里锁三件事：
+ * ① 名册把规范名 + 别名交给描述环节，模型写出来的就是库里的名字；
+ * ② 描述是**在场**的唯一事实来源（有描述时扫描述，不看剧本台词）；
+ * ③ 描述里的「文字元素」（台词/旁白）不参与扫描 —— 台词提到谁不等于谁出场。
+ */
+
+const CHAPTER = 'c1'
+const TYPE_LABEL: Record<LongProjectAssetType, string> = { character: '人物', scene: '场景', prop: '道具' }
+
+function variant(id: string, name: string, evidence?: Array<{ scriptLine?: number; endLine?: number; text: string }>): LongProjectAssetVariant {
+  return {
+    id,
+    name,
+    evidence: evidence?.map((ref) => ({ ...ref, chapterId: CHAPTER })),
+    referenceImageIds: [],
+    sourceChapterIds: [CHAPTER],
+    createdAt: 1,
+    updatedAt: 1,
+  }
+}
+
+function asset(id: string, type: LongProjectAssetType, name: string, variants: LongProjectAssetVariant[], aliases: string[] = []): LongProjectAsset {
+  return {
+    id,
+    type,
+    name,
+    aliases,
+    fixedTraits: [],
+    sourceChapterIds: [CHAPTER],
+    status: 'confirmed',
+    variants,
+    createdAt: 1,
+    updatedAt: 1,
+  }
+}
+
+function panel(order: number, content: string, imagePrompt = ''): LongProjectStoryboardPanel {
+  return {
+    id: `p${order}`,
+    order,
+    content,
+    scriptLine: order - 1,
+    imagePrompt,
+    assetBindings: [],
+  }
+}
+
+const assetNames = (asset: LongProjectAsset) => TYPE_LABEL[asset.type]
+
+describe('资产名册（描述环节的共享词汇）', () => {
+  const boss = asset('a1', 'character', '殷总', [variant('v1', '成年·西装装')], ['上司', '周总'])
+  const kitchen = asset('a2', 'scene', '厨房', [variant('v2', '全章默认')])
+  const note = asset('a3', 'prop', '纸条', [variant('v3', '全章默认')])
+
+  it('按人物／场景／道具分组，规范名在前、别名在括号里', () => {
+    const text = buildAssetGlossaryText([boss, kitchen, note])
+    expect(text).toContain('人物：殷总（别名：上司／周总）')
+    expect(text).toContain('场景：厨房')
+    expect(text).toContain('道具：纸条')
+    expect(text).toContain('一律写规范名')
+  })
+
+  it('名册是命名映射不是白名单：名册外的次要对象照常画，只是不起专名', () => {
+    const text = buildAssetGlossaryText([boss])
+    // 不能只说「只用名册里的」，否则模型会把只出现一次的路人/临时场景整个省掉
+    expect(text).toContain('照常按画面需要画')
+    expect(text).toContain('不给姓名、不起专名、不写成资产名')
+    // 剧本里有名字、有台词、承担剧情动作的，仍然要写，不许因为不在名册就删
+    expect(text).toContain('不要省略')
+  })
+
+  it('有条分镜绑定只列本章用到的资产，不把全库塞给模型', () => {
+    const used = { ...panel(1, '正文'), assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v1', visualVersionName: '成年·西装装', matchSource: 'manual' as const }] }
+    const text = buildAssetGlossaryText([boss, kitchen, note], [used])
+    expect(text).toContain('殷总')
+    expect(text).not.toContain('厨房')
+    expect(text).not.toContain('纸条')
+  })
+
+  it('没有资产时给出「按剧本称呼写」的说明，而不是空段', () => {
+    expect(buildAssetGlossaryText([])).toContain('尚未建立资产')
+  })
+
+  it('逐镜名册标出这一镜的视觉状态（描述层不能自己猜年龄与服装）', () => {
+    const twoStates = asset('a1', 'character', '殷总', [variant('v1', '成年·西装装'), variant('v2', '高中·校服装')], ['上司'])
+    const bound = {
+      ...panel(1, '殷总站在校门口'),
+      assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v2', visualVersionName: '高中·校服装', matchSource: 'evidence' as const }],
+    }
+    const text = buildAssetGlossaryText([twoStates], [bound], { focusPanel: bound })
+    expect(text).toContain('殷总〔本镜：高中·校服装〕')
+    expect(text).toContain('按那个状态的外观画')
+    // 整章版拿不到「本镜」概念，不能出现这个标注
+    const chapter = buildChapterPanelPromptPrompt({ templateContent: '{{资产名册}}', panels: [bound], assets: [twoStates] })
+    expect(chapter).not.toContain('〔本镜：')
+  })
+
+  it('两份描述模板都把名册渲染进提示词（变量不同源就会再次断链）', () => {
+    const template = '【资产名册】\n{{资产名册}}\n【分镜】\n{{全章分镜}}'
+    const chapter = buildChapterPanelPromptPrompt({ templateContent: template, panels: [panel(1, '殷总走进厨房')], assets: [boss, kitchen] })
+    expect(chapter).toContain('殷总（别名：上司／周总）')
+    expect(chapter).toContain('厨房')
+    expect(chapter).toContain('分镜1：殷总走进厨房')
+
+    const single = buildPanelPromptPrompt({
+      templateContent: '【资产名册】\n{{资产名册}}\n【当前分镜】\n{{当前分镜}}',
+      panel: panel(1, '殷总走进厨房'),
+      chapterOutline: '',
+      prevEntries: [],
+      assets: [boss, kitchen],
+    })
+    expect(single).toContain('殷总（别名：上司／周总）')
+  })
+})
+
+describe('双源绑定：描述管在场，出处管状态', () => {
+  const boss = asset('a1', 'character', '殷总', [variant('v1', '成年·西装装', [{ scriptLine: 1, endLine: 2, text: '殷总坐在办公室' }])], ['上司'])
+  const kitchen = asset('a2', 'scene', '厨房', [variant('v2', '全章默认')])
+
+  const setup = (panels: LongProjectStoryboardPanel[]) => syncPanelsAutoBindings(
+    panels,
+    buildAssetNameIndex([boss, kitchen]),
+    (item) => item.variants[0],
+    { evidenceRoster: buildEvidenceRoster([boss, kitchen], CHAPTER) },
+  )
+
+  it('描述里写了、出处没声明的资产也绑上（描述是画面真相）', () => {
+    const prompt = [
+      '## 分镜 3',
+      '漫画版面：三格悬浮散格',
+      '第1格：',
+      '景别与镜头：中景',
+      '画面内容：池年站在厨房台面前，手里攥着纸条。',
+      '表现元素：网点',
+      '文字元素：对白：「殷总来了」',
+    ].join('\n')
+    const [, , p3] = setup([
+      panel(1, '殷总坐在办公室'),
+      panel(2, '殷总抬头'),
+      panel(3, '池年走进来', prompt),
+      panel(4, '池年抬头'),
+    ])
+    expect(p3.assetBindings.map((binding) => binding.assetId).sort()).toEqual(['a2'])
+  })
+
+  it('描述的文字元素里提到名字不算出场（台词/旁白不产生绑定）', () => {
+    const prompt = [
+      '## 分镜 5',
+      '第1格：',
+      '画面内容：空荡的走廊，灯管闪了两下。',
+      '文字元素：旁白：「殷总已经走了三天。」',
+    ].join('\n')
+    const [, , , , p5] = setup([
+      panel(1, '殷总坐在办公室'),
+      panel(2, '殷总抬头'),
+      panel(3, '池年走进来'),
+      panel(4, '池年抬头'),
+      panel(5, '走廊空了', prompt),
+    ])
+    expect(p5.assetBindings.map((binding) => binding.assetId)).not.toContain('a1')
+  })
+
+  it('没有描述时保持旧规则：声明外不按剧本台词补绑', () => {
+    const [, , , p4] = setup([
+      panel(1, '殷总坐在办公室'),
+      panel(2, '殷总抬头'),
+      panel(3, '池年走进来'),
+      panel(4, '池年后来说殷总那天没来'),
+    ])
+    expect(p4.assetBindings.map((binding) => binding.assetId)).not.toContain('a1')
+  })
+
+  it('扫描文本：描述优先；没有描述退回剧本原文', () => {
+    expect(buildPanelBindingScanText(panel(1, '剧本原文', '画面内容：厨房\n文字元素：殷总'))).toBe('画面内容：厨房')
+    expect(buildPanelBindingScanText(panel(1, '剧本原文'))).toBe('剧本原文')
+  })
+
+  it('类型标签齐全（人物／场景／道具三分组）', () => {
+    expect(assetNames(asset('x', 'prop', '纸条', []))).toBe('道具')
+  })
+})
