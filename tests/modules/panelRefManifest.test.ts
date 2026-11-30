@@ -310,9 +310,9 @@ describe('parseChapterPanelPrompts — 整章输出对位', () => {
     expect(parsed.mode).toBe('marked');
     expect(parsed.missingOrders).toEqual([]);
     expect(parsed.entries).toEqual([
-      { panelId: 'p1', order: 1, prompt: '第一镜描述。' },
-      { panelId: 'p2', order: 2, prompt: '第二镜描述。' },
-      { panelId: 'p3', order: 3, prompt: '第三镜描述。' },
+      { panelId: 'p1', order: 1, prompt: '第一镜描述。', cast: [] },
+      { panelId: 'p2', order: 2, prompt: '第二镜描述。', cast: [] },
+      { panelId: 'p3', order: 3, prompt: '第三镜描述。', cast: [] },
     ]);
   });
 
@@ -422,7 +422,9 @@ describe('逐镜与全章模板的变量差异', () => {
       panels: [panel, panel2],
       targetImageModel: '即梦',
     });
-    expect(result).toBe(buildChapterOutline([panel, panel2]));
+    // 模板正文部分与「本章分镜概要」同一拼法；其后是系统固定追加的出场资产区块协议
+    expect(result.split('\n\n【出场资产')[0]).toBe(buildChapterOutline([panel, panel2]))
+    expect(result).toContain('【出场资产');
     expect(result).toContain('分镜1：');
     expect(result).toContain('分镜2：');
     expect(result).not.toContain('分镜序号：');

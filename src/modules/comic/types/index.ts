@@ -1118,7 +1118,6 @@ export type TemplateType =
   | 'extract'
   | 'asset-prompt'
   | 'storyboard'
-  | 'panel-cast'
   | 'panel-prompt'
   | 'panel-prompt-chapter'
   | 'style'

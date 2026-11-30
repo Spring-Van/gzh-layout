@@ -82,13 +82,6 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     hint: '将章节拆分为可绘制的分镜序列。',
   },
   {
-    type: 'panel-cast',
-    label: '分镜资产绑定模板',
-    shortLabel: '资产绑定',
-    module: 'long-story',
-    hint: '拿已确认的本章资产（含视觉状态）去判定每一镜画面里到底出现了哪些资产、各处于哪个状态；输出 JSON 供程序落绑定。',
-  },
-  {
     type: 'panel-prompt',
     label: '分镜画面描述模板',
     shortLabel: '画面描述',

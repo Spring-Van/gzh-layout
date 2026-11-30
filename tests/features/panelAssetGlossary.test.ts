@@ -80,12 +80,13 @@ describe('资产名册（描述环节的共享词汇）', () => {
     expect(text).toContain('不要省略')
   })
 
-  it('有条分镜绑定只列本章用到的资产，不把全库塞给模型', () => {
+  it('名册列全库：不再按本章已有绑定过滤（否则首次推导永远绑不上新资产）', () => {
     const used = { ...panel(1, '正文'), assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v1', visualVersionName: '成年·西装装', matchSource: 'manual' as const }] }
-    const text = buildAssetGlossaryText([boss, kitchen, note], [used])
+    const text = buildAssetGlossaryText([boss, kitchen, note], { focusPanel: used })
     expect(text).toContain('殷总')
-    expect(text).not.toContain('厨房')
-    expect(text).not.toContain('纸条')
+    // 之前只列「本章用到」的资产，结果没绑过的厨房/纸条被挡在名册外，模型永远写不出来
+    expect(text).toContain('厨房')
+    expect(text).toContain('纸条')
   })
 
   it('没有资产时给出「按剧本称呼写」的说明，而不是空段', () => {
@@ -98,7 +99,7 @@ describe('资产名册（描述环节的共享词汇）', () => {
       ...panel(1, '殷总站在校门口'),
       assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v2', visualVersionName: '高中·校服装', matchSource: 'evidence' as const }],
     }
-    const text = buildAssetGlossaryText([twoStates], [bound], { focusPanel: bound })
+    const text = buildAssetGlossaryText([twoStates], { focusPanel: bound })
     expect(text).toContain('殷总〔本镜：高中·校服装〕')
     expect(text).toContain('按那个状态的外观画')
     // 整章版拿不到「本镜」概念，不能出现这个标注

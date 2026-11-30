@@ -26,7 +26,7 @@ import type {
  * 5. **声明就是清单，不推断**（2026-11-27）：人物／道具／场景一律「写哪几镜就绑哪几镜」，
  *    段与段之间的空缺就是不绑。曾经为了「50 镜里只有 3 镜有场景」做过最近锚点填充，
  *    结果是声明外被推断填满（场景绑到跟画面无关的镜），比漏绑更糟。
- *    缺口交给 `findPanelsWithoutAssets` / `findPanelsWithoutScene` 提示 + `panel-cast` 补判。
+ *    缺口交给 `findPanelsWithoutAssets` / `findPanelsWithoutScene` 提示 + 画面推导产出的出场资产补判。
  */
 
 /** 归一化后至少这么多字才允许参与对位（太短的片段到处都能命中，等于没校验）。 */
@@ -668,7 +668,7 @@ export function buildAppearanceSpans(
  *
  * 「漏」这件事必须**可见**：出处是模型写的，无论写得多细都可能漏掉几镜；
  * 与其等用户翻到那一页才发现没有参考图，不如确认提取时就把序号报出来。
- * 这些镜可以手绑，也可以只对它们跑一次逐镜判定（`panel-cast`）。
+ * 这些镜可以手绑，也可以在推导画面时由出场资产区块补上（推导会自动带出）。
  */
 export function findPanelsWithoutAssets(
   panels: Pick<LongProjectStoryboardPanel, 'order' | 'assetBindings'>[],
@@ -686,7 +686,7 @@ export function findPanelsWithoutAssets(
  * 所以缺口不可能再被静默填掉。这里把缺口报出来，让它**可见**：
  * - 大多数情况是提取漏写了那几镜（补出处、重新确认即可）；
  * - 也可能是分镜里确实没有这个场景（比如过渡镜、空镜），那就不必管；
- * - 需要的话可以只对这几镜跑一次逐镜判定（`panel-cast`）补齐。
+ * - 需要的话可以只对这几镜补出处，或在推导画面时让出场资产区块把它们带上。
  */
 export function findPanelsWithoutScene(
   panels: Pick<LongProjectStoryboardPanel, 'order' | 'assetBindings'>[],

@@ -11,7 +11,7 @@ import { buildAppearanceSpans, matchEvidenceBindings, type EvidenceAssetEntry } 
  *
  * **默认路径是「出处对位」**（2026-11-25）：资产提取时每个视觉状态已标好「出自哪一镜、原文哪一句」，
  * 分镜绑定先按它查表（零成本、状态确定），名字扫描与状态延续只补它没覆盖的资产。
- * AI 判定（`panel-cast`）不是必经步骤，只作为「觉得默认绑定不准」时的重判工具，结果记 `model` 来源压在上面。
+ * 画面推导产出的绑定（`model`）不是必经步骤，只在推导同时给出「出场资产」区块时写入，结果记 `model` 来源压在上面。
  */
 
 /** 名称索引条目：一个名称对应一个资产（长名优先排序用）。 */
@@ -892,7 +892,7 @@ export function syncPanelsAutoBindings(
       if (binding.assetId && binding.visualVersionId) lastVariantByAsset.set(binding.assetId, binding.visualVersionId)
     }
     if (!nextBindings) return dropMutedBindings(panel)
-    // **AI 判定优先**（panel-cast）：某资产已由判定写进 model 绑定，扫描就不再给同一资产追加
+    // **画面推导的出场资产优先**（model）：某资产已由推导区块写进 model 绑定，扫描就不再给同一资产追加
     // auto-text 状态 —— 「谁在场、哪个视觉状态」由判定一次说清，扫描只补判定没提的资产。
     // 不做这一步，判定完一推导画面，自动扫描就会给同一人物再造一条 auto-text，参考图变两张。
     const judgedAssetIds = new Set(

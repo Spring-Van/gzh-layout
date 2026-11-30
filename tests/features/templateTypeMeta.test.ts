@@ -43,7 +43,7 @@ describe('templateTypeMeta · 完整性', () => {
 });
 
 describe('templateTypeMeta · 漫画工作台顺序', () => {
-  it('按流水线排列：原文分析 → 漫画剧本 → 资产提取 → 资产绘画 → 分镜 → 分镜资产绑定 → 画面描述（逐镜 / 整章）', () => {
+  it('按流水线排列：原文分析 → 漫画剧本 → 资产提取 → 资产绘画 → 分镜 → 画面描述（逐镜 / 整章）', () => {
     const pipeline = TEMPLATE_TYPE_META.filter(meta => meta.module === 'long-story').map(meta => meta.type);
     expect(pipeline).toEqual([
       'analysis',
@@ -51,7 +51,6 @@ describe('templateTypeMeta · 漫画工作台顺序', () => {
       'extract',
       'asset-prompt',
       'storyboard',
-      'panel-cast',
       'panel-prompt',
       'panel-prompt-chapter',
     ]);

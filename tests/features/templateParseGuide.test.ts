@@ -58,7 +58,7 @@ describe('templateParseGuide · 样例与解析器同源', () => {
     expect(outcome.items.every(item => item.match === 'exact')).toBe(true);
   });
 
-  it('整章画面描述样例可按「## 分镜 N」切出每镜一段', () => {
+  it('整章画面描述样例可按「## 分镜 N」切出每镜一段，并切出各自的出场资产区块', () => {
     const panels = [
       { id: 'p1', order: 1 },
       { id: 'p2', order: 2 },
@@ -66,6 +66,10 @@ describe('templateParseGuide · 样例与解析器同源', () => {
     const outcome = parseChapterPanelPrompts(TEMPLATE_PARSE_GUIDES['panel-prompt-chapter']!.sample, panels);
     expect(outcome.mode).toBe('marked');
     expect(outcome.entries).toHaveLength(2);
-    expect(outcome.entries[1].prompt).toContain('车门开启');
+    expect(outcome.entries[1].prompt).toContain('雨幕被车灯切开');
+    // 出场资产区块被剥离，不进正文；编号解析出来供绑定译码
+    expect(outcome.entries[0].prompt).not.toContain('【出场资产】');
+    expect(outcome.entries[0].cast.map(item => item.asset)).toEqual(['A1']);
+    expect(outcome.entries[1].cast.map(item => item.asset)).toEqual(['A1', 'S1']);
   });
 });

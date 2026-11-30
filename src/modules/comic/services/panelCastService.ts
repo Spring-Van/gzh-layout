@@ -6,22 +6,24 @@ import type {
   LongProjectStoryboardPanel,
 } from '@comic/types'
 import { bindingIdentityKey } from './promptAssetService'
-import { renderPromptTemplate } from './promptTemplateRegistry'
 
 /**
- * 分镜资产绑定判定（panel-cast 环节）。
+ * 出场资产名册与绑定译码（**纯函数层**，不含任何 LLM 调用）。
  *
- * 🔴 **一段话讲清这个文件在干什么**：资产提取给出「名册」（资产 + 视觉状态），这里拿名册去
- * 问模型「每一镜画面里到底出现了谁、各是哪个状态」，模型回 JSON（编号 + 状态编号 + 原文依据），
- * 本文件负责把编号译回 id、把依据核一遍、把结果落成 `LongProjectStoryboardAssetBinding`。
+ * 🔴 2026-11-30 改版：**不再有独立的「批量绑定资产／判定本镜资产」环节**。
+ * 出场资产由画面描述推导**同一次调用**产出（正文 + `【出场资产】` JSON 区块），
+ * 本文件负责：给名册编号（`buildCastRoster`）、把模型回的编号译回 id（`toCastBindings`）、
+ * 与已有绑定合并（`mergeCastBindings`）。
  *
- * 为什么不让模型在画面描述里顺手写「出场资产：」——那一行会随 `imagePrompt` 进生图正文，
- * 剥离逻辑守不住所有写入路径（人工编辑 / 导入 / 重推），所以绑定必须走**独立通道**。
+ * 为什么仍然要独立解析而不是把 JSON 留在正文里：`imagePrompt` 会**原样**发给生图模型，
+ * 混进去的 JSON 会被当成要绘制的文字。所以正文与区块必须在解析层就切开（见
+ * `panelPromptService.parsePanelPromptOutput`），绑定只写 `panel.assetBindings`。
  *
  * 三条边界：
  * 1. 只认名册编号：名册外的名字一律丢弃（模型编造资产是最大误差源）；
- * 2. evidence 必须能在该镜窗口文本里找到（去掉标点空白后子串匹配），找不到整条丢弃（幻觉）；
- * 3. 本文件是**纯函数**，不读库、不调 LLM、不写库 —— 调用与落库在 UI 层（P2）。
+ * 2. evidence 缺省时放行（画面描述环节的模型依据是本镜原文，抄错代价大但收益小；
+ *    独立判定环节曾强制校验）—— 需要时由调用方传 `requireEvidence` 打开；
+ * 3. 本文件是**纯函数**，不读库、不调 LLM、不写库 —— 调用与落库在 UI 层。
  */
 
 /** 名册里的一条视觉状态：`code` 只用于提示词与解析，`variant` 是落库要用的真身。 */
@@ -131,51 +133,14 @@ export function formatCastBindings(bindings: LongProjectStoryboardAssetBinding[]
     .join('、')
 }
 
-/**
- * 拼一次判定请求（批量 / 单镜共用：都只是 targets 的长度不同）。
- *
- * 变量与模板同源：模板没写 `{{变量}}` 就不会进最终提示词（`renderPromptTemplate` 负责清掉未注册占位符）。
- */
-export function buildPanelCastPrompt(options: {
-  templateContent: string
-  roster: CastRoster
-  targets: CastTargetPanel[]
-  /** 上一镜（或上一批末镜）已判定的绑定文本，用 `formatCastBindings` 生成。 */
-  prevCastText?: string
-  /** 原文分析产物，只用于判断时间线。 */
-  analysisText?: string
-}): string {
-  return renderPromptTemplate({
-    type: 'panel-cast',
-    content: options.templateContent,
-    values: {
-      本章资产: options.roster.text,
-      待判定分镜: formatCastTargets(options.targets),
-      前情绑定: options.prevCastText ?? '',
-      原文分析: options.analysisText ?? '',
-    },
-  })
-}
-
 /** 模型输出的一条 cast（编号形态，未校验）。 */
 export interface RawCastItem {
+  /** 名册里的资产编号（`A1` / `S2` / `P1`）。 */
   asset: string
+  /** 名册里的状态编号（`A1-2`），可为空数组。 */
   states: string[]
+  /** 本镜原文依据，可为空（画面描述环节不强制）。 */
   evidence: string
-}
-
-/** 解析出来的一镜。 */
-export interface ParsedCastEntry {
-  order: number
-  cast: RawCastItem[]
-}
-
-export interface ParsedCastResponse {
-  entries: ParsedCastEntry[]
-  /** json = 至少解析出一镜；none = 原文里没有任何可用 JSON。 */
-  mode: 'json' | 'none'
-  /** 传入 `expectedOrders` 时，模型漏掉（或该条 JSON 坏掉）的镜序号；不传则为空数组。 */
-  missingOrders: number[]
 }
 
 /** 去掉围栏与常见脏尾，尽量让 JSON 能 `JSON.parse`：去行尾逗号、去 BOM、全角引号转半角。 */
@@ -231,56 +196,69 @@ function extractJsonChunks(text: string): unknown[] {
   return chunks
 }
 
-/** 把任意解析结果归一成 `{panel, cast}` 列表（容忍 `{panels:[…]}` / 单个对象 / 数组）。 */
-function normalizeParsedJson(value: unknown): Array<{ order: number; cast: RawCastItem[] }> {
-  const items: unknown[] = Array.isArray(value)
-    ? value
-    : (value && typeof value === 'object' && Array.isArray((value as { panels?: unknown }).panels)
-      ? (value as { panels: unknown[] }).panels
-      : [value])
-  const result: Array<{ order: number; cast: RawCastItem[] }> = []
-  for (const item of items) {
-    if (!item || typeof item !== 'object') continue
-    const record = item as Record<string, unknown>
-    const order = Number(record.panel ?? record.order ?? record.index)
-    if (!Number.isFinite(order) || order <= 0) continue
-    const rawCast = Array.isArray(record.cast) ? record.cast : []
-    const cast: RawCastItem[] = []
-    for (const entry of rawCast) {
-      if (!entry || typeof entry !== 'object') continue
-      const castRecord = entry as Record<string, unknown>
-      const asset = String(castRecord.asset ?? castRecord.assetId ?? castRecord.code ?? '').trim()
-      if (!asset) continue
-      const states = Array.isArray(castRecord.states)
-        ? castRecord.states.map((state) => String(state ?? '').trim()).filter(Boolean)
-        : []
-      cast.push({ asset, states, evidence: String(castRecord.evidence ?? '').trim() })
-    }
-    result.push({ order, cast })
-  }
-  return result
+/** 单条 cast 的宽松归一（模型常把 states 写成字符串、把 asset 写成 assetId/code）。 */
+function normalizeCastItem(value: unknown): RawCastItem | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const asset = String(record.asset ?? record.assetId ?? record.code ?? record.编号 ?? '').trim()
+  if (!asset) return null
+  const rawStates = record.states ?? record.state ?? record.状态
+  const states = (Array.isArray(rawStates) ? rawStates : rawStates ? [rawStates] : [])
+    .map((state) => String(state ?? '').trim())
+    .filter(Boolean)
+  return { asset, states, evidence: String(record.evidence ?? record.依据 ?? '').trim() }
 }
 
 /**
- * 解析判定输出。
+ * 从一段文本里抠出**全部** cast 条目（扇出：数组 / `{cast:[…]}` / `{panels:[…]}` / 单个对象）。
  *
- * 口径是**纯 JSON**（模板与返回格式段都是这个口径）：整段一个数组，一镜一个对象，靠 `panel` 对位。
- * 容错只服务于模型的坏习惯 —— ```json 围栏、前后多一句解释、多个并列对象/数组（逐个抠、按 panel 合并）。
- * 同一镜出现多次以先出现的为准；传 `expectedOrders` 可算出模型漏掉了哪几镜。
+ * 这是「出场资产区块」的唯一解析入口：单镜只给一个数组，整章给「一镜一个对象」的数组；
+ * 两种形态在这里统一成扁平列表，由调用方按需取用。
+ * 容错只服务于模型的坏习惯 —— ```json 围栏、区块外多一句解释、多个并列数组。
  */
-export function parsePanelCastResponse(text: string, expectedOrders: number[] = []): ParsedCastResponse {
-  const byOrder = new Map<number, ParsedCastEntry>()
-  for (const chunk of extractJsonChunks(String(text ?? ''))) {
-    for (const item of normalizeParsedJson(chunk)) {
-      if (byOrder.has(item.order)) continue
-      byOrder.set(item.order, { order: item.order, cast: item.cast })
+export function parseRawCastItems(text: string): RawCastItem[] {
+  const items: RawCastItem[] = []
+  const pushList = (list: unknown[]) => {
+    for (const entry of list) {
+      const item = normalizeCastItem(entry)
+      if (item) items.push(item)
+      // `{cast:[…]}` 形态：再展开一层
+      else if (entry && typeof entry === 'object') {
+        const nested = (entry as Record<string, unknown>).cast
+        if (Array.isArray(nested)) {
+          for (const sub of nested) {
+            const parsed = normalizeCastItem(sub)
+            if (parsed) items.push(parsed)
+          }
+        }
+      }
     }
   }
-  const entries = [...byOrder.values()].sort((left, right) => left.order - right.order)
-  const missingOrders = expectedOrders.filter((order) => !byOrder.has(order))
-  return entries.length
-    ? { entries, mode: 'json', missingOrders }
-    : { entries: [], mode: 'none', missingOrders: [...expectedOrders] }
+  for (const chunk of extractJsonChunks(String(text ?? ''))) {
+    const wrapper = chunk && typeof chunk === 'object' && !Array.isArray(chunk)
+      ? (chunk as Record<string, unknown>)
+      : null
+    // `{panels:[…]}` 形态：每个对象内是 cast，且对象本身带 panel 序号
+    if (wrapper && Array.isArray(wrapper.panels)) {
+      for (const panelEntry of wrapper.panels) {
+        if (!panelEntry || typeof panelEntry !== 'object') continue
+        const cast = (panelEntry as Record<string, unknown>).cast
+        if (Array.isArray(cast)) pushList(cast)
+      }
+      continue
+    }
+    if (Array.isArray(chunk)) pushList(chunk)
+    else if (wrapper && Array.isArray(wrapper.cast)) pushList(wrapper.cast)
+    else if (wrapper) pushList([wrapper])
+  }
+  // 同一「资产::状态」只保留一条（模型偶尔重复声明）
+  const seen = new Set<string>()
+  return items.filter((item) => {
+    const key = `${item.asset}::${[...item.states].sort().join(',')}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** 判定过程中的丢弃原因（UI 用来说明「为什么这一条没绑上」，不落库）。 */
@@ -309,9 +287,14 @@ const MAX_STATES_PER_ASSET = 3
 /**
  * 校验 + 译码：模型输出的一条 cast 列表 → 可落库的绑定。
  *
- * 五道关：①编号必须在名册里；②evidence 必须在窗口文本里找得到；③状态编号必须命中（命不中的丢掉那一个状态）；
+ * 五道关：①编号必须在名册里（名册外直接丢弃，模型编造资产是最大误差源）；
+ * ②`requireEvidence` 打开时 evidence 必须在窗口文本里找得到；③状态编号必须命中（命不中的丢掉那一个状态）；
  * ④超过 3 个状态截断；⑤states 为空时先沿用上一镜同资产状态，再回落章节默认（`fallbackVariant`）。
  * 全部通过后按 `资产::状态` 去重。
+ *
+ * ⚠️ `requireEvidence` 默认 **true**（独立判定时代的严格口径，测试与旧调用依赖它）；
+ * 画面描述环节传 `false`：那里的模型照本镜原文写依据，抄错一句话就丢掉整条绑定得不偿失，
+ * 而名册编号本身已经是足够强的约束。
  */
 export function toCastBindings(options: {
   order: number
@@ -319,6 +302,8 @@ export function toCastBindings(options: {
   roster: CastRoster
   /** 该镜参与 evidence 校验的文本（本镜 + 上下文窗口，调用方拼）。 */
   windowText: string
+  /** 是否强制 evidence 命中窗口文本，默认 true；画面描述环节传 false。 */
+  requireEvidence?: boolean
   /** 上一镜该资产的绑定（状态延续来源）。 */
   prevBindings?: LongProjectStoryboardAssetBinding[]
   /** 章节默认状态（`defaultVariant` 的结果），状态判不出来时兜底。 */
@@ -326,6 +311,7 @@ export function toCastBindings(options: {
 }): CastBindingResult {
   const issues: CastBindingIssue[] = []
   const haystack = normalizeEvidence(options.windowText)
+  const requireEvidence = options.requireEvidence !== false
   const byIdentity = new Map<string, LongProjectStoryboardAssetBinding>()
   for (const item of options.cast) {
     const entry = options.roster.entries.find((candidate) => candidate.code.toLocaleLowerCase() === item.asset.trim().toLocaleLowerCase())
@@ -334,13 +320,15 @@ export function toCastBindings(options: {
       continue
     }
     const evidence = normalizeEvidence(item.evidence)
-    if (!evidence) {
-      issues.push({ order: options.order, code: item.asset, reason: 'empty-evidence' })
-      continue
-    }
-    if (!haystack.includes(evidence)) {
-      issues.push({ order: options.order, code: item.asset, reason: 'evidence-missing' })
-      continue
+    if (requireEvidence) {
+      if (!evidence) {
+        issues.push({ order: options.order, code: item.asset, reason: 'empty-evidence' })
+        continue
+      }
+      if (!haystack.includes(evidence)) {
+        issues.push({ order: options.order, code: item.asset, reason: 'evidence-missing' })
+        continue
+      }
     }
     let variants = item.states
       .map((stateCode) => entry.variants.find((candidate) => candidate.code.toLocaleLowerCase() === stateCode.trim().toLocaleLowerCase()))

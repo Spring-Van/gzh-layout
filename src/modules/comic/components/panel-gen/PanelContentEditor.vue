@@ -23,7 +23,7 @@
     </div>
 
     <!-- 底部本页信息：结构操作（合并 / 拆分 / 删除）统一收在左栏右键菜单；
-         资产绑定改由 AI 判定（不再靠扫正文），所以「判定本镜」入口就放在这一页里 -->
+         出场资产由画面推导同时产出（不再有单独的判定入口），这里只显示绑定数与明细入口 -->
     <div v-if="panel" class="shrink-0 border-t border-border-subtle p-3">
       <div class="rounded-xl border border-border-subtle bg-surface p-3 shadow-sm shadow-black/10">
         <div class="flex items-center justify-between gap-2">
@@ -39,18 +39,9 @@
             title="查看 / 替换本镜资产：打开全章名册，勾选补绑、切换视觉状态、移除绑错的资产（一次保存）"
             @click="emit('edit-assets')"
           >
-            已绑定 {{ castCount }} 项资产{{ castCount ? ' · 查看/替换' : '（画面推导前后都可判定）' }}
+            已绑定 {{ castCount }} 项资产{{ castCount ? ' · 查看/替换' : '（推导画面后自动带出）' }}
           </button>
-          <button
-            class="secondary-button h-7 shrink-0 px-2 text-[11px]"
-            data-panel-cast-single
-            :disabled="castBusy || opsLocked || castDisabled"
-            :title="castDisabled ? '本章还没有可用资产，先去「资产」页签提取' : '重判本镜绑定：拿本章资产名册再判一遍这一镜的资产与视觉状态（手工绑定保留）。默认绑定已按提取出处自动完成，这里用于觉得不准时重判'"
-            @click="emit('cast-single')"
-          >
-            <LoaderCircle v-if="castBusy" :size="12" class="animate-spin" />
-            {{ castBusy ? '判定中…' : '判定本镜资产' }}
-          </button>
+          <p class="shrink-0 text-[10px] text-text-muted">出场资产随画面推导生成</p>
         </div>
       </div>
     </div>
@@ -89,16 +80,10 @@ const props = defineProps<{
   opsLocked?: boolean
   /** 本镜已绑定资产条数（底部显示，点击打开「本镜资产」弹层改） */
   castCount?: number
-  /** 本镜正在判定出场资产 */
-  castBusy?: boolean
-  /** 本镜无法判定（本章没有可用资产名册 / 提取未确认） */
-  castDisabled?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'save-panel', payload: PanelEditPayload): void
-  /** 判定本镜出场资产（AI 判定面板，见 PanelCastGenerateModal） */
-  (e: 'cast-single'): void
   /** 打开「本镜资产」弹层：查看 / 补绑 / 换状态 / 移除（父级写库） */
   (e: 'edit-assets'): void
 }>()

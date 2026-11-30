@@ -3,37 +3,14 @@
   <div class="flex h-full min-h-0 flex-col overflow-hidden bg-app-bg text-text-primary">
     <!-- 顶部操作区：Teleport 到主页面 tab 行右侧容器（#storyboard-actions）
          动作组由内容阶段决定（页签行「分镜」下拉 / 右栏「分镜 | 绘画」共用同一状态）；资产常驻。
-         分镜阶段的绑定**不需要用户操作**：资产提取时每个状态已标好出处，落库后自动对位；
-         顶栏只留「批量推导画面」与可选的「重判绑定」（觉得默认绑定不准时才点）。 -->
+         出场资产**不需要单独判定**：画面描述推导时同一次调用就产出绑定（正文 + 出场资产区块）。 -->
     <Teleport v-if="actionsTarget" :to="actionsTarget">
-      <!-- 分镜阶段：「重判绑定」是工具、「推导画面」是主流程。默认绑定走出处对位，
-           这一组按钮存在感要低（secondary），别让人以为绑定必须手点一遍 -->
+      <!-- 分镜阶段只有「批量推导画面」一个主流程：绑定随推导一起产出，不再有独立的判定按钮 -->
       <template v-if="stage === 'storyboard'">
         <button
           class="secondary-button h-9 shrink-0 px-3 text-xs"
-          data-cast-batch
-          :disabled="!panels.length || castBusy || batchPromptBusy || !castRosterAssets.length"
-          :title="castBatchTitle"
-          @click="castModalVisible = true"
-        >
-          <LoaderCircle v-if="castBusy" :size="14" class="animate-spin" />
-          <Users v-else :size="14" />
-          批量绑定资产{{ castBusy ? ` ${castDone}/${castTotal}` : '' }}
-        </button>
-        <button
-          class="secondary-button h-9 shrink-0 px-3 text-xs"
-          :disabled="!panels.length || castBusy || batchPromptBusy"
-          title="清掉本章的 AI 判定结果，完全按资产出处重新绑定（手选的绑定不变）。跑「批量绑定资产」之后觉得判错了，用这个退回出处结论。"
-          @click="reapplyEvidenceBindings"
-        >
-          <RotateCcw :size="14" />
-          按出处重算
-        </button>
-        <button v-if="castBusy" class="secondary-button h-9 shrink-0 px-3 text-xs" @click="castRun.cancel()">取消</button>
-        <button
-          class="secondary-button h-9 shrink-0 px-3 text-xs"
-          :disabled="!panels.length || batchPromptBusy || castBusy"
-          :title="!panels.length ? '本章暂无分镜' : '依次推导缺失分镜的画面描述（一次一条，前后自动关联）'"
+          :disabled="!panels.length || batchPromptBusy"
+          :title="!panels.length ? '本章暂无分镜' : '依次推导全部画面的描述与出场资产（一次一条，前后自动关联）'"
           @click="promptModalVisible = true"
         >
           <LoaderCircle v-if="batchPromptBusy" :size="14" class="animate-spin" />
@@ -168,10 +145,7 @@
             :run-status="latestChapterRun?.status"
             :ops-locked="opsLocked"
             :cast-count="currentPanelCastCount"
-            :cast-busy="castBusy"
-            :cast-disabled="!castRosterAssets.length"
             @save-panel="savePanelEdit"
-            @cast-single="castSingleVisible = true"
             @edit-assets="openPanelAssets(currentIndex)"
           />
           <PanelPromptPanel
@@ -250,39 +224,6 @@
         </button>
       </div>
     </Transition>
-
-    <!-- 批量判定出场资产（panel-cast）：整章分批，只写绑定 -->
-    <PanelCastGenerateModal
-      v-model="castModalVisible"
-      :llm-models="llmModels"
-      :templates="castTemplates"
-      :default-model-id="config.castModelId"
-      :default-template-id="config.castTemplateId"
-      mode="batch"
-      :total-count="panels.length"
-      :unbound-count="castUnboundCount"
-      :only-unbound="castOnlyUnbound"
-      :busy="castBusy"
-      :build-prompt="buildBatchCastPromptPreview"
-      :create-template="createPanelPromptTemplate"
-      @update:only-unbound="castOnlyUnbound = $event"
-      @confirm="runBatchCast"
-    />
-
-    <!-- 单镜判定出场资产（右栏「分镜」底部「判定本镜资产」） -->
-    <PanelCastGenerateModal
-      v-model="castSingleVisible"
-      :llm-models="llmModels"
-      :templates="castTemplates"
-      :default-model-id="config.castModelId"
-      :default-template-id="config.castTemplateId"
-      mode="single"
-      :panel-order="currentPanel?.order ?? 0"
-      :busy="castBusy"
-      :build-prompt="buildSingleCastPromptPreview"
-      :create-template="createPanelPromptTemplate"
-      @confirm="runSingleCast"
-    />
 
     <!-- 本镜资产（全章名册）：反查这一镜有什么、补绑没绑过的、换状态、移除绑错的（本地预选 + 一次保存） -->
     <PanelAssetsModal
@@ -404,21 +345,21 @@
  * → 右列随「内容阶段」切换（分镜 = 编辑剧本那一行；绘画 = 画面描述 + 单镜操作）。
  * 内容阶段由主页面页签行的「分镜」下拉持有（默认分镜，可下拉切绘图），经 v-model 注入；
  * 右栏标题栏的「分镜 | 绘画」两个按钮与其共用同一状态，两处入口永远一致。
- * 顶部操作区 Teleport 到主页面 tab 行右侧（#storyboard-actions）：分镜阶段是「重判绑定（可选）+ 批量推导画面」
+ * 顶部操作区 Teleport 到主页面 tab 行右侧（#storyboard-actions）：分镜阶段是「批量推导画面」
  * （同步由剧本 watch 自动做，不给手动入口），绘画阶段是「绘图配置 + 批量生图 + 导出发布」。
  *
- * **绑定默认走出处对位**（`services/panelEvidenceService`）：资产提取时每个视觉状态已标好
- * 「出自哪一镜、原文哪一句」，确认落库后 `syncPanelsAutoBindings` 先按它查表 —— 零成本、状态确定、
- * 合并/拆分/删除后随文本自动重算，用户不需要点任何「绑定」按钮。
- * panel-cast（`services/panelCastService` + `composables/usePanelCastRun`）**降级为重判工具**：
- * 分镜大改之后、或觉得默认绑定不准时手动跑一次，结果记 `model` 来源压在上面（仍只写
- * `panel.assetBindings`，**绝不进 imagePrompt** —— 绑定信息混进画面描述会随生图正文一起发出去）。
+ * **绑定有两个来源，都只写 `panel.assetBindings`，绝不进 imagePrompt**：
+ * 1. 出处对位（`services/panelEvidenceService`）：资产提取时每个视觉状态已标好「出自哪一镜」，
+ *    确认落库后由 `syncPanelsAutoBindings` 查表，零成本、状态确定 —— 这是**没有画面描述时**的初始绑定；
+ * 2. **画面描述推导同时产出**（2026-11-30 起，`parsePanelPromptOutput`）：同一次调用先写 Markdown 正文，
+ *    再在末尾输出 `【出场资产】` JSON 区块；正文进 `artwork.imagePrompt`，区块解析成绑定并以
+ *    `model` 来源合并（手工绑定永远保留）。独立判定入口已下线，不再需要单独跑一次。
  * 镜头 / 景别 / 分格 / 台词归属这些**画面语言由画面描述环节生成**（落 `artwork.imagePrompt`），不回写剧本原文。
  * 画面描述按「依次推导」执行（滑动窗口携带前文），生图自动携带绑定资产参考图。
  */
 import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, toRaw, watch, type Ref } from 'vue'
 import { v4 as uuidv4 } from 'uuid'
-import { ArrowRight, Download, ListTree, LoaderCircle, RotateCcw, SlidersHorizontal, Sparkles, Undo2, Users } from 'lucide-vue-next'
+import { ArrowRight, Download, ListTree, LoaderCircle, SlidersHorizontal, Sparkles, Undo2 } from 'lucide-vue-next'
 import { useRouter } from 'vue-router'
 import { comicDb } from '@/api/comic'
 import { useToast } from '@comic/composables/useToast'
@@ -434,16 +375,15 @@ import {
   composeFinalPrompt,
   inferPanelPrompt,
   parseChapterPanelPrompts,
+  parsePanelPromptOutput,
   slotRefManifest,
   type PrevPanelContextEntry,
   type RuntimeRefManifest,
 } from '@comic/services/panelPromptService'
 import { buildPanelRefManifest, groupManifestByType } from '@comic/services/panelRefManifest'
-import { buildCastRoster, buildCastTargets, buildPanelCastPrompt, formatCastBindings, mergeCastBindings, type CastTargetPanel } from '@comic/services/panelCastService'
+import { buildCastRoster, mergeCastBindings, toCastBindings, type RawCastItem } from '@comic/services/panelCastService'
 import { defaultVariant } from '@comic/services/storyboardService'
-import { buildEvidenceRoster, findPanelsWithoutAssets, findPanelsWithoutScene } from '@comic/services/panelEvidenceService'
-import { resetModelBindings } from '@comic/services/assetExtractionConfirm'
-import { DEFAULT_CAST_BATCH_SIZE, usePanelCastRun, type PanelCastPatch, type PanelCastRunResult } from '@comic/composables/usePanelCastRun'
+import { buildEvidenceRoster } from '@comic/services/panelEvidenceService'
 import { resolveActiveGenSlot, slotAttachShared, slotUseAssetRefs } from '@comic/utils/genPromptSlots'
 import { auditPanelAssetBindings, bindingIdentityKey, buildAssetNameIndex, buildPanelBindingFixes, formatPanelBindingAuditIssues, reapplyVariantContinuation, syncPanelsAutoBindings, type PanelBindingFix } from '@comic/services/promptAssetService'
 import { auditPanelRefReadiness, formatPanelRefReadinessIssues } from '@comic/services/panelRefReadiness'
@@ -457,7 +397,6 @@ import PanelContentEditor, { type PanelEditPayload } from '@comic/components/pan
 import TabPanel from '@comic/components/common/TabPanel.vue'
 import PanelPromptPanel, { type PanelRefConfig, type TypedRefGroup } from '@comic/components/panel-gen/PanelPromptPanel.vue'
 import PanelPromptGenerateModal from '@comic/components/panel-gen/PanelPromptGenerateModal.vue'
-import PanelCastGenerateModal from '@comic/components/panel-gen/PanelCastGenerateModal.vue'
 import PanelImageAdjustModal from '@comic/components/panel-gen/PanelImageAdjustModal.vue'
 import StoryboardContextMenu, { type StoryboardMenuAction } from '@comic/components/StoryboardContextMenu.vue'
 import StoryboardMergeDialog from '@comic/components/StoryboardMergeDialog.vue'
@@ -470,7 +409,7 @@ import { resolveBatchConcurrency } from '@comic/utils/batchGenConcurrency'
 import { buildAdjustDescription, buildAdjustExtras, type PanelAdjustPayload } from '@comic/utils/panelImageAdjust'
 import { notifyGenWarning } from '@/shared/ui/genWarningNotice'
 import type { PanelListItem } from '@comic/components/panel-gen/PanelListSidebar.vue'
-import { LONG_CHAPTER_STAGE_ORDER, type ComicProject, type GenPromptSlot, type ImageGenConfig, type LongProjectAsset, type LongProjectNode, type LongProjectPanelArtwork, type LongProjectStoryboardAssetBinding, type LongProjectStoryboardPanel, type ModelConfig, type PromptTemplate, type TemplateType } from '@comic/types'
+import { LONG_CHAPTER_STAGE_ORDER, type ComicProject, type GenPromptSlot, type ImageGenConfig, type LongProjectAsset, type LongProjectNode, type LongProjectPanelArtwork, type LongProjectStoryboardAssetBinding, type LongProjectStoryboardPanel, type ModelConfig, type PromptTemplate } from '@comic/types'
 
 const props = defineProps<{
   projectId: string
@@ -527,10 +466,6 @@ interface PanelGenConfig {
   quality: string
   promptModelId?: string
   promptTemplateId?: string
-  /** 资产绑定判定用 LLM（独立于画面描述，避免两件事互抢记忆） */
-  castModelId?: string
-  /** 资产绑定判定模板（panel-cast） */
-  castTemplateId?: string
 }
 const config = reactive<PanelGenConfig>({
   imageModelId: '',
@@ -539,8 +474,6 @@ const config = reactive<PanelGenConfig>({
   quality: '',
   promptModelId: '',
   promptTemplateId: '',
-  castModelId: '',
-  castTemplateId: '',
 })
 
 /** 推导中的分镜（panelId 集合）。 */
@@ -721,11 +654,12 @@ const panelPromptTemplates = computed(() =>
 const chapterPanelPromptTemplates = computed(() =>
   props.templates.filter((template) => template.type === 'panel-prompt-chapter').sort((a, b) => a.sortOrder - b.sortOrder),
 )
-/** 分镜资产绑定判定模板（panel-cast）：同样没有内置文案，由用户自带。 */
-const castTemplates = computed(() =>
-  props.templates.filter((template) => template.type === 'panel-cast').sort((a, b) => a.sortOrder - b.sortOrder),
-)
-/** 本章参与判定的资产名册：章节引用优先（提取确认后写入），没有引用时退回全部已确认资产。 */
+/**
+ * 本章资产名册的来源：章节引用优先（提取确认后写入），没有引用时退回全部已确认资产。
+ *
+ * 画面描述推导与绑定解析共用这一份 —— 名册给模型看、又用来把模型回的编号译回 id，
+ * 两处必须同源，否则「提示词里列了、解析时找不到」。
+ */
 const castRosterAssets = computed(() => {
   const referenced = new Set(chapterAssetEntries.value.map((entry) => entry.assetId))
   const scoped = assets.value.filter((asset) => referenced.has(asset.id))
@@ -1340,9 +1274,12 @@ async function confirmPromptImport(content: string) {
       toast.error('没有解析出任何分镜描述')
       return
     }
-    await upsertArtworksBatch(parsed.entries.map((entry) => ({ panelId: entry.panelId, patch: { imagePrompt: entry.prompt, promptSource: 'manual' as const, promptStatus: 'done' as const } })))
-    // 导入的外部描述同样是绑定依据（与推导路径同一口径）
-    syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
+    // 导入的外部结果同样带出场资产区块 → 与内置推导走同一条落库路径（正文 + 绑定）
+    await upsertPromptResults(parsed.entries.map((entry) => ({ panelId: entry.panelId, body: entry.prompt, cast: entry.cast })), 'manual')
+    // 兜底：外部结果没带出场资产区块时，退回确定性名称扫描
+    if (parsed.entries.every((entry) => !entry.cast.length)) {
+      syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
+    }
   } catch (error) {
     toast.error(error instanceof Error ? error.message : '导入失败')
     return
@@ -1358,7 +1295,7 @@ async function confirmPromptImport(content: string) {
 // ========== 分镜结构操作（右键合并/拆分/复制/撤销） ==========
 
 /** 批量推导 / 批量生图进行中时锁定结构操作，避免并发写入。 */
-const opsLocked = computed(() => batchPromptBusy.value || batchGenBusy.value || castBusy.value)
+const opsLocked = computed(() => batchPromptBusy.value || batchGenBusy.value)
 
 const {
   panelMenu,
@@ -1467,7 +1404,7 @@ function resolveChapterTemplate(templateId?: string): PromptTemplate | null {
  * 一键新建画面描述模板：内容直接填入该类型的**推荐模板**，用户随后可在
  * 系统设置 → 提示词模板 里改；这样"模板"永远是用户自己的，而不是藏在代码里的内置文案。
  */
-async function createPanelPromptTemplate(type: TemplateType): Promise<PromptTemplate | null> {
+async function createPanelPromptTemplate(type: 'panel-prompt' | 'panel-prompt-chapter'): Promise<PromptTemplate | null> {
   const preset = RECOMMENDED_TEMPLATES[type]
   if (!preset) return null
   const now = Date.now()
@@ -1516,9 +1453,11 @@ function buildPromptForPanel(panel: LongProjectStoryboardPanel, index: number, t
     chapterOutline: chapterOutline.value,
     prevEntries: prevEntriesOf(index),
     targetImageModel: imageModelName.value,
-    // 资产名册：描述里必须写库里的规范名，否则生成完按名字绑定对不上（两个环节唯一的共享词汇）
-    assets: toRaw(assets.value),
-    glossaryPanels: panels.value.map(toRaw),
+    // 资产名册：描述里必须写库里的规范名，同时带本次调用专用短编号，
+    // 模型据此在 `【出场资产】` 区块里回答，程序再把编号译回 id。
+    // 🔴 必须与解析侧（`currentCastRoster`）用**同一份**资产列表：编号是按列表顺序现算的，
+    // 两边列表不同 → 同一个 `A3` 指的不是同一个资产，绑定就会静默错位。
+    assets: toRaw(castRosterAssets.value),
   })
 }
 
@@ -1530,7 +1469,8 @@ function buildChapterPromptFor(template: PromptTemplate | null): string {
     templateContent: template.content,
     panels: chapterPanels,
     targetImageModel: imageModelName.value,
-    assets: toRaw(assets.value),
+    // 与逐镜版同一份名册（也同一份解析名册），保证编号口径一致
+    assets: toRaw(castRosterAssets.value),
   })
 }
 
@@ -1574,7 +1514,11 @@ async function runBatchPrompts(options: { modelId: string; templateId: string; s
   generalRunPrompts(options)
 }
 
-/** 逐条发送：按分镜顺序依次执行，每镜一次 LLM 调用，前文滑动窗口自动关联。始终全部重新推导（覆盖已有描述）。 */
+/**
+ * 逐条发送：按分镜顺序依次执行，每镜一次 LLM 调用，前文滑动窗口自动关联。
+ * 始终全部重新推导（覆盖已有描述）。每镜的结果**当场**拆成正文 + 出场资产并落库，
+ * 失败只影响该镜，不影响已完成的镜。
+ */
 async function generalRunPrompts(options: { modelId: string; templateId: string }) {
   const model = llmModels.value.find((item) => item.id === options.modelId)
   const template = resolvePanelTemplate(options.templateId)
@@ -1594,21 +1538,35 @@ async function generalRunPrompts(options: { modelId: string; templateId: string 
   saveConfig()
   targets.forEach(({ panel }) => promptBusyIds.add(panel.id))
   let failed = 0
-  for (const { panel, index } of targets) {
-    try {
-      await upsertArtwork(panel.id, { promptStatus: 'running' })
-      const prompt = buildPromptForPanel(panel, index, template)
-      const result = await inferPanelPrompt({ model: toRaw(model), prompt })
-      await upsertArtwork(panel.id, { imagePrompt: result, promptSource: 'inferred', promptStatus: 'done' })
-    } catch (error) {
-      failed += 1
-      console.error(`[分镜推导] 分镜${panel.order} 失败:`, error)
-      await upsertArtwork(panel.id, { promptStatus: 'failed' })
-    } finally {
-      promptBusyIds.delete(panel.id)
+  let dropped = 0
+  // 模型没按协议输出出场资产区块的镜：留到最后用确定性名称扫描兜底绑定
+  const missingCastPanels: string[] = []
+  try {
+    for (const { panel, index } of targets) {
+      try {
+        await upsertArtwork(panel.id, { promptStatus: 'running' })
+        const prompt = buildPromptForPanel(panel, index, template)
+        const raw = await inferPanelPrompt({ model: toRaw(model), prompt })
+        const output = parsePanelPromptOutput(raw)
+        const stats = await upsertPromptResults([{ panelId: panel.id, body: output.body, cast: output.cast }])
+        dropped += stats.dropped
+        if (!output.hasCastBlock) missingCastPanels.push(panel.id)
+      } catch (error) {
+        failed += 1
+        console.error(`[分镜推导] 分镜${panel.order} 失败:`, error)
+        await upsertArtwork(panel.id, { promptStatus: 'failed' })
+      } finally {
+        promptBusyIds.delete(panel.id)
+      }
     }
+    // 兜底：只要有镜没按协议给区块，就整章再跑一遍确定性名称扫描（以 model 绑定优先，
+    // 扫描只会补出「区块没提到、但描述里写了名字」的资产；给了区块的镜不必再扫，
+    // 但扫描是整章口径 —— 这点额外绑定是可接受代价，总好过那些镜完全没有参考图）。
+    if (missingCastPanels.length) syncBindingsAfterPromptWrite(new Map())
+  } finally {
+    batchPromptBusy.value = false
   }
-  batchPromptBusy.value = false
+  if (dropped) toast.warning(`有 ${dropped} 条出场资产编号不在本章名册，已丢弃（核对提示词里的名册或重新确认资产）`)
   toast[failed ? 'warning' : 'success'](`推导完成：成功 ${targets.length - failed}，失败 ${failed}`)
 }
 
@@ -1640,16 +1598,20 @@ async function runChapterPrompts(options: { modelId: string; templateId: string 
     const prompt = buildChapterPromptFor(template)
     const raw = await inferPanelPrompt({ model: toRaw(model), prompt })
     const parsed = parseChapterPanelPrompts(raw, panels.value.map((panel) => ({ id: panel.id, order: panel.order })))
-    await upsertArtworksBatch([
-      ...parsed.entries.map((entry) => ({ panelId: entry.panelId, patch: { imagePrompt: entry.prompt, promptSource: 'inferred' as const, promptStatus: 'done' as const } })),
-      // 未对上的镜按失败标记（保留已有描述不动）
-      ...parsed.missingOrders
-        .map((order) => panels.value.find((item) => item.order === order)?.id)
-        .filter((id): id is string => Boolean(id))
-        .map((panelId) => ({ panelId, patch: { promptStatus: 'failed' as const } })),
-    ])
-    // 描述写完立刻回填绑定：描述里提到的资产才是真实出场，否则它们不进参考图清单
-    syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
+    // 正文与出场资产一次落库（正文进 imagePrompt，绑定进 panel.assetBindings）
+    const stats = await upsertPromptResults(parsed.entries.map((entry) => ({ panelId: entry.panelId, body: entry.prompt, cast: entry.cast })))
+    // 未对上的镜按失败标记（保留已有描述与绑定不动）
+    const missingPanelIds = parsed.missingOrders
+      .map((order) => panels.value.find((item) => item.order === order)?.id)
+      .filter((id): id is string => Boolean(id))
+    if (missingPanelIds.length) {
+      await upsertArtworksBatch(missingPanelIds.map((panelId) => ({ panelId, patch: { promptStatus: 'failed' as const } })))
+    }
+    // 兜底：整章都没有出场资产区块时，退回确定性名称扫描（有区块就以区块为准）
+    if (parsed.entries.length && parsed.entries.every((entry) => !entry.cast.length)) {
+      syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
+    }
+    if (stats.dropped) toast.warning(`有 ${stats.dropped} 条出场资产编号不在本章名册，已丢弃（核对提示词里的名册或重新确认资产）`)
     const ok = parsed.entries.length
     if (parsed.mode === 'sequential' && ok) {
       toast.info('模型未输出分镜标记，已按顺序对位，请逐镜核对')
@@ -1680,10 +1642,12 @@ async function runSinglePrompt(options: { modelId: string; templateId: string; p
     await upsertArtwork(panel.id, { promptStatus: 'running' })
     const prompt =
       options.prompt?.trim() || buildPromptForPanel(panel, currentIndex.value, resolvePanelTemplate(options.templateId))
-    const result = await inferPanelPrompt({ model: toRaw(model), prompt })
-    await upsertArtwork(panel.id, { imagePrompt: result, promptSource: 'inferred', promptStatus: 'done' })
-    // 描述写完立刻回填绑定（与整章推导同一口径）
-    syncBindingsAfterPromptWrite(new Map([[panel.id, result]]))
+    const raw = await inferPanelPrompt({ model: toRaw(model), prompt })
+    const output = parsePanelPromptOutput(raw)
+    const stats = await upsertPromptResults([{ panelId: panel.id, body: output.body, cast: output.cast }])
+    // 兜底：这一镜没按协议给区块时，退回名称扫描（给了区块就以区块为准）
+    if (!output.hasCastBlock) syncBindingsAfterPromptWrite(new Map([[panel.id, output.body]]))
+    if (stats.dropped) toast.warning(`有 ${stats.dropped} 条出场资产编号不在本章名册，已丢弃`)
     toast.success('画面描述已生成')
   } catch (error) {
     console.error('[分镜推导] 单镜失败:', error)
@@ -1754,206 +1718,104 @@ function syncBindingsAfterPromptWrite(promptOverrides: Map<string, string>) {
   })
 }
 
-// ========== 分镜资产绑定判定（panel-cast） ==========
+// ========== 画面推导产出的出场资产 → 分镜绑定（2026-11-30） ==========
 //
-// 流水线顺序：资产提取 → **判定绑定**（这里）→ 推导画面。绑定不再是「画面描述里出现了什么名字」的
-// 副产品，而是独立一次判定：拿本章名册问模型「这一镜画面里到底有谁、各是哪个状态」。
-// 判定只写 `panel.assetBindings`（`matchSource: 'model'`），**不碰 imagePrompt**，因此不可能漏进生图正文。
+// 独立的「批量绑定资产／判定本镜资产」已下线：出场资产由画面描述推导**同一次调用**产出
+// （Markdown 正文 + 末尾 `【出场资产】` JSON 区块），这里负责把区块译成绑定。
+//
+// 为什么仍然分成两条写入路径：正文进 `artwork.imagePrompt`（会原样发给生图模型），
+// 绑定进 `panel.assetBindings`。区块在解析层就已剥离（`parsePanelPromptOutput`），
+// 因此 JSON 永远不会混进生图正文。
 
-const castModalVisible = ref(false)
-const castSingleVisible = ref(false)
+/** 本镜已绑定条数（底部提示；绑定明细在中栏「资产」页签改）。 */
+const currentPanelCastCount = computed(() => currentPanel.value?.assetBindings?.length ?? 0)
 
 /** 名册每次执行现算：资产刚改过、刚提取完都能立刻生效。 */
 function currentCastRoster() {
   return buildCastRoster(castRosterAssets.value)
 }
 
-/** 一批判定结果落库：与**库里最新**绑定合并，只替换 `matchSource: 'model'`（手工绑定保留）。 */
-function applyCastPatches(patches: PanelCastPatch[]) {
-  const run = currentRun.value
-  if (!run || !patches.length) return Promise.resolve()
-  const byPanelId = new Map(patches.map((patch) => [patch.panelId, patch.cast]))
-  return props.mutateLongProjectData((data) => {
-    data.storyboardRuns = (data.storyboardRuns ?? []).map((item) => {
-      if (item.id !== run.id) return item
-      return {
-        ...item,
-        panels: item.panels.map((panel) => {
-          const cast = byPanelId.get(panel.id)
-          if (!cast) return panel
-          return { ...panel, assetBindings: mergeCastBindings(panel.assetBindings ?? [], cast) }
-        }),
-        updatedAt: Date.now(),
-      }
-    })
-  })
-}
-
-/** 批量判定：是否只补「一个资产都没绑上」的镜（提取出处漏镜时的兜底，默认补全章）。 */
-const castOnlyUnbound = ref(false)
-/** 一个资产都没绑上的分镜数（决定补漏开关是否显示）。 */
-const castUnboundCount = computed(() => findPanelsWithoutAssets(panels.value).length)
-
 /**
- * 按出处重算本章绑定：清掉 AI 判定层（`model`）后，完全按资产出处重建。
+ * 一次落库写入「画面正文 + 出场资产绑定」。
  *
- * 判定的优先级高于出处是刻意的（它就是「觉得默认对位不准时重判一次」的工具），
- * 所以想退回出处结论必须**显式**清掉判定 —— 否则只能去重新确认一次本章资产，
- * 而那会连资产一起重建，代价大得多。手选绑定（`manual`）不动。
+ * 合在一次 mutate 里：长篇每次落库都是整库读改写，拆两次会成倍拖慢批量推导。
+ * 绑定按顺序计算（`orderedPanels` 逐步带入上一镜结果），状态延续不会因为批量而失效；
+ * 合并只替换 `model` 来源，手工绑定永远保留（见 `mergeCastBindings`）。
+ *
+ * 返回值给调用方做提示用：`dropped` 是「模型写了名册外编号」被丢弃的条数 ——
+ * 这类丢弃必须让用户看见，否则表现为「明明写了这个角色却没绑上」。
  */
-async function reapplyEvidenceBindings() {
+async function upsertPromptResults(
+  results: Array<{ panelId: string; body: string; cast: RawCastItem[] }>,
+  /** 描述来源：内置推导 = inferred；外部 AI 导入 = manual。 */
+  source: 'inferred' | 'manual' = 'inferred',
+): Promise<{ bound: number; dropped: number }> {
+  const stats = { bound: 0, dropped: 0 }
   const chapter = currentChapter.value
-  if (!chapter) return
-  let cleared = 0
-  let total = 0
-  let sceneEmpty: number[] = []
+  const run = currentRun.value
+  if (!chapter || !run || !results.length) return stats
+  const byPanelId = new Map(results.map((item) => [item.panelId, item]))
+  const roster = currentCastRoster()
   await props.mutateLongProjectData((data) => {
-    const run = (data.storyboardRuns ?? []).find((item) => item.chapterId === chapter.id)
-    if (!run) return
-    cleared = run.panels.reduce(
-      (sum, panel) => sum + (panel.assetBindings ?? []).filter((binding) => binding.matchSource === 'model').length,
-      0,
-    )
-    total = run.panels.length
-    const nextPanels = syncPanelsAutoBindings(
-      resetModelBindings(run.panels),
-      buildAssetNameIndex(data.assets ?? []),
-      (asset) => defaultVariant(asset, chapter.id, chapterOrders.value),
-      { evidenceRoster: buildEvidenceRoster(data.assets ?? [], chapter.id) },
-    )
-    // 场景只绑出处写到的分镜，缺口必须报出来，否则用户只会觉得「场景怎么没了」
-    sceneEmpty = findPanelsWithoutScene(nextPanels, data.assets ?? [])
-    data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
-      item.id === run.id ? { ...item, panels: nextPanels, updatedAt: Date.now() } : item)
+    data.panelArtworks ??= []
+    const now = Date.now()
+    // 走库里最新一版分镜：推导期间可能有合并/拆分，内存里的 panels 可能已过期
+    const targetRun = (data.storyboardRuns ?? []).find((item) => item.id === run.id)
+    const orderedPanels = [...(targetRun?.panels ?? [])].sort((left, right) => left.order - right.order)
+    const droppedCodes: string[] = []
+
+    for (const panel of orderedPanels) {
+      const result = byPanelId.get(panel.id)
+      if (!result) continue
+
+      // 1) 正文：与历史路径同口径（第 1 条候选与 imagePrompt 互为镜像）
+      const artworkIndex = data.panelArtworks.findIndex((item) => item.panelId === panel.id)
+      const patch: Partial<LongProjectPanelArtwork> = {
+        imagePrompt: result.body,
+        promptSource: source,
+        promptStatus: 'done',
+      }
+      if (artworkIndex >= 0) {
+        data.panelArtworks[artworkIndex] = { ...data.panelArtworks[artworkIndex], ...patch, updatedAt: now }
+      } else {
+        data.panelArtworks.push({
+          panelId: panel.id,
+          chapterId: chapter.id,
+          promptStatus: 'none',
+          genStatus: 'none',
+          ...patch,
+          updatedAt: now,
+        })
+      }
+
+      // 2) 出场资产 → 绑定（模型没输出区块时不动已有绑定）
+      if (!result.cast.length || !roster.entries.length) continue
+      const index = orderedPanels.findIndex((item) => item.id === panel.id)
+      // 上一镜的绑定在循环里已被本次结果更新 → 状态延续与逐镜推导口径一致
+      const prevBindings = index > 0 ? (orderedPanels[index - 1]?.assetBindings ?? []) : []
+      const outcome = toCastBindings({
+        order: panel.order,
+        cast: result.cast,
+        roster,
+        windowText: panel.content,
+        // 画面描述环节不强制 evidence 逐字命中：名册编号已是足够强的约束，
+        // 抄错一句话就丢掉整条绑定反而更糟（详见 panelCastService 的说明）
+        requireEvidence: false,
+        prevBindings,
+        fallbackVariant: (asset) => defaultVariant(asset, chapterId.value, chapterOrders.value),
+      })
+      if (outcome.issues.length) droppedCodes.push(...outcome.issues.map((issue) => `分镜${issue.order} ${issue.code}`))
+      if (!outcome.bindings.length) continue
+      panel.assetBindings = mergeCastBindings(panel.assetBindings ?? [], outcome.bindings)
+      stats.bound += outcome.bindings.length
+    }
+
+    stats.dropped = droppedCodes.length
+    if (droppedCodes.length) {
+      console.warn('[画面推导] 部分出场资产编号不在本章名册，已丢弃:', droppedCodes.slice(0, 20))
+    }
   })
-  toast.success(`已按出处重算 ${total} 镜绑定${cleared ? `（清掉 ${cleared} 条 AI 判定）` : ''}`)
-  if (sceneEmpty.length) {
-    const head = sceneEmpty.slice(0, 12).join('、')
-    toast.warning(`有 ${sceneEmpty.length} 个分镜没有场景参考图（第 ${head}${sceneEmpty.length > 12 ? '…' : ''} 镜）：场景出处没写到的分镜不会自动补，补出处再重算，或对这几镜跑「重判绑定」`)
-  }
-}
-
-const castRun = usePanelCastRun({
-  resolveRoster: () => currentCastRoster(),
-  resolveFallbackVariant: (asset) => defaultVariant(asset, chapterId.value, chapterOrders.value),
-  applyCast: applyCastPatches,
-})
-const { busy: castBusy, done: castDone, total: castTotal } = castRun
-
-const castBatchTitle = computed(() => {
-  if (!panels.value.length) return '本章暂无分镜'
-  if (!castRosterAssets.value.length) return '本章还没有可用资产，先去「资产」页签提取'
-  return `重判全章绑定：拿本章资产名册再判一遍每一镜的资产与视觉状态（每 ${DEFAULT_CAST_BATCH_SIZE} 镜一批，只写绑定、不改画面描述；手工绑定保留）。`
-    + '默认绑定已经按资产提取时记下的「出处」自动完成，这里用于分镜大改之后、或觉得默认绑定不准时重判。'
-})
-
-/** 本镜已绑定条数（底部提示；绑定明细在中栏「资产」页签改）。 */
-const currentPanelCastCount = computed(() => currentPanel.value?.assetBindings?.length ?? 0)
-
-/** 判定模板解析（panel-cast）：没建过就返回 null，由弹窗提示新建。 */
-function resolveCastTemplate(templateId?: string): PromptTemplate | null {
-  if (!templateId) return null
-  return castTemplates.value.find((item) => item.id === templateId) ?? null
-}
-
-function buildCastPromptFor(template: PromptTemplate | null, targets: CastTargetPanel[], prevBindings?: LongProjectStoryboardAssetBinding[]) {
-  if (!template || !targets.length) return ''
-  return buildPanelCastPrompt({
-    templateContent: template.content,
-    roster: currentCastRoster(),
-    targets,
-    prevCastText: prevBindings?.length ? formatCastBindings(prevBindings) : undefined,
-    analysisText: chapterOutline.value,
-  })
-}
-
-/** 批量预览：首批（与执行时第一批完全同源，含「只补空镜」筛选）。 */
-function buildBatchCastPromptPreview(template: PromptTemplate | null): string {
-  const ordered = [...panels.value].sort((left, right) => left.order - right.order)
-  const targets = buildCastTargets(ordered)
-  const boundOrders = new Set(
-    ordered
-      .filter((panel) => (panel.assetBindings ?? []).some((binding) => binding.assetId || binding.assetName))
-      .map((panel) => panel.order),
-  )
-  const scoped = castOnlyUnbound.value
-    ? targets.filter((target) => !boundOrders.has(target.panel.order))
-    : targets
-  return buildCastPromptFor(template, scoped.slice(0, DEFAULT_CAST_BATCH_SIZE))
-}
-
-/** 单镜预览：上下文按全章切（只挑出当前这一镜）。 */
-function buildSingleCastPromptPreview(template: PromptTemplate | null): string {
-  const panel = currentPanel.value
-  if (!panel) return ''
-  const ordered = [...panels.value].sort((left, right) => left.order - right.order)
-  const target = buildCastTargets(ordered).find((item) => item.panel.id === panel.id)
-  return target ? buildCastPromptFor(template, [target]) : ''
-}
-
-function reportCastResult(result: PanelCastRunResult) {
-  const scope = result.total === 1 ? '本镜' : '全章'
-  const dropped = result.issues.length
-  const message = `${scope}判定完成：成功 ${result.done} 镜，未判定 ${result.failed} 镜${dropped ? `，丢弃 ${dropped} 条（名册外／证据对不上）` : ''}`
-  if (!result.done) toast.error(message)
-  else if (result.failed || dropped) toast.warning(message)
-  else toast.success(message)
-}
-
-/** 批量判定：整章分批（每批 15 镜），跨批保留上一镜的状态延续。`onlyUnbound` = 只补没有资产的镜。 */
-async function runBatchCast(options: { modelId: string; templateId: string; onlyUnbound?: boolean }) {
-  const model = llmModels.value.find((item) => item.id === options.modelId)
-  const template = resolveCastTemplate(options.templateId)
-  if (!model || !template) {
-    toast.warning('请先选择一个「分镜资产绑定」模板')
-    return
-  }
-  if (!castRosterAssets.value.length) {
-    toast.warning('本章还没有可用资产，先去「资产」页签提取')
-    return
-  }
-  const targets = panels.value.length
-  if (!targets) {
-    toast.warning('本章暂无分镜')
-    return
-  }
-  castModalVisible.value = false
-  config.castModelId = options.modelId
-  config.castTemplateId = options.templateId
-  saveConfig()
-  const result = await castRun.run({
-    model: toRaw(model),
-    templateContent: template.content,
-    panels: panels.value,
-    analysisText: chapterOutline.value,
-    onlyUnbound: options.onlyUnbound === true && castUnboundCount.value > 0,
-  })
-  reportCastResult(result)
-}
-
-/** 单镜判定：弹窗里的 prompt 可改（单镜唯一允许手改的路径）。 */
-async function runSingleCast(options: { modelId: string; templateId: string; prompt?: string }) {
-  const panel = currentPanel.value
-  const model = llmModels.value.find((item) => item.id === options.modelId)
-  const template = resolveCastTemplate(options.templateId)
-  if (!panel || !model || !template) return
-  if (!castRosterAssets.value.length) {
-    toast.warning('本章还没有可用资产，先去「资产」页签提取')
-    return
-  }
-  castSingleVisible.value = false
-  config.castModelId = options.modelId
-  config.castTemplateId = options.templateId
-  saveConfig()
-  const result = await castRun.run({
-    model: toRaw(model),
-    templateContent: template.content,
-    panels: panels.value,
-    analysisText: chapterOutline.value,
-    panelId: panel.id,
-    promptOverride: options.prompt,
-  })
-  reportCastResult(result)
+  return stats
 }
 
 /**

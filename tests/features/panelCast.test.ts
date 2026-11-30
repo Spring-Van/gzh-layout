@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildCastRoster,
-  buildPanelCastPrompt,
   formatCastBindings,
   formatCastTargets,
   mergeCastBindings,
   normalizeEvidence,
-  parsePanelCastResponse,
+  parseRawCastItems,
   toCastBindings,
 } from '../../src/modules/comic/services/panelCastService';
-import { RECOMMENDED_TEMPLATES, outputFormatSpec, renderPromptTemplate } from '../../src/modules/comic/services/promptTemplateRegistry';
+import {
+  parsePanelPromptOutput,
+  splitCastBlock,
+} from '../../src/modules/comic/services/panelPromptService';
 import type { LongProjectAsset, LongProjectStoryboardAssetBinding } from '../../src/modules/comic/types';
 
 /**
- * panel-cast：判定「这一镜画面里出现了谁、各是哪个状态」。
- * 这里锁四件事：编号名册、纯 JSON 返回的解析、四道校验关、并库时不抹掉人工绑定。
+ * 出场资产名册与绑定译码。
+ *
+ * 2026-11-30 起没有独立的「判定」环节：出场资产由画面描述推导同一次调用产出
+ * （Markdown 正文 + `【出场资产】` JSON 区块），所以这里锁四件事：
+ * 编号名册、区块切分（正文不含 JSON）、五道校验关、并库时不抹掉人工绑定。
  */
 
 function makeAsset(overrides: Partial<LongProjectAsset> & Pick<LongProjectAsset, 'id' | 'name' | 'type'>): LongProjectAsset {
@@ -69,85 +74,72 @@ describe('panelCast · 名册', () => {
   });
 });
 
-describe('panelCast · 拼提示词', () => {
+describe('panelCast · 判定上下文格式（手工改绑仍用）', () => {
   it('目标分镜包含本镜原文与上下文行', () => {
     const text = formatCastTargets([
       { panel: { id: 'p1', order: 3, content: '她把外套甩在椅背上。' }, before: ['门开了。'], after: ['「你来了。」'] },
     ]);
     expect(text).toBe('## 分镜 3\n本镜：她把外套甩在椅背上。\n上文：门开了。\n下文：「你来了。」');
   });
-
-  it('四个变量都被替换，未注册占位符被清掉', () => {
-    const prompt = buildPanelCastPrompt({
-      templateContent: RECOMMENDED_TEMPLATES['panel-cast']!.content,
-      roster,
-      targets: [{ panel: { id: 'p1', order: 1, content: '林小雨站在教室门口。' } }],
-      prevCastText: '',
-      analysisText: '## 章节概述\n她在黄昏回到教室。',
-    });
-    expect(prompt).toContain('A1 林小雨（人物）');
-    expect(prompt).toContain('## 分镜 1\n本镜：林小雨站在教室门口。');
-    expect(prompt).toContain('（本章第一镜，无前情绑定）');
-    expect(prompt).toContain('她在黄昏回到教室。');
-    expect(prompt).not.toContain('{{');
-  });
-
-  it('推荐模板带 JSON 返回格式段，纯 JSON 数组、不分段、不写画面描述', () => {
-    const content = RECOMMENDED_TEMPLATES['panel-cast']!.content;
-    expect(content).toContain('【返回格式】');
-    expect(content).toContain('"panel":3');
-    expect(content).toContain('evidence');
-    expect(content).not.toContain('## 分镜 3');
-    expect(outputFormatSpec('panel-cast')).toContain('一个 JSON 数组');
-    expect(outputFormatSpec('panel-cast')).not.toContain('## 分镜 3');
-  });
 });
 
-describe('panelCast · 解析', () => {
-  it('整段 JSON 数组按 panel 对位（含 ```json 围栏与前后废话）', () => {
-    const result = parsePanelCastResponse([
-      '好的，判定结果如下：',
+describe('panelCast · 出场资产区块', () => {
+  it('正文与区块被切开，正文里不残留 JSON', () => {
+    const raw = [
+      '漫画版面：2 格 · 上下双格。',
+      '第1格：',
+      '画面内容：林小雨站在教室门口。',
+      '',
+      '【出场资产】',
       '```json',
-      '[{"panel":3,"cast":[{"asset":"A1","states":["A1-2"],"evidence":"露出里面那身黑甲"}]},',
-      ' {"panel":4,"cast":[]}]',
+      '[{"asset":"A1","states":["A1-1"]},{"asset":"S1","states":["S1-1"]}]',
       '```',
-    ].join('\n'));
-    expect(result.mode).toBe('json');
-    expect(result.missingOrders).toEqual([]);
-    expect(result.entries).toEqual([
-      { order: 3, cast: [{ asset: 'A1', states: ['A1-2'], evidence: '露出里面那身黑甲' }] },
-      { order: 4, cast: [] },
+    ].join('\n');
+    const output = parsePanelPromptOutput(raw);
+    expect(output.hasCastBlock).toBe(true);
+    expect(output.body).toContain('漫画版面：2 格');
+    expect(output.body).not.toContain('出场资产');
+    expect(output.body).not.toContain('```');
+    expect(output.cast).toEqual([
+      { asset: 'A1', states: ['A1-1'], evidence: '' },
+      { asset: 'S1', states: ['S1-1'], evidence: '' },
     ]);
   });
 
-  it('包一层 { panels: [...] } 也收', () => {
-    const result = parsePanelCastResponse('{"panels":[{"panel":7,"cast":[{"asset":"S1","states":[],"evidence":"黄昏的教室"}]}]}');
-    expect(result.mode).toBe('json');
-    expect(result.entries[0].order).toBe(7);
-    expect(result.entries[0].cast[0].asset).toBe('S1');
+  it('没有区块时整段都是正文，不抛异常', () => {
+    const output = parsePanelPromptOutput('漫画版面：1 格 · 整页单格。');
+    expect(output.hasCastBlock).toBe(false);
+    expect(output.cast).toEqual([]);
+    expect(output.body).toBe('漫画版面：1 格 · 整页单格。');
+    expect(splitCastBlock('').body).toBe('');
   });
 
-  it('多个并列对象（模型没用数组）也能合并，同镜以先出现为准', () => {
-    const result = parsePanelCastResponse([
-      '{"panel":2,"cast":[{"asset":"A2","states":[],"evidence":"门开了"}]}',
-      '{"panel":3,"cast":[]}',
-      '{"panel":2,"cast":[]}',
-    ].join('\n'));
-    expect(result.entries.map((entry) => entry.order)).toEqual([2, 3]);
-    expect(result.entries[0].cast).toHaveLength(1);
+  it('兼容 ## 出场资产 / 出场资产： 等写法', () => {
+    const marked = parsePanelPromptOutput('正文\n\n## 出场资产\n[{"asset":"A1","states":[]}]');
+    expect(marked.hasCastBlock).toBe(true);
+    expect(marked.body).toBe('正文');
+    expect(marked.cast[0].asset).toBe('A1');
+    const colon = parsePanelPromptOutput('正文\n出场资产：[{"asset":"P1","states":["P1-1"]}]');
+    expect(colon.hasCastBlock).toBe(true);
+    expect(colon.cast[0].asset).toBe('P1');
   });
 
-  it('传 expectedOrders 时算出漏掉的镜', () => {
-    const result = parsePanelCastResponse('[{"panel":2,"cast":[]}]', [1, 2, 3]);
-    expect(result.entries.map((entry) => entry.order)).toEqual([2]);
-    expect(result.missingOrders).toEqual([1, 3]);
+  it('模型把 states 写成字符串、asset 写成 code 也能收', () => {
+    expect(parseRawCastItems('[{"code":"A1","state":"A1-2","evidence":"黑甲"}]')).toEqual([
+      { asset: 'A1', states: ['A1-2'], evidence: '黑甲' },
+    ]);
+    expect(parseRawCastItems('{"panels":[{"panel":7,"cast":[{"asset":"S1","states":[]}]}]}')).toEqual([
+      { asset: 'S1', states: [], evidence: '' },
+    ]);
   });
 
-  it('完全不是 JSON 时返回 none，不抛异常', () => {
-    const result = parsePanelCastResponse('我觉得这一镜里有林小雨。', [5]);
-    expect(result.mode).toBe('none');
-    expect(result.missingOrders).toEqual([5]);
-    expect(parsePanelCastResponse('').entries).toEqual([]);
+  it('同一「资产::状态」重复声明只保留一条', () => {
+    expect(parseRawCastItems('[{"asset":"A1","states":["A1-1"]},{"asset":"A1","states":["A1-1"]}]')).toHaveLength(1);
+  });
+
+  it('完全不是 JSON 时返回空数组，不抛异常', () => {
+    expect(parseRawCastItems('我觉得这一镜里有林小雨。')).toEqual([]);
+    expect(parseRawCastItems('')).toEqual([]);
   });
 });
 
@@ -174,6 +166,18 @@ describe('panelCast · 校验与译码', () => {
     });
     expect(bindings).toEqual([]);
     expect(issues[0].reason).toBe('evidence-missing');
+  });
+
+  it('requireEvidence: false 时按编号落地，不再因依据抄错丢绑定', () => {
+    const { bindings } = toCastBindings({
+      order: 3,
+      cast: [{ asset: 'A1', states: ['A1-2'], evidence: '抄错的一句' }],
+      roster,
+      windowText,
+      requireEvidence: false,
+    });
+    expect(bindings).toHaveLength(1);
+    expect(bindings[0].visualVersionId).toBe('v-armor');
   });
 
   it('evidence 标点/引号/空白差异不算不一致', () => {
@@ -277,16 +281,5 @@ describe('panelCast · 并库', () => {
       { assetId: 'a', assetName: '林小雨', visualVersionId: 'v', visualVersionName: '便装', matchSource: 'model' },
       { assetId: 'b', assetName: '教室', matchSource: 'model' },
     ])).toBe('林小雨（便装）、教室');
-  });
-});
-
-describe('panelCast · 模板变量契约', () => {
-  it('模板占位符与注册变量一一对应', () => {
-    const content = RECOMMENDED_TEMPLATES['panel-cast']!.content;
-    for (const name of ['本章资产', '待判定分镜', '前情绑定', '原文分析']) {
-      expect(content).toContain(`{{${name}}}`);
-    }
-    const rendered = renderPromptTemplate({ type: 'panel-cast', content: '{{未注册变量}}', values: {} });
-    expect(rendered).toBe('');
   });
 });
