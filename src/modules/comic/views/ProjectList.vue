@@ -217,6 +217,7 @@ import type { ComicProject, ComicProjectType } from "@comic/types";
 import ConfirmDialog from "@comic/components/ConfirmDialog.vue";
 import CreateProjectDialog from "@comic/components/CreateProjectDialog.vue";
 import { useToast } from "@comic/composables/useToast";
+import { describeIpcError } from "@comic/utils/ipcError";
 
 const router = useRouter();
 const projectStore = useProjectStore();
@@ -281,7 +282,9 @@ const handleCreateProject = async (payload: { name: string; projectType: ComicPr
     await router.push(getProjectPath(project));
   } catch (error) {
     console.error("创建漫画项目失败", error);
-    toast.error("项目创建失败，请重试");
+    toast.error(describeIpcError(error, "项目创建失败"));
+    // 主进程已回滚内存，这里重拉一次让列表回到真实状态
+    await loadProjects();
   } finally {
     isCreating.value = false;
   }
@@ -294,10 +297,19 @@ const handleDeleteClick = (project: ComicProject) => {
 
 const confirmDelete = async () => {
   if (!deletingProject.value) return;
-  await projectStore.deleteProject(deletingProject.value.id);
-  showDeleteDialog.value = false;
-  deletingProject.value = null;
-  await loadProjects();
+  const target = deletingProject.value;
+  try {
+    await projectStore.deleteProject(target.id);
+    showDeleteDialog.value = false;
+    deletingProject.value = null;
+    await loadProjects();
+  } catch (error) {
+    // 写盘失败（磁盘被安全软件拦截 / 文件被占用 / 磁盘满）时项目仍在，必须告诉用户原因，
+    // 否则表现成「点确认没反应、项目删不掉」。
+    console.error("删除项目失败", error);
+    toast.error(describeIpcError(error, "删除项目失败"));
+    await loadProjects();
+  }
 };
 
 onMounted(() => {

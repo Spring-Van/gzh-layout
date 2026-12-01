@@ -43,7 +43,8 @@ export interface TemplateTypeMeta {
 
 /**
  * 顺序即业务顺序。
- * 漫画工作台七项严格按流水线上下游排列：原文 → 剧本 → 资产提取 → 资产绘画 → 分镜 → 画面描述（逐镜 / 整章）。
+ * 漫画工作台六项严格按流水线上下游排列：原文 → 剧本 → 资产提取 → 资产绘画 → 画面描述（逐镜 / 整章）。
+ * （「分镜」不再由模型生成：剧本一行 = 一页，由 storyboardSync 纯数据派生。）
  */
 export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
   {
@@ -73,13 +74,6 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     shortLabel: '资产绘画',
     module: 'long-story',
     hint: '为资产视觉状态批量生成可直接生图的绘画提示词。',
-  },
-  {
-    type: 'storyboard',
-    label: '分镜模板',
-    shortLabel: '分镜',
-    module: 'long-story',
-    hint: '将章节拆分为可绘制的分镜序列。',
   },
   {
     type: 'panel-prompt',

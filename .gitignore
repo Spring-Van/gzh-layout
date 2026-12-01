@@ -26,6 +26,10 @@ dist-ssr
 /release
 /dist-electron
 
+# 开发态 Electron 用户数据（主进程把 userData 指到这里，见 electron/main.ts）：
+# 含项目库、模型 API key、提示词模板，绝不能提交
+/.app-data/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

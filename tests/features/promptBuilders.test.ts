@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { buildAnalysisPrompt, buildScriptPrompt } from '../../src/modules/comic/services/chapterDocService';
-import { buildStoryboardPrompt, buildPanelPolishPrompt } from '../../src/modules/comic/services/storyboardService';
 import { buildAssetExtractionPrompt } from '../../src/modules/comic/services/assetExtractionService';
 import { buildSingleAssetPrompt, buildTargetList } from '../../src/modules/comic/services/assetPromptService';
 import { buildPanelPromptPrompt } from '../../src/modules/comic/services/panelPromptService';
@@ -47,37 +46,6 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
     const prompt = buildScriptPrompt('{{章节原文}}\n{{原文分析}}', '原文', undefined);
     expect(prompt).toContain('原文');
     expect(prompt).toContain('（本章尚未生成原文分析）');
-  });
-
-  it('分镜：模板未插入的变量不再追加，未注册占位符被清理', () => {
-    // 旧推荐分镜模板错误地使用 {{chapter_content}}，且不含 {{漫画剧本}} / {{原文分析}}
-    const prompt = buildStoryboardPrompt('请拆分分镜。\n【章节原文】\n{{chapter_content}}', '第一场：……', '分析内容');
-    expect(prompt).not.toContain('{{');
-    expect(prompt).toContain('请拆分分镜。');
-    expect(prompt).not.toContain('第一场：……');
-    expect(prompt).not.toContain('分析内容');
-  });
-
-  it('分镜：推荐中文模板（{{漫画剧本}}/{{原文分析}}）原地替换', () => {
-    const prompt = buildStoryboardPrompt('【剧本】\n{{漫画剧本}}\n【分析】\n{{原文分析}}', '剧本正文', '分析正文');
-    expect(prompt).toContain('【剧本】\n剧本正文');
-    expect(prompt).toContain('【分析】\n分析正文');
-    expect(prompt).not.toContain('【漫画剧本】\n【');
-  });
-
-  it('分镜：章节原文可插入；有剧本时按原文渲染', () => {
-    const template = '【剧本】\n{{漫画剧本}}\n【原文】\n{{章节原文}}';
-    const prompt = buildStoryboardPrompt(template, '剧本正文', undefined, '第一章原文');
-    expect(prompt).toContain('【剧本】\n剧本正文');
-    expect(prompt).toContain('【原文】\n第一章原文');
-  });
-
-  it('分镜：剧本缺失时原文已作为剧本底稿，不再重复渲染章节原文', () => {
-    const template = '【剧本】\n{{漫画剧本}}\n【原文】\n{{章节原文}}';
-    const prompt = buildStoryboardPrompt(template, '第一章原文', undefined, '第一章原文');
-    // 原文只出现一次（在剧本槽位）
-    expect(prompt.match(/第一章原文/g)?.length).toBe(1);
-    expect(prompt).toContain('（本章无独立原文）');
   });
 
   it('资产提取：只有模板插入了的变量才进入提示词', () => {
@@ -235,31 +203,6 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
       { asset: asset({ type: 'prop', name: '裁信刀', attributes: {} }), variants: [variant()] },
     ]);
     expect(text).not.toContain('缺失必填项');
-  });
-
-  it('分镜单页 AI 优化：携带本页页块文本与剧本上下文，并复用分镜输出协议', () => {
-    const block = [
-      '【第1格】',
-      '「景别」：近景',
-      '「画面」：角色A指节收紧，关键道具缠上小臂。',
-      '「台词」：角色A：“破坏了它的关键部分，跟要了它的命有什么区别？”',
-    ].join('\n');
-    const prompt = buildPanelPolishPrompt(block, '第一场 室内·夜：两方对峙');
-    // 本页原文与剧本上下文都要给到模型
-    expect(prompt).toContain(block);
-    expect(prompt).toContain('【当前这一页分镜】');
-    expect(prompt).toContain('第一场 室内·夜：两方对峙');
-    // 输出仍走页块协议（解析器据此回填格列表）
-    expect(prompt).toContain('## 分镜 N');
-    expect(prompt).toContain('第X格');
-    expect(prompt).toContain('字段名：内容');
-    expect(prompt).not.toContain('### 第X格');
-    expect(prompt).not.toContain('- 字段名：内容');
-    // 校正说明与新符号规则一致
-    expect(prompt).toContain('「景别」');
-    expect(prompt).toContain('说话人：“台词”');
-    // 未提供剧本时给出占位，避免指令空洞
-    expect(buildPanelPolishPrompt(block)).toContain('（本章尚未生成剧本）');
   });
 
   it('画面描述：多格页把每格字段（景别/镜头/画面/人物/动作/表情/光效）一并交给模型', () => {

@@ -22,11 +22,23 @@ export class SecretStorage {
     return `${PROTECTED_SECRET_PREFIX}${encrypted}`;
   }
 
-  reveal(value: string | undefined): string | undefined {
+  /**
+   * 解开受保护的密钥。
+   *
+   * 解不开时返回 `undefined` 而不是抛错 —— safeStorage 的密钥绑定 userData 目录
+   * （Chromium 存在 `Local State` 里），换目录、换机器、换 Windows 账户、重装系统后
+   * 旧密文都解不开。这种情况只影响这一个字段（用户重填即可），不该让整个应用起不来。
+   */
+  reveal(value: string | undefined, onDecryptFailure?: (error: unknown) => void): string | undefined {
     if (!value || !this.isProtected(value)) return value;
     this.ensureAvailable();
     const encoded = value.slice(PROTECTED_SECRET_PREFIX.length);
-    return this.adapter.decryptString(Buffer.from(encoded, 'base64'));
+    try {
+      return this.adapter.decryptString(Buffer.from(encoded, 'base64'));
+    } catch (error) {
+      onDecryptFailure?.(error);
+      return undefined;
+    }
   }
 
   protectFields<T extends object, K extends keyof T>(record: T, fields: readonly K[]): T {
@@ -38,11 +50,15 @@ export class SecretStorage {
     return result;
   }
 
-  revealFields<T extends object, K extends keyof T>(record: T, fields: readonly K[]): T {
+  revealFields<T extends object, K extends keyof T>(
+    record: T,
+    fields: readonly K[],
+    onDecryptFailure?: (error: unknown) => void,
+  ): T {
     const result = { ...record };
     for (const field of fields) {
       const value = result[field];
-      if (typeof value === 'string') result[field] = this.reveal(value) as T[K];
+      if (typeof value === 'string') result[field] = this.reveal(value, onDecryptFailure) as T[K];
     }
     return result;
   }

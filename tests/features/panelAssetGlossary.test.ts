@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAssetGlossaryText, buildChapterPanelPromptPrompt, buildPanelPromptPrompt } from '../../src/modules/comic/services/panelPromptService'
+import { buildAssetGlossaryText, buildChapterPanelPromptPrompt, buildPanelPromptPrompt, DEFAULT_ASSET_ROSTER_NOTES } from '../../src/modules/comic/services/panelPromptService'
 import { buildAssetNameIndex, buildPanelBindingScanText, syncPanelsAutoBindings } from '../../src/modules/comic/services/promptAssetService'
 import { buildEvidenceRoster } from '../../src/modules/comic/services/panelEvidenceService'
 import type { LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, LongProjectStoryboardPanel } from '../../src/modules/comic/types'
@@ -122,6 +122,46 @@ describe('资产名册（描述环节的共享词汇）', () => {
       assets: [boss, kitchen],
     })
     expect(single).toContain('殷总（别名：上司／周总）')
+  })
+
+  it('说明段是纯文本：默认文案不含占位符，「按本镜状态画」由代码在名册有〔本镜：…〕标注时自动前置', () => {
+    expect(DEFAULT_ASSET_ROSTER_NOTES).not.toContain('{{')
+    expect(DEFAULT_ASSET_ROSTER_NOTES).toContain('只能使用方括号编号')
+    const bound = {
+      ...panel(1, '殷总站在校门口'),
+      assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v1', visualVersionName: '成年·西装装', matchSource: 'evidence' as const }],
+    }
+    const single = buildAssetGlossaryText([boss], { focusPanel: bound, includeCodes: true })
+    expect(single).toContain('带〔本镜：状态名〕的资产')
+    expect(single).toContain('只能使用方括号编号')
+    // 自动句紧挨着名册正文，在说明段之前
+    expect(single.indexOf('带〔本镜：状态名〕的资产')).toBeLessThan(single.indexOf('名册内出现的资产'))
+    // 本镜还没有任何已定状态时，这行不该硬塞（没有〔本镜：…〕标注就别解释它）
+    expect(buildAssetGlossaryText([boss], { includeCodes: true })).not.toContain('带〔本镜：状态名〕的资产')
+    // 整章没有「本镜」概念：自动句不出现，说明段照常
+    const chapter = buildChapterPanelPromptPrompt({ templateContent: '{{资产名册}}', panels: [bound], assets: [boss] })
+    expect(chapter).not.toContain('带〔本镜：状态名〕的资产')
+    expect(chapter).toContain('只能使用方括号编号')
+  })
+
+  it('项目级说明段整段替换默认，写啥显示啥（不解析占位符、不补默认句）', () => {
+    const bound = {
+      ...panel(1, '殷总站在校门口'),
+      assetBindings: [{ assetId: 'a1', assetName: '殷总', visualVersionId: 'v1', visualVersionName: '成年·西装装', matchSource: 'evidence' as const }],
+    }
+    const notes = '资产名册只用来对名字。\n画面上不要出现任何文字标注。'
+    const text = buildAssetGlossaryText([boss], { focusPanel: bound, includeCodes: true, notes })
+    expect(text).toContain('资产名册只用来对名字。')
+    expect(text).toContain('画面上不要出现任何文字标注。')
+    // 「按本镜状态画」是代码按条件自动加的，与用户文案无关，仍然在
+    expect(text).toContain('带〔本镜：状态名〕的资产')
+    // 用户没写的默认句不会偷偷补回来
+    expect(text).not.toContain('名册内出现的资产')
+    expect(text).not.toContain('名册外的次要对象')
+    // 用户文案里就算写了双大括号也原样输出，不当占位符解析
+    const literal = buildAssetGlossaryText([boss], { includeCodes: true, notes: '保留 {{本镜}} 字面' })
+    expect(literal).toContain('保留 {{本镜}} 字面')
+    expect(literal).not.toContain('带〔本镜：状态名〕的资产')
   })
 })
 

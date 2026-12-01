@@ -301,13 +301,17 @@ describe('buildBlockText', () => {
   });
 });
 
-describe('parseChapterPanelPrompts — 整章输出对位', () => {
+describe('parseChapterPanelPrompts — 整章 JSON 对位', () => {
   const panels = [{ id: 'p1', order: 1 }, { id: 'p2', order: 2 }, { id: 'p3', order: 3 }];
+  const chapterJson = (items: unknown[]) => JSON.stringify({ 分镜: items });
 
-  it('按【分镜N】标记对位（不依赖顺序）', () => {
-    const text = '【分镜2】\n第二镜描述。\n\n【分镜1】\n第一镜描述。\n\n【分镜3】\n第三镜描述。';
+  it('按 分镜序号 对位（不依赖数组顺序）', () => {
+    const text = chapterJson([
+      { 分镜序号: 2, 画面描述: ['第二镜描述。'], 出场资产: [] },
+      { 分镜序号: 1, 画面描述: ['第一镜描述。'], 出场资产: [] },
+      { 分镜序号: 3, 画面描述: ['第三镜描述。'], 出场资产: [] },
+    ]);
     const parsed = parseChapterPanelPrompts(text, panels);
-    expect(parsed.mode).toBe('marked');
     expect(parsed.missingOrders).toEqual([]);
     expect(parsed.entries).toEqual([
       { panelId: 'p1', order: 1, prompt: '第一镜描述。', cast: [] },
@@ -316,52 +320,58 @@ describe('parseChapterPanelPrompts — 整章输出对位', () => {
     ]);
   });
 
-  it('兼容「第N镜」与 Markdown 标题形态', () => {
-    const text = '## 分镜1\n甲。\n\n### 第2镜\n乙。\n\n分镜3：丙。';
-    const parsed = parseChapterPanelPrompts(text, panels);
-    expect(parsed.entries.map((entry) => entry.prompt)).toEqual(['甲。', '乙。', '丙。']);
-  });
-
-  it('主形态：## 分镜 N 标题 + 段内第X格小节——格标题绝不当作分镜标记截断正文', () => {
-    const text = [
-      '## 分镜 1',
-      '资产参考图：',
-      '图4 = 角色参考。',
-      '请根据以上参考图生成一页两格漫画。',
-      '第1格：',
-      '近景，平视。',
-      '使用图4保持角色一致；',
-      '第2格：',
-      '中景。',
-      '## 分镜 2',
-      '第1格：',
-      '特写。',
-    ].join('\n');
+  it('画面描述按行拼成正文（格标题不会被截断）', () => {
+    const text = chapterJson([
+      {
+        分镜序号: 1,
+        画面描述: ['漫画版面：三格悬浮散格', '第1格：', '景别与镜头：近景，平视。', '第2格：', '景别与镜头：中景。'],
+        出场资产: [],
+      },
+      { 分镜序号: 2, 画面描述: ['特写。'], 出场资产: [] },
+    ]);
     const parsed = parseChapterPanelPrompts(text, panels.slice(0, 2));
-    expect(parsed.mode).toBe('marked');
     expect(parsed.entries).toHaveLength(2);
-    expect(parsed.entries[0].prompt).toContain('第1格：');
+    expect(parsed.entries[0].prompt).toContain('第1格：\n景别与镜头：近景，平视。');
     expect(parsed.entries[0].prompt).toContain('第2格：');
-    expect(parsed.entries[1].prompt).toContain('特写。');
+    expect(parsed.entries[1].prompt).toBe('特写。');
   });
 
-  it('漏段时记录 missingOrders，不误配到别的镜', () => {
-    const parsed = parseChapterPanelPrompts('【分镜1】\n甲。\n\n【分镜3】\n丙。', panels);
+  it('缺镜时记录 missingOrders，不误配到别的镜', () => {
+    const text = chapterJson([
+      { 分镜序号: 1, 画面描述: ['甲。'], 出场资产: [] },
+      { 分镜序号: 3, 画面描述: ['丙。'], 出场资产: [] },
+    ]);
+    const parsed = parseChapterPanelPrompts(text, panels);
     expect(parsed.entries.map((entry) => entry.order)).toEqual([1, 3]);
     expect(parsed.missingOrders).toEqual([2]);
   });
 
-  it('完全没有标记时按顺序兜底并标记 mode=sequential', () => {
-    const parsed = parseChapterPanelPrompts('甲。\n\n乙。\n\n丙。', panels);
-    expect(parsed.mode).toBe('sequential');
+  it('序号全部缺失时按输出顺序对位，并标记 matchedBy=position（UI 提示逐镜核对）', () => {
+    const text = chapterJson([
+      { 画面描述: ['甲。'], 出场资产: [] },
+      { 画面描述: ['乙。'], 出场资产: [] },
+      { 画面描述: ['丙。'], 出场资产: [] },
+    ]);
+    const parsed = parseChapterPanelPrompts(text, panels);
     expect(parsed.entries.map((entry) => entry.prompt)).toEqual(['甲。', '乙。', '丙。']);
     expect(parsed.missingOrders).toEqual([]);
+    expect(parsed.matchedBy).toBe('position');
   });
 
-  it('段落少于分镜数时，多出的镜进 missingOrders', () => {
-    const parsed = parseChapterPanelPrompts('甲。\n\n乙。', panels);
+  it('条目少于分镜数时，多出的镜进 missingOrders', () => {
+    const text = chapterJson([
+      { 分镜序号: 1, 画面描述: ['甲。'], 出场资产: [] },
+      { 分镜序号: 2, 画面描述: ['乙。'], 出场资产: [] },
+    ]);
+    const parsed = parseChapterPanelPrompts(text, panels);
     expect(parsed.entries.map((entry) => entry.order)).toEqual([1, 2]);
     expect(parsed.missingOrders).toEqual([3]);
+  });
+
+  it('完全不是 JSON 时解析不出任何镜（不把原文错配给分镜）', () => {
+    const parsed = parseChapterPanelPrompts('甲。\n\n乙。\n\n丙。', panels);
+    expect(parsed.entries).toEqual([]);
+    expect(parsed.missingOrders).toEqual([1, 2, 3]);
   });
 });
 
@@ -422,12 +432,13 @@ describe('逐镜与全章模板的变量差异', () => {
       panels: [panel, panel2],
       targetImageModel: '即梦',
     });
-    // 模板正文部分与「本章分镜概要」同一拼法；其后是系统固定追加的出场资产区块协议
-    expect(result.split('\n\n【出场资产')[0]).toBe(buildChapterOutline([panel, panel2]))
-    expect(result).toContain('【出场资产');
+    // 模板正文部分与「本章分镜概要」同一拼法；其后是系统固定追加的 JSON 返回协议
+    const [body] = result.split('\n\n【输出格式')
+    expect(body).toBe(buildChapterOutline([panel, panel2]))
+    expect(body).not.toContain('分镜序号')
+    expect(result).toContain('画面描述')
     expect(result).toContain('分镜1：');
     expect(result).toContain('分镜2：');
-    expect(result).not.toContain('分镜序号：');
     expect(result).not.toMatch(/图\d+\s*=/);
     expect(result).not.toContain('综合参考图像的画风');
     expect(result).not.toContain('{{');

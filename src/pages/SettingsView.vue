@@ -84,6 +84,7 @@ import { comicDb } from '@/api/comic';
 import { useToast } from '@/hooks/useToast';
 import type { TestConnectionResult } from '@comic/services/llmService';
 import { migrateTemplateContent } from '@comic/services/promptTemplateRegistry';
+import { describeIpcError } from '@comic/utils/ipcError';
 import { TEMPLATE_TYPE_META, templateModuleLabel, templateTypeShortLabel } from '@comic/services/templateTypeMeta';
 import type { ModelCategory, ModelConfig, PromptTemplate } from '@comic/types';
 import { useWechatAccountStore } from '@/stores/wechatAccount';
@@ -312,7 +313,8 @@ async function runSave(action: () => Promise<void>, successMessage?: string): Pr
     if (successMessage) toastSuccess(successMessage, 2000);
   } catch (error) {
     console.error('[设置] 保存失败', error);
-    toastError(`保存失败：${error instanceof Error ? error.message : String(error)}`, 6000);
+    // IPC 错误会被 Electron 包成 "Error invoking remote method '…': …"，剥掉包装并翻译常见文件系统拒绝
+    toastError(describeIpcError(error, '保存失败'), 6000);
   }
 }
 

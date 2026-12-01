@@ -1,16 +1,25 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-const electronState = vi.hoisted(() => ({ userDataPath: '' }));
+const electronState = vi.hoisted(() => ({
+  userDataPath: '',
+  /** 置为 true 后，所有已加密密钥都解不开（模拟 userData 搬家 / 换机器后 DPAPI 密钥失效） */
+  decryptShouldFail: false,
+}));
 
 vi.mock('electron', () => ({
   app: { getPath: () => electronState.userDataPath },
   safeStorage: {
     isEncryptionAvailable: () => true,
     encryptString: (value: string) => Buffer.from(`encrypted:${value}`),
-    decryptString: (value: Buffer) => value.toString().replace(/^encrypted:/, ''),
+    decryptString: (value: Buffer) => {
+      if (electronState.decryptShouldFail) {
+        throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.');
+      }
+      return value.toString().replace(/^encrypted:/, '');
+    },
   },
 }));
 
@@ -137,6 +146,47 @@ describe('database service integration', () => {
       expect(restarted.getProject('legacy-project')?.name).toBe('Legacy');
     } finally {
       electronState.userDataPath = previousUserDataPath;
+    }
+  });
+
+  it('密钥解不开时（userData 搬家 / 换机器）仍能启动：清空密钥、备份原文件、不抛错', async () => {
+    const movedDirectory = await mkdtemp(path.join(os.tmpdir(), 'gzh-database-moved-'));
+    extraTemporaryDirectories.push(movedDirectory);
+    const previousUserDataPath = electronState.userDataPath;
+    electronState.userDataPath = movedDirectory;
+    electronState.decryptShouldFail = true;
+
+    try {
+      // 模拟：设置文件是从另一台机器搬过来的，密文用的是旧 DPAPI 密钥
+      const encryptedKey = `safe-storage:v1:${Buffer.from('encrypted:stale-key').toString('base64')}`;
+      await writeFile(
+        path.join(movedDirectory, 'comic-settings.json'),
+        JSON.stringify({
+          schemaVersion: 2,
+          modelConfigs: [{ id: 'm1', name: '搬来的模型', category: 'llm', apiKey: encryptedKey, sortOrder: 0 }],
+          promptTemplates: [],
+          appSettings: { exportDir: 'D:/x', picgoApiKey: encryptedKey },
+        }),
+        'utf8',
+      );
+
+      const service = new ComicDatabaseService();
+      // 这一步以前会抛 "Error while decrypting the ciphertext" 并让整个应用起不来
+      await expect(service.init()).resolves.toBeUndefined();
+
+      // 密钥被清空（用户需重填），其它字段与模板不受影响
+      expect(service.getAllModelConfigs()[0]).toMatchObject({ id: 'm1', name: '搬来的模型' });
+      expect(service.getAllModelConfigs()[0].apiKey).toBeUndefined();
+      expect(service.getAppSettings()).toEqual({ exportDir: 'D:/x', picgoApiKey: undefined });
+      expect(service.getAllPromptTemplates()).toEqual([]);
+
+      // 原始密文在覆盖写回前已被另存一份
+      const backups = (await readdir(movedDirectory)).filter((name) => name.includes('.undecryptable-'));
+      expect(backups).toHaveLength(1);
+      expect(await readFile(path.join(movedDirectory, backups[0]), 'utf8')).toContain(encryptedKey);
+    } finally {
+      electronState.userDataPath = previousUserDataPath;
+      electronState.decryptShouldFail = false;
     }
   });
 });

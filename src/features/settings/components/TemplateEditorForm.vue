@@ -335,10 +335,10 @@ function insertVariable(name: string) {
  * 返回格式约定已写进模板内容（推荐模板自带），用户改动内容就可能改坏解析，所以必须提醒。
  */
 const PARSE_HINTS: Partial<Record<TemplateType, string>> = {
-  storyboard: '本环节结果按 Markdown 解析，请保留上面的输出结构。',
-  extract: '本环节结果按 Markdown 解析，请保留上面的输出结构。',
+  extract: '本环节结果按 JSON 解析，请保留上面的 JSON 结构。',
   'asset-prompt': '本环节结果按 Markdown 解析，请保留上面的输出结构。',
-  'panel-prompt-chapter': '本环节结果按「## 分镜 N」分段解析，请保留上面的分段格式。',
+  'panel-prompt': '本环节结果按 JSON 解析，请保留上面的 JSON 结构。',
+  'panel-prompt-chapter': '本环节结果按 JSON 解析，请保留上面的 JSON 结构。',
   story: '本环节结果按 JSON 解析，请保留上面的 JSON 结构。',
 };
 

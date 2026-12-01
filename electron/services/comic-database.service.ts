@@ -147,7 +147,12 @@ export class ComicDatabaseService {
       || this.settingsVersion < 2
       || persisted.modelConfigs.some((config) => this.secretStorage.hasUnprotectedFields(config, ['apiKey']))
       || this.secretStorage.hasUnprotectedFields(persisted.appSettings, ['picgoApiKey']);
-    this.settings = this.revealCredentials(persisted);
+    let decryptFailures = 0;
+    this.settings = this.revealCredentials(persisted, () => { decryptFailures += 1; });
+    if (decryptFailures) {
+      // 密文一旦被清空写回就找不回来了：先把带原始密文的设置文件另存一份，再继续
+      this.backupSettingsBeforeCredentialReset(decryptFailures);
+    }
     if (needsMigration) {
       // 迁移后立刻把备份也刷成已保护版本，避免旧备份里留明文密钥
       this.saveSettingsToFile({ backupMode: 'current' });
@@ -261,16 +266,32 @@ export class ComicDatabaseService {
    *
    * 返回值这一步不可省：只在主进程写盘时替换是不够的 —— 渲染层内存里仍是全量 base64，
    * 下一次操作照样要搬运几百 MB。渲染层拿到返回值整体替换后，内存也跟着瘦身。
+   *
+   * 🔴 内存改动必须在写盘**成功之后**才生效。以前是先 push 再写盘，写盘一失败
+   * （磁盘满 / 被安全软件拦截 / 文件被占用）项目却已经留在内存里：界面提示「创建失败」，
+   * 列表里却凭空多出一个项目；再去删它又要写盘 → 又失败 → 这个幽灵项目永远删不掉，
+   * 直到重启应用才消失。
    */
   async saveProject(project: ComicProject): Promise<ComicProject> {
     await externalizeProjectImages(project, this.imageStore);
     const index = this.data.projects.findIndex((p) => p.id === project.id);
+    const previous = index === -1 ? undefined : this.data.projects[index];
     if (index !== -1) {
       this.data.projects[index] = project;
     } else {
       this.data.projects.push(project);
     }
-    await this.persistProjectData();
+    try {
+      await this.persistProjectData();
+    } catch (error) {
+      // 回滚到写盘前的内存状态，让「失败」真的等于「什么都没发生」
+      if (previous) {
+        this.data.projects[index] = previous;
+      } else {
+        this.data.projects.pop();
+      }
+      throw error;
+    }
     return project;
   }
 
@@ -396,9 +417,18 @@ export class ComicDatabaseService {
   }
 
   // ========== PromptTemplates ==========
+  /**
+   * 已退役的模板类型：分镜不再由模型生成（剧本一行 = 一页，`storyboardSync` 纯数据派生），
+   * `TemplateType` 联合里已删掉 `'storyboard'`。存量库里可能还留着这类模板，读出时直接丢弃 ——
+   * 没有任何程序消费它，留在设置页只会显示成一个类型下拉选不到的孤儿。
+   * 不做物理删除：用户若想找回原文，`.bak` 里还在。
+   */
+  private static readonly RETIRED_TEMPLATE_TYPES: ReadonlySet<string> = new Set(['storyboard']);
 
   getAllPromptTemplates(): PromptTemplate[] {
-    return [...this.settings.promptTemplates].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    return this.settings.promptTemplates
+      .filter((template) => !ComicDatabaseService.RETIRED_TEMPLATE_TYPES.has(template.type))
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   }
 
   savePromptTemplate(template: PromptTemplate): void {
@@ -522,11 +552,24 @@ export class ComicDatabaseService {
   async deleteProjectCascade(projectId: string): Promise<void> {
     const candidateDirs = this.projectImageDirNames(projectId);
 
+    // 🔴 先快照、写盘失败就整体回滚。以前是先改内存再写盘：写盘一失败项目已从内存里消失
+    // （列表里看不见了）但磁盘上还在，下次启动又原样回来 —— 「删不掉」的另一半真相。
+    const snapshot = {
+      generationTasks: this.data.generationTasks,
+      projectAssets: this.data.projectAssets,
+      materials: this.data.materials,
+      projects: this.data.projects,
+    };
     this.data.generationTasks = this.data.generationTasks.filter((task) => task.projectId !== projectId);
     this.data.projectAssets = this.data.projectAssets.filter((asset) => asset.projectId !== projectId);
     this.data.materials = this.data.materials.filter((material) => material.projectId !== projectId);
     this.data.projects = this.data.projects.filter((project) => project.id !== projectId);
-    this.saveProjectDataToFile();
+    try {
+      this.saveProjectDataToFile();
+    } catch (error) {
+      Object.assign(this.data, snapshot);
+      throw error;
+    }
 
     // 库记录删成功之后才回收文件：顺序反了，一旦写盘失败就是「项目还在、图全没了」。
     // 清理失败只留日志，残留文件不影响正确性。
@@ -595,14 +638,36 @@ export class ComicDatabaseService {
     };
   }
 
-  private revealCredentials(data: ComicSettingsData): ComicSettingsData {
+  private revealCredentials(
+    data: ComicSettingsData,
+    onDecryptFailure?: () => void,
+  ): ComicSettingsData {
+    // 解不开的密钥（userData 搬家 / 换机器 / 重装系统后 safeStorage 密钥失效）清空为 undefined，
+    // 用户在设置页重填即可；这里只记日志，不能让启动流程炸掉。
+    const handleFailure = (error: unknown, label: string) => {
+      console.warn(`[comic-settings] 密钥无法解密，已清空（${label}），请在设置页重新填写：`, error instanceof Error ? error.message : error);
+      onDecryptFailure?.();
+    };
     return {
       ...data,
       modelConfigs: data.modelConfigs.map((config) =>
-        this.secretStorage.revealFields(config, ['apiKey']),
+        this.secretStorage.revealFields(config, ['apiKey'], (e) => handleFailure(e, `模型「${config.name}」`)),
       ),
-      appSettings: this.secretStorage.revealFields(data.appSettings, ['picgoApiKey']),
+      appSettings: this.secretStorage.revealFields(data.appSettings, ['picgoApiKey'], (e) => handleFailure(e, '图床密钥')),
     };
+  }
+
+  /** 密钥解密失败时，把还含原始密文的设置文件另存一份（`.undecryptable-<时间戳>.json`）。 */
+  private backupSettingsBeforeCredentialReset(count: number): void {
+    const source = this.settingsStore.filePath;
+    if (!fs.existsSync(source)) return;
+    const backupPath = `${source}.undecryptable-${Date.now()}.json`;
+    try {
+      fs.copyFileSync(source, backupPath);
+      console.warn(`[comic-settings] ${count} 个密钥无法解密，原设置文件已备份到 ${backupPath}`);
+    } catch (error) {
+      console.warn('[comic-settings] 备份设置文件失败（继续启动）：', error);
+    }
   }
 }
 

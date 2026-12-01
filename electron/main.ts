@@ -1,6 +1,8 @@
 import { app, BrowserWindow, net, protocol } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
+// ⚠️ 必须是第一个业务 import：服务模块的构造函数会读取 userData 路径，晚一步就绑死到系统默认位置
+import { activeUserDataPath } from './dev-user-data'
 import { registerFileIpc } from './ipc/file'
 import { registerImageIpc } from './ipc/image'
 import { registerDatabaseIpc } from './ipc/database'
@@ -25,6 +27,8 @@ export const MAIN_DIST = path.join(process.env.APP_ROOT, 'dist-electron')
 export const RENDERER_DIST = path.join(process.env.APP_ROOT, 'dist')
 
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 'public') : RENDERER_DIST
+
+// 注：userData 的切换已在 ./dev-user-data 的模块顶层完成（它必须是第一个业务 import）。
 
 let win: BrowserWindow | null
 
@@ -109,6 +113,8 @@ app.on('activate', () => {
 })
 
 app.whenReady().then(async () => {
+  // 放在 ready 之后打印：import 顶层的 stdout 还没和终端接上，容易丢
+  console.log(`[user-data] 数据目录：${activeUserDataPath}`)
   registerImageProtocol()
   await Promise.all([dbService.init(), comicDbService.init()])
   // 生图工作台的历史图片是另一套目录（image-studio/images），不归 project-image-store 管

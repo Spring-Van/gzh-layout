@@ -73,6 +73,12 @@
                   {{ isBatch ? (isChapter ? '整章提示词（一次发送，按 ## 分镜 N 标题分段产出）' : '首个目标分镜的提示词示例（批量时逐镜按模板重新拼装，此处仅预览）') : '最终发送的提示词（可在本次执行前修改）' }}
                 </span>
               <div class="flex items-center gap-3">
+                <button
+                  v-if="editRosterNotes"
+                  class="text-xs text-text-muted transition-colors hover:text-cyan-400"
+                  title="编辑提示词里本章资产末尾的说明段（默认文案可整段改写，逐镜与整章共用）"
+                  @click="editRosterNotes"
+                >资产说明</button>
                 <button v-if="!isBatch && builtPrompt" class="text-xs text-cyan-400 hover:text-cyan-300" title="恢复系统拼装的提示词" @click="prompt = builtPrompt">重置</button>
               </div>
               </div>
@@ -151,6 +157,8 @@ const props = defineProps<{
   buildCopyText?: (template: PromptTemplate | null, source: PromptSource) => string
   /** 一键新建模板（内容 = 该类型推荐模板），返回新建的模板；缺省则不显示新建入口。 */
   createTemplate?: (type: 'panel-prompt' | 'panel-prompt-chapter') => Promise<PromptTemplate | null>
+  /** 打开「资产说明段」编辑器；缺省则不显示入口。 */
+  editRosterNotes?: () => void
 }>()
 
 const emit = defineEmits<{

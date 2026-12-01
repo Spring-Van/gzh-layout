@@ -274,26 +274,39 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(parsePageLevelBlock('画面：两人对峙', [], '', {})?.content).toBe('两人对峙');
   });
 
-  it('资产：解析中文报告为候选（# 人物 / ## 名称 / 字段 / 视觉状态）', () => {
-    const content = [
-      '# 人物',
-      '## 角色C',
-      '- 别名：别称',
-      '- 重要性：主要',
-      '- 描述：主角',
-      '### 视觉状态：阶段一',
-      '- 视觉描述：外观描述',
-      '# 场景',
-      '## 示例地点',
-      '- 描述：主角的家',
-    ].join('\n');
+  it('资产：解析 JSON 协议为候选（人物 / 场景 / 道具三类数组）', () => {
+    const content = JSON.stringify({
+      人物: [{
+        名称: '角色C', 别名: ['别称'], 重要性: '主要', 原文依据: ['主角登场'],
+        性别年龄: '女·30±3', 身高体型: '178cm·瘦高', 脸型: '长方脸', 眉眼: '剑眉·细长眼',
+        鼻唇: '直鼻·薄唇', 皮肤头发: '黑短发', 标志: '左眉尾断疤', 面部张力: '克制',
+        视觉状态: [{ 状态名: '阶段一', 状态标签: ['便装'], 服装: { 廓形: 'H直筒', 腰线: '高' }, 剧情锚点: '全章默认', 出处: [{ 分镜: [1, 2], 原句: '主角登场' }] }],
+      }],
+      场景: [{ 名称: '示例地点', 重要性: '次要', 原文依据: ['主角的家'], 时代地域: '现代', 空间类型: '住宅', 尺度: '两室一厅', 结构原点: '客厅', 材质: '木地板', 固定物件: '沙发（南侧）', 光线: '暖光', 痕迹: '无', 视觉状态: [{ 状态名: '全章默认', 视觉描述: '同资产字段', 剧情锚点: '全章默认', 出处: [{ 分镜: [1], 原句: '主角的家' }] }] }],
+      道具: [],
+    });
     const candidates = parseAssetExtractionResponse(content, []);
     expect(candidates).toHaveLength(2);
     expect(candidates[0].name).toBe('角色C');
     expect(candidates[0].type).toBe('character');
     expect(candidates[0].importance).toBe('major');
+    expect(candidates[0].attributes['性别年龄']).toBe('女·30±3');
     expect(candidates[0].states?.[0]?.name).toBe('阶段一');
+    // 服装对象被拍平成「键=值｜…」视觉描述（与既有数据形态一致）
+    expect(candidates[0].states?.[0]?.description).toContain('廓形=H直筒');
+    // 出处结构化 → evidence 引用（同一段出处拆成每镜一条，各带同一句原句用于定位）
+    expect(candidates[0].states?.[0]?.evidence).toEqual([
+      { scriptLine: 1, text: '主角登场' },
+      { scriptLine: 2, text: '主角登场' },
+    ]);
     expect(candidates[1].type).toBe('scene');
+    // content 由结构化字段重新生成 Markdown（审核页编辑器照旧消费）
+    expect(candidates[0].content).toContain('### 视觉状态：阶段一');
+  });
+
+  it('资产：非 JSON 返回直接报错（不再做 Markdown 协议回退）', () => {
+    const content = ['# 人物', '## 角色C', '- 重要性：主要'].join('\n');
+    expect(() => parseAssetExtractionResponse(content, [])).toThrow(/JSON/);
   });
 
   it('分镜：外部 AI 给页头 / 格标题 / 字段名加粗时仍可解析', () => {
@@ -309,22 +322,16 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(panels[0].cells?.[0]).toMatchObject({ shot: '近景', content: '角色A推门而入。', speaker: '角色A', dialogue: '站住。' });
   });
 
-  it('资产：外部 AI 给标题 / 字段名加粗时仍可解析', () => {
-    const content = [
-      '# **人物**',
-      '## **角色C**',
-      '- **别名**：别称',
-      '- **重要性**：主要',
-      '- **描述**：主角',
-      '### **视觉状态：阶段一**',
-      '- **视觉描述**：外观描述',
-      '# **场景**',
-      '## **示例地点**',
-      '- **描述**：主角的家',
-    ].join('\n');
+  it('资产：JSON 里混入解释文字 / 代码块围栏时仍可解析', () => {
+    const payload = JSON.stringify({
+      人物: [{ 名称: '角色C', 别名: ['别称'], 重要性: '主要', 性别年龄: '女', 身高体型: '178cm', 脸型: '长方脸', 眉眼: '剑眉', 鼻唇: '直鼻', 皮肤头发: '黑发', 标志: '断疤', 面部张力: '克制', 视觉状态: [{ 状态名: '阶段一', 视觉描述: '外观描述', 剧情锚点: '全章默认', 出处: [] }] }],
+      场景: [{ 名称: '示例地点', 重要性: '次要', 时代地域: '现代', 空间类型: '住宅', 尺度: '两室', 结构原点: '客厅', 材质: '木地板', 固定物件: '沙发', 光线: '暖光', 痕迹: '无', 视觉状态: [{ 状态名: '全章默认', 视觉描述: '同资产字段', 剧情锚点: '全章默认', 出处: [] }] }],
+      道具: [],
+    });
+    const content = `好的，以下是提取结果：\n\`\`\`json\n${payload}\n\`\`\`\n如需调整请告诉我。`;
     const candidates = parseAssetExtractionResponse(content, []);
     expect(candidates).toHaveLength(2);
-    expect(candidates[0]).toMatchObject({ name: '角色C', type: 'character', description: '主角' });
+    expect(candidates[0]).toMatchObject({ name: '角色C', type: 'character' });
     expect(candidates[0].aliases).toEqual(['别称']);
     expect(candidates[0].states?.[0]?.name).toBe('阶段一');
     expect(candidates[1]).toMatchObject({ name: '示例地点', type: 'scene' });
@@ -341,13 +348,16 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(prompt).not.toContain('【原文分析】');
   });
 
-  it('资产：无有效资产结构时抛错（导入弹窗据此红字提示格式不符）', () => {
-    // parseAssetExtractionResponse 中文解析失败后回退 legacy JSON，仍失败则抛错
+  it('资产：无有效 JSON 结构时抛错（导入弹窗据此红字提示格式不符）', () => {
     expect(() => parseAssetExtractionResponse('完全没有资产结构的文本', [])).toThrow();
   });
 
   it('资产出现次数：确定性统计候选在分镜文本中的出现数', () => {
-    const candidates = parseAssetExtractionResponse('# 人物\n## 角色C\n- 描述：主角', []);
+    const candidates = parseAssetExtractionResponse(JSON.stringify({
+      人物: [{ 名称: '角色C', 重要性: '主要', 性别年龄: '女', 身高体型: '178cm', 脸型: '长方脸', 眉眼: '剑眉', 鼻唇: '直鼻', 皮肤头发: '黑发', 标志: '断疤', 面部张力: '克制', 视觉状态: [{ 状态名: '阶段一', 视觉描述: '外观描述', 剧情锚点: '全章默认', 出处: [] }] }],
+      场景: [],
+      道具: [],
+    }), []);
     const counts = countCandidatesAppearances(candidates, [
       { id: 'p1', order: 1, content: '角色C推门而入', assetBindings: [] },
       { id: 'p2', order: 2, content: '角色C离开', assetBindings: [] },

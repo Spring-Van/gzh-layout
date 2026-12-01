@@ -5,7 +5,7 @@ import { cellCountLabel, formatCellsForPrompt, serializeBindings } from './story
 import { buildBlockText, computeBlockImageNumbers, getBlocksByPosition } from '@comic/utils/sharedBlocks'
 import { renderRefUsage, DEFAULT_REF_USAGE } from './refUsage'
 import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptInsertPosition, SharedPromptBlock } from '@comic/types'
-import { buildCastRoster, parseRawCastItems, type RawCastItem } from './panelCastService'
+import { buildCastRoster, coerceCastList, extractJsonValues, type RawCastItem } from './panelCastService'
 
 /**
  * 本环节**没有内置默认模板**：画面描述的拼法由用户自己的模板决定
@@ -65,6 +65,10 @@ export function buildAssetGlossaryText(
     focusPanel?: LongProjectStoryboardPanel
     /** 给资产与状态加本次调用专用的短编号（画面描述同时产出绑定 JSON 时必须打开）。 */
     includeCodes?: boolean
+    /**
+     * 说明段（项目级自定义文案）：缺省用 `DEFAULT_ASSET_ROSTER_NOTES`。纯文本，改啥显示啥。
+     */
+    notes?: string
   },
 ): string {
   if (!assets.length) return '（本章尚未建立资产：人物、场景、道具按剧本原文的称呼写，不要另起专名。）'
@@ -96,14 +100,25 @@ export function buildAssetGlossaryText(
     .filter(([, names]) => names.length)
     .map(([type, names]) => `${ASSET_TYPE_LABEL[type]}：${names.join('、')}`)
   if (!lines.length) return '（本章尚未建立资产：人物、场景、道具按剧本原文的称呼写，不要另起专名。）'
-  lines.push('名册内出现的资产，一律写规范名（不要用括号里的别名，也不要换成「上司」「那个女人」这类代称）。')
-  if (hasStateNote) {
-    lines.push('带〔本镜：状态名〕的资产，这一镜就按那个状态的外观画（年龄、服装、场地形态都以它为准），不要画成同一资产的其他状态。')
-  }
-  if (options?.includeCodes) lines.push('出场资产 JSON 中只能使用方括号编号；状态编号只能取该资产后列出的状态编号。')
-  lines.push('名册外的次要对象（一次性路人、群众、只出现一次的临时地点或小物件）照常按画面需要画，但**不给姓名、不起专名、不写成资产名**，用「一个穿灰西装的中年男人」「街角便利店」这类可画但不可命名的写法；它们在剧本里有名字、有台词、承担剧情动作时，照剧本写，不要省略。')
+  const notes = (options?.notes ?? '').trim() || DEFAULT_ASSET_ROSTER_NOTES
+  // 「按本镜状态画」这句只在名册里确实出现了〔本镜：…〕标注时才有意义，由代码自动前置，
+  // 不进用户可编辑的说明段 —— 说明段写什么就显示什么，没有占位符、没有条件行。
+  if (hasStateNote) lines.push(ASSET_ROSTER_FOCUS_NOTE)
+  if (notes) lines.push(notes)
   return lines.join('\n')
 }
+
+/** 「带〔本镜：状态名〕…」那句：名册里出现了〔本镜：…〕标注时由代码自动加在说明段之前。 */
+export const ASSET_ROSTER_FOCUS_NOTE = '带〔本镜：状态名〕的资产，这一镜就按那个状态的外观画（年龄、服装、场地形态都以它为准），不要画成同一资产的其他状态。'
+
+/**
+ * 资产说明段的默认文案（用户可在长篇项目里整段改写，改啥显示啥）。
+ * 说明段只是纯文本：不解析占位符、不按条件删行。逐镜专属的「按本镜状态画」那句由代码
+ * 在名册里出现〔本镜：…〕标注时自动前置，与这段文案无关。
+ */
+export const DEFAULT_ASSET_ROSTER_NOTES = `名册内出现的资产，一律写规范名（不要用括号里的别名，也不要换成「上司」「那个女人」这类代称）。
+出场资产 JSON 中只能使用方括号编号；状态编号只能取该资产后列出的状态编号。
+名册外的次要对象（一次性路人、群众、只出现一次的临时地点或小物件）照常按画面需要画，但**不给姓名、不起专名、不写成资产名**，用「一个穿灰西装的中年男人」「街角便利店」这类可画但不可命名的写法；它们在剧本里有名字、有台词、承担剧情动作时，照剧本写，不要省略。`
 
 /** 前文上下文条目：分镜 + 已推导的画面描述。 */
 export interface PrevPanelContextEntry {
@@ -548,37 +563,75 @@ export function buildPanelInfoText(panel: LongProjectStoryboardPanel): string {
 }
 
 /**
- * 出场资产区块的标记行。**不进模板**：模板只描述画面（用户可自由改），
- * 这个区块由系统统一追加，保证解析口径不随模板漂移。
- */
-export const CAST_BLOCK_MARKER = '【出场资产】'
-
-/**
- * 出场资产区块的固定协议（追加在模板渲染结果之后，单镜 / 整章共用一套口径）。
+ * 画面描述的**返回协议**（追加在模板渲染结果之后，单镜 / 整章共用一套口径）。
  *
- * 为什么固定追加而不写进模板：模板是用户可编辑的，区块格式一旦可改，
- * 解析就要兼容无穷多种写法；而画面描述本身才是模板该管的东西。
+ * 为什么是「一个 JSON」而不是「Markdown 正文 + 末尾附加区块」：
+ * 1. `imagePrompt` 要原样发给生图模型，正文与旁路数据（出场资产）必须结构上分开，
+ *    不能靠文本标记切分 —— 模型少写一个 `【出场资产】`、多写一行解释，切分就坏；
+ * 2. 键用中文、语义自解释（画面描述 / 出场资产 / 资产编号），模型照抄不容易走样；
+ * 3. `画面描述` 是**字符串数组**：整页 Markdown 几十行，塞进 JSON 字符串要逐处转义 `\n`，
+ *    模型必漏；数组一行一个元素，零转义、解析稳定。
+ *
+ * 为什么固定追加而不写进模板：模板是用户可编辑的，协议一旦可改，解析就要兼容无穷多种写法；
+ * 版面怎么写才是模板该管的东西。
  */
-function castBlockSpec(scope: 'single' | 'chapter'): string {
-  const rule = scope === 'single'
-    ? '这一镜没有任何名册资产就写空数组 []。'
-    : '每个 ## 分镜 N 段落末尾各写一个这样的区块（只写该镜的资产），该镜没有名册资产就写空数组 []。'
-  return `【出场资产（程序用，非画面内容）】
+/**
+ * 追加在模板之后的返回协议标题行。
+ *
+ * 复制到外部 AI 时用 `.split(PANEL_OUTPUT_SPEC_TITLE)` 把逐镜重复的协议切掉，只留一份。
+ */
+export const PANEL_OUTPUT_SPEC_TITLE = '【输出格式（程序解析，必须严格遵守）】'
 
-正文写完后，另起一行输出本${scope === 'single' ? '镜' : '段'}的出场资产清单，格式固定：
+function panelOutputSpec(scope: 'single' | 'chapter'): string {
+  if (scope === 'single') {
+    return `${PANEL_OUTPUT_SPEC_TITLE}
 
-${CAST_BLOCK_MARKER}
-\`\`\`json
-[{"asset":"A1","states":["A1-2"],"evidence":"本镜原文里的依据句"}]
-\`\`\`
+只输出**一个 JSON 对象**：不要解释文字、不要代码块围栏、不要 Markdown 标题、不要分镜分段标记。
 
-规则：
-- 只写画面里**真正出现**的资产（画得出、或有声音在场）；旁白顺带提到、回忆里的人、比喻里的东西一律不写。
-- asset 只能取【本章资产名册】里方括号内的编号；states 只能取该资产后「可绑定状态」里列出的状态编号。
-- 同一资产在本镜有多个状态（换装过渡、变身前后）就写多个状态编号；判不出状态就写空数组。
-- ${rule}
-- 这个区块只给程序读：不要把它写进任何一格的画面描述里，区块外也不要再解释。
-- **本节优先于上文任何「只输出 Markdown／不要 JSON／不要代码块」的约束**：正文仍然只写 Markdown，唯一的 JSON 就是本节要求的出场资产区块。`
+{
+  "分镜序号": 1,
+  "画面描述": [
+    "漫画版面：3 格 · 上下错位双格，下格略宽并右偏，主格在下，阅读顺序：自上而下、自左而右。",
+    "第1格：",
+    "景别与镜头：中景，平视。",
+    "画面内容：……",
+    "表现元素：无",
+    "文字元素：无"
+  ],
+  "出场资产": [{"资产编号": "A1", "状态编号": ["A1-2"], "原文依据": "本镜原文里的一句话"}]
+}
+
+字段：
+- 分镜序号：数字，照抄提示词里的「分镜序号」，不要改、不要省。
+- 画面描述：字符串数组，**一行一个元素**，按顺序拼起来就是这一镜的最终画面正文；元素里不要再嵌换行。
+- 出场资产：数组，只写画面里**真正出现**的资产（画得出、或有声音在场）；旁白顺带提到、回忆里的人、比喻里的东西一律不写。这一镜没有名册资产就写 []。
+  - 资产编号：只能取资产名册里方括号内的编号（A1 / S1 / P1），不许自己编号。
+  - 状态编号：只能取该资产后「可绑定状态」里列出的编号；同一资产多状态（换装过渡、变身前后）就写多个；判不出状态写 []。
+  - 原文依据：一句本镜原文，说明它为什么在场；拿不准就写空字符串。
+
+整段输出只有这一个 JSON 对象：第一个字符是「{」，最后一个字符是「}」。**本协议优先于上文任何「只输出 Markdown／不要 JSON／不要代码块」的约束**——正文放在 画面描述 数组里，不是放在 JSON 外面。`
+  }
+  return `${PANEL_OUTPUT_SPEC_TITLE}
+
+只输出**一个 JSON 对象**：不要解释文字、不要代码块围栏、不要 Markdown 标题、不要分镜分段标记。
+
+{
+  "分镜": [
+    {"分镜序号": 1, "画面描述": ["漫画版面：……", "第1格：", "景别与镜头：……"], "出场资产": [{"资产编号": "A1", "状态编号": ["A1-1"], "原文依据": "本镜原文里的一句话"}]},
+    {"分镜序号": 2, "画面描述": ["……"], "出场资产": []}
+  ]
+}
+
+字段：
+- 分镜：数组，**每个分镜一条**，序号与提示词里给定的分镜序号完全一致（按序号递增，不遗漏、不新增、不打乱顺序）。
+- 分镜序号：数字，照抄该镜的序号。
+- 画面描述：字符串数组，**一行一个元素**，按顺序拼起来就是该镜的最终画面正文；元素里不要再嵌换行。
+- 出场资产：该镜出场资产的数组，口径同下；该镜没有名册资产就写 []。
+  - 资产编号：只能取资产名册里方括号内的编号（A1 / S1 / P1），不许自己编号。
+  - 状态编号：只能取该资产后「可绑定状态」里列出的编号；同一资产多状态就写多个；判不出状态写 []。
+  - 原文依据：一句本镜原文，说明它为什么在场；拿不准就写空字符串。
+
+整段输出只有这一个 JSON 对象：第一个字符是「{」，最后一个字符是「}」。**本协议优先于上文任何「只输出 Markdown／不要 JSON／不要代码块」的约束**——正文放在 画面描述 数组里，不是放在 JSON 外面。`
 }
 
 /**
@@ -590,7 +643,9 @@ ${CAST_BLOCK_MARKER}
  * **不含共用属性、参考图清单或图号**：这些内容只由 `composeFinalPrompt` 在生图时
  * 根据当前图片顺序动态拼接，既不进模型输入也不进 `imagePrompt` 字段。
  *
- * 结果由 `parsePanelPromptOutput` 拆成「画面正文 + 出场资产」，正文才进 `imagePrompt`。
+ * 模型按末尾的固定协议返回**一个 JSON 对象**（分镜序号 / 画面描述 / 出场资产），
+ * `parsePanelPromptOutput` 只把 `画面描述` 拼成 Markdown 交给 `imagePrompt`，
+ * `出场资产` 单独译成绑定 —— JSON 结构本身就是切分点，没有文本标记可切坏。
  */
 export function buildPanelPromptPrompt(options: {
   templateContent: string
@@ -600,6 +655,8 @@ export function buildPanelPromptPrompt(options: {
   targetImageModel?: string
   /** 本章资产（渲染 `{{资产名册}}`）：名字对不上，描述与资产就永远绑不到一起。 */
   assets?: LongProjectAsset[]
+  /** 名册末尾说明段（项目级自定义文案），缺省用内置默认。 */
+  rosterNotes?: string
 }): string {
   const { panel } = options
   const rendered = renderPromptTemplate({
@@ -611,11 +668,11 @@ export function buildPanelPromptPrompt(options: {
       前文分镜: buildPrevPanelsContext(options.prevEntries),
       本章分镜概要: options.chapterOutline,
       // 名册：列全部已确认资产 + 本次调用专用短编号，逐镜附上本镜已定状态
-      资产名册: buildAssetGlossaryText(options.assets ?? [], { focusPanel: panel, includeCodes: true }),
+      资产名册: buildAssetGlossaryText(options.assets ?? [], { focusPanel: panel, includeCodes: true, notes: options.rosterNotes }),
       目标生图模型: options.targetImageModel ?? '',
     },
   })
-  return `${rendered}\n\n${castBlockSpec('single')}`
+  return `${rendered}\n\n${panelOutputSpec('single')}`
 }
 
 /**
@@ -628,7 +685,8 @@ export function buildPanelPromptPrompt(options: {
  * `{{全章分镜}}` 与逐镜模板的 `{{本章分镜概要}}` **同一拼法**（`buildChapterOutline`，每镜一行
  * `分镜N：剧本原文`）：分镜就是剧本一行，不再按页块协议拼「建议格数／出场资产／本页文字／说明书」。
  *
- * 与逐镜模板一致：**不含共用属性、参考图清单或图号**，这些内容在生图时动态拼接。
+ * 与逐镜模板一致：**不含共用属性、参考图清单或图号**，这些内容在生图时动态拼接；
+ * 返回同样是协议 JSON（`{"分镜":[…]}`），由 `parseChapterPanelPrompts` 逐镜对位。
  */
 export function buildChapterPanelPromptPrompt(options: {
   templateContent: string
@@ -636,6 +694,8 @@ export function buildChapterPanelPromptPrompt(options: {
   targetImageModel?: string
   /** 本章资产（渲染 `{{资产名册}}`）：与逐镜版同一份名册，保证两处用词一致。 */
   assets?: LongProjectAsset[]
+  /** 名册末尾说明段（与逐镜版同一份文案），缺省用内置默认。 */
+  rosterNotes?: string
 }): string {
   const { panels } = options
   const rendered = renderPromptTemplate({
@@ -643,132 +703,169 @@ export function buildChapterPanelPromptPrompt(options: {
     content: options.templateContent,
     values: {
       全章分镜: buildChapterOutline(panels),
-      资产名册: buildAssetGlossaryText(options.assets ?? [], { includeCodes: true }),
+      资产名册: buildAssetGlossaryText(options.assets ?? [], { includeCodes: true, notes: options.rosterNotes }),
       目标生图模型: options.targetImageModel ?? '',
     },
   })
-  return `${rendered}\n\n${castBlockSpec('chapter')}`
+  return `${rendered}\n\n${panelOutputSpec('chapter')}`
 }
 
 /** 一段模型输出拆开后的结果。 */
 export interface PanelPromptOutput {
-  /** 画面描述正文（已剥掉出场资产区块），可直接作为生图正文。 */
+  /** 画面描述正文（Markdown），可直接作为生图正文。 */
   body: string
   /** 模型声明的出场资产（编号形态，未校验）。 */
   cast: RawCastItem[]
-  /** 是否找到了出场资产区块（false = 模型没按协议输出，或本来就没有资产）。 */
-  hasCastBlock: boolean
+  /**
+   * `json` = 按协议解析到了画面描述；`text` = 没拿到 JSON，整段原文当正文。
+   *
+   * `text` 时绑定交给确定性名称扫描兜底 —— 宁可绑得糙，也不要因为模型多写一句
+   * 「好的，以下是结果」就把这一镜的描述丢掉。
+   */
+  source: 'json' | 'text'
 }
 
-/**
- * 出场资产区块标记：允许 `【出场资产】` / `## 出场资产` / `出场资产：` 等常见写法。
- *
- * 结尾的 lookahead 同时接受「换行 / 文本结束 / 紧跟 JSON 起括号」：
- * 模型经常把数组写在同一行（`【出场资产】[{"asset":"A1"}]`），只认换行会整块漏掉。
- */
-const CAST_BLOCK_PATTERN = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?[【\[]?[ \t]*出场资产[ \t]*[】\]]?[ \t]*[:：]?[ \t]*(?=\r?\n|$|[\[{])/
+/** 分镜对象里的字段名：中文是协议，其余键名只为容错。 */
+const PANEL_ORDER_KEYS = ['分镜序号', '镜号', 'order', 'panel', 'index'] as const
+const PANEL_BODY_KEYS = ['画面描述', '正文', '描述', 'body', 'prompt'] as const
+const PANEL_CAST_KEYS = ['出场资产', '出场资产清单', 'cast'] as const
+/** 整章对象里装分镜列表的键。 */
+const CHAPTER_PANELS_KEYS = ['分镜', '分镜列表', 'panels', 'entries'] as const
 
-/**
- * 把模型输出拆成「画面正文 + 出场资产区块」。
- *
- * 正文是**原样保留**的 Markdown（不做任何格式转换）：它要直接进 `imagePrompt` 交给生图模型，
- * 所以区块必须在这里切干净 —— JSON 留在正文里会被当成要画的文字。
- * 没找到标记时整段都算正文（模型漏了协议也不该丢掉描述）。
- */
-export function splitCastBlock(text: string): { body: string; castText: string; hasCastBlock: boolean } {
-  const source = String(text ?? '')
-  const match = CAST_BLOCK_PATTERN.exec(source)
-  if (!match) return { body: source.trim(), castText: '', hasCastBlock: false }
-  const start = match.index + (match[0].startsWith('\n') ? 1 : 0)
-  const markerEnd = match.index + match[0].length
+function pickField(record: Record<string, unknown>, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    const value = record[key]
+    if (value !== undefined && value !== null) return value
+  }
+  return undefined
+}
+
+/** `画面描述` 既可能是按行拆好的数组（协议），也可能被写成带换行的整段字符串（容错）。 */
+function readBodyText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map((line) => String(line ?? '').replace(/\r/g, '')).join('\n')
+  return ''
+}
+
+function readPanelOrder(value: unknown): number {
+  const order = Number(value)
+  return Number.isFinite(order) && order > 0 ? order : 0
+}
+
+interface ParsedPanelEntry {
+  /** 0 = 模型没给（或给的不是数字），由调用方按数组顺序兜底对位。 */
+  order: number
+  body: string
+  cast: RawCastItem[]
+}
+
+/** 单个分镜对象 → 条目；不是分镜对象（没有画面描述）返回 null。 */
+function readPanelEntry(value: unknown): ParsedPanelEntry | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const body = readBodyText(pickField(record, PANEL_BODY_KEYS)).trim()
+  if (!body) return null
   return {
-    body: source.slice(0, start).trim(),
-    castText: source.slice(markerEnd).trim(),
-    hasCastBlock: true,
+    order: readPanelOrder(pickField(record, PANEL_ORDER_KEYS)),
+    body,
+    cast: coerceCastList(pickField(record, PANEL_CAST_KEYS)),
   }
 }
 
-/** 单镜输出解析：画面正文 + 出场资产。 */
+/**
+ * 从任意 JSON 值里收出全部分镜条目。
+ *
+ * 三种形态都认：单个分镜对象、`{"分镜":[…]}`（协议形态）、直接给数组。
+ * 顺序即模型输出顺序，未排序 —— 对位在调用方按 `分镜序号` 做。
+ */
+function collectPanelEntries(value: unknown, depth = 0): ParsedPanelEntry[] {
+  if (depth > 4 || !value) return []
+  if (Array.isArray(value)) {
+    const entries: ParsedPanelEntry[] = []
+    for (const item of value) {
+      const entry = readPanelEntry(item)
+      if (entry) entries.push(entry)
+      else entries.push(...collectPanelEntries(item, depth + 1))
+    }
+    return entries
+  }
+  if (typeof value !== 'object') return []
+  const entry = readPanelEntry(value)
+  if (entry) return [entry]
+  const record = value as Record<string, unknown>
+  const nested = pickField(record, CHAPTER_PANELS_KEYS)
+  return nested ? collectPanelEntries(nested, depth + 1) : []
+}
+
+/** 文本里的第一段可用分镜条目（解释文字、代码块围栏、多段并列 JSON 都能容忍）。 */
+function firstParsedPanels(text: string): ParsedPanelEntry[] {
+  for (const chunk of extractJsonValues(text)) {
+    const entries = collectPanelEntries(chunk)
+    if (entries.length) return entries
+  }
+  return []
+}
+
+/**
+ * 单镜输出解析：`{"分镜序号":…,"画面描述":[…],"出场资产":[…]}`。
+ *
+ * 找得到 JSON 就取第一条（模型偶尔回整章数组也照收）；找不到就把原文当正文，
+ * 绝不因为协议不达标而丢掉用户已经付过钱的那段描述。
+ */
 export function parsePanelPromptOutput(text: string): PanelPromptOutput {
-  const { body, castText, hasCastBlock } = splitCastBlock(text)
-  return { body, cast: hasCastBlock ? parseRawCastItems(castText) : [], hasCastBlock }
+  const source = String(text ?? '')
+  const [entry] = firstParsedPanels(source)
+  if (entry) return { body: entry.body, cast: entry.cast, source: 'json' }
+  return { body: source.trim(), cast: [], source: 'text' }
 }
 
 /** 全章解析结果：分镜 id → 该镜画面描述 + 该镜出场资产。 */
 export interface ChapterPromptParseResult {
-  /** 成功对位的条目。 */
+  /** 成功对位的条目（按分镜 order 递增）。 */
   entries: Array<{ panelId: string; order: number; prompt: string; cast: RawCastItem[] }>
-  /** 对位方式：按分镜标记（## 分镜 N） / 按顺序兜底。 */
-  mode: 'marked' | 'sequential'
-  /** 未在输出中找到段落的镜序号（仅 marked 模式可能非空）。 */
+  /** 模型没给出（或给出空画面描述）的镜序号。 */
   missingOrders: number[]
+  /**
+   * 对位方式：
+   * - `order` = 按模型给的 `分镜序号`（正常口径）；
+   * - `position` = 序号全对不上，退化按输出顺序 —— UI 必须提示用户逐镜核对；
+   * - `none` = 一条都没解析出来（模型没按 JSON 协议返回）。
+   */
+  matchedBy: 'order' | 'position' | 'none'
 }
 
 /**
- * 解析「整章一次生成」的输出：按 `## 分镜 N` 标题分段对位到各分镜。
+ * 解析「整章一次生成」的输出：`{"分镜":[{"分镜序号":1,"画面描述":[…],"出场资产":[…]}, …]}`。
  *
- * 容错：标记形态放宽为 `## 分镜3` / `【分镜3】` / `【第3镜】`；
- * **`第N格` 不算分镜标记**（那是每镜内部的格小节标题，绝不能用来分段）；
- * 完全没有标记时退化为「按空行分段、按顺序对位」（`mode: 'sequential'`，UI 应提示用户核对）。
- */
-/**
- * 解析「整章一次生成」的输出：按 `## 分镜 N` 标题分段对位到各分镜，
- * 并在每段内切开出场资产区块（区块不留在正文里）。
- *
- * 容错：标记形态放宽为 `## 分镜3` / `【分镜3】` / `【第3镜】`；
- * **`第N格` 不算分镜标记**（那是每镜内部的格小节标题，绝不能用来分段）；
- * 完全没有标记时退化为「按空行分段、按顺序对位」（`mode: 'sequential'`，UI 应提示用户核对）。
+ * 对位口径：
+ * 1. 优先按 `分镜序号` 对位 —— 模型顺序乱了也不影响（长章输出顺序漂移很常见）；
+ * 2. 序号全部缺失 / 全对不上时，退化为「按数组顺序对位」，并通过 `matchedBy` 让调用方
+ *    提示用户核对（宁可提示一下，也不要把第 3 镜的描述写到第 2 镜头上）。
  */
 export function parseChapterPanelPrompts(
   text: string,
   panels: Array<Pick<LongProjectStoryboardPanel, 'id' | 'order'>>,
 ): ChapterPromptParseResult {
-  const ordered = [...panels].sort((a, b) => a.order - b.order)
-  const pattern = /(?:^|\n)\s*(?:#{1,6}\s*)?[【\[]?\s*(?:分镜\s*(\d+)|第\s*(\d+)\s*镜)\s*[】\]]?\s*[:：]?\s*/g
-  const marks: Array<{ order: number; start: number; end: number }> = []
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index ?? 0
-    marks.push({ order: Number(match[1] ?? match[2]), start: index, end: index + match[0].length })
+  const ordered = [...panels].sort((left, right) => left.order - right.order)
+  const parsed = firstParsedPanels(String(text ?? ''))
+  const byOrder = new Map<number, ParsedPanelEntry>()
+  for (const entry of parsed) {
+    if (entry.order > 0 && !byOrder.has(entry.order)) byOrder.set(entry.order, entry)
   }
-  if (marks.length) {
-    const entries: ChapterPromptParseResult['entries'] = []
-    const missingOrders: number[] = []
-    for (const panel of ordered) {
-      const markIndex = marks.findIndex((mark) => mark.order === panel.order)
-      if (markIndex < 0) {
-        missingOrders.push(panel.order)
-        continue
-      }
-      const next = marks[markIndex + 1]
-      const section = text.slice(marks[markIndex].end, next ? next.start : text.length).trim()
-      const { body, castText, hasCastBlock } = splitCastBlock(section)
-      if (!body) {
-        missingOrders.push(panel.order)
-        continue
-      }
-      entries.push({
-        panelId: panel.id,
-        order: panel.order,
-        prompt: body,
-        cast: hasCastBlock ? parseRawCastItems(castText) : [],
-      })
+  // 序号没有一个对上（模型漏写 / 写成「第1镜」这类文字）→ 按输出顺序对位
+  const byPosition = ordered.some((panel) => byOrder.has(panel.order)) ? null : parsed
+  const entries: ChapterPromptParseResult['entries'] = []
+  const missingOrders: number[] = []
+  ordered.forEach((panel, index) => {
+    const entry = byOrder.get(panel.order) ?? byPosition?.[index]
+    if (!entry?.body) {
+      missingOrders.push(panel.order)
+      return
     }
-    return { entries, mode: 'marked', missingOrders }
-  }
-  // 无标记：按空行分段顺序对位（该形态下模型不会按分镜分区块，资产区块至多一个，取末尾那段）
-  const chunks = text.split(/\n\s*\n/).map((chunk) => chunk.trim()).filter(Boolean)
-  const entries = ordered
-    .slice(0, chunks.length)
-    .map((panel, index) => {
-      const { body, hasCastBlock } = splitCastBlock(chunks[index])
-      return {
-        panelId: panel.id,
-        order: panel.order,
-        prompt: body || chunks[index],
-        cast: hasCastBlock ? parsePanelPromptOutput(chunks[index]).cast : [],
-      }
-    })
-  return { entries, mode: 'sequential', missingOrders: ordered.slice(chunks.length).map((panel) => panel.order) }
+    entries.push({ panelId: panel.id, order: panel.order, prompt: entry.body, cast: entry.cast })
+  })
+  const matchedBy = !entries.length ? 'none' : byPosition ? 'position' : 'order'
+  return { entries, missingOrders, matchedBy }
 }
 
 /** 单镜推导执行：一次 LLM 调用只返回当前分镜的画面描述。 */

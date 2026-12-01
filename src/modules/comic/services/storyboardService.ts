@@ -1,8 +1,6 @@
 import { v4 as uuidv4 } from 'uuid'
-import type { LongProjectAsset, LongProjectAssetVariant, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptTemplate } from '@comic/types'
-import { llmService } from './llmService'
+import type { LongProjectAsset, LongProjectAssetVariant, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel, LongProjectStoryboardSpeech } from '@comic/types'
 import { bindingIdentityKey, mergeBindingsByIdentity } from './promptAssetService'
-import { defaultTemplateContent, outputFormatSpec, renderPromptTemplate } from './promptTemplateRegistry'
 import { stripMarkdownEmphasis } from '@comic/utils/markdown'
 
 /**
@@ -84,30 +82,6 @@ export function renderChapterAssetsText(chapterAssets: ChapterAssetContext[]): s
       : '无视觉状态'
     return `- ${asset.name}（${typeLabel}）：${stateText}`
   }).join('\n')
-}
-
-/**
- * 组装"分镜生成"提示词：漫画剧本（主输入）+ 本章资产（视觉状态绑定依据）+ 原文分析 / 章节原文（辅助核对）。
- * 变量：{{漫画剧本}} / {{本章资产}} / {{原文分析}} / {{章节原文}}；无剧本时调用方已用章节原文兜底填入剧本槽位。
- * 新管线（2026-09-18）资产提取先于分镜：本章资产清单注入提示词，模型按页声明「出场资产」实现状态级绑定
- *（旧格级协议的 {{本章资产}} 与格级声明仍兼容）；
- * 存量模板没写 {{本章资产}} 时自动退化（不注入，绑定回退 auto-text 通道）。
- * 未选/未配模板时用内置默认模板（与推荐模板同源，自带全部变量）。
- */
-export function buildStoryboardPrompt(templateContent: string, scriptContent: string, analysis?: string, chapterContent?: string, chapterAssets?: ChapterAssetContext[]): string {
-  const script = (scriptContent ?? '').trim()
-  const chapter = (chapterContent ?? '').trim()
-  return renderPromptTemplate({
-    type: 'storyboard',
-    content: templateContent.trim() || defaultTemplateContent('storyboard'),
-    values: {
-      漫画剧本: scriptContent,
-      原文分析: analysis,
-      // 剧本缺失时调用方以章节原文兜底填入「漫画剧本」，同一份原文不再重复渲染一遍
-      章节原文: script && chapter !== script ? chapterContent : '',
-      本章资产: renderChapterAssetsText(chapterAssets ?? []),
-    },
-  })
 }
 
 function normalizeAssetName(name: string): string { return name.trim().replace(/[\s　]+/g, '').toLocaleLowerCase() }
@@ -380,8 +354,8 @@ function splitSpeech(value: string): [string | undefined, string] {
  * ⚠️ **页块协议已退役（2026-11-25）**：分镜不再由 LLM 生成，一页 = 剧本的一行，
  * 文本就是那一行原文（见 `services/storyboardSync`）。本文件里
  * `parseStoryboardResponse` / `parsePanelBlock` / `parsePageLevelBlock` / `panelBlockText` /
- * `patchBlockTextAssetLines` / `polishPanelBlock` 这些「画面：／对白：／出场资产：」页块函数
- * **不再有生产调用方**，只为读历史数据而保留；不要再往新代码里接。
+ * `patchBlockTextAssetLines` 这些「画面：／对白：／出场资产：」页块函数
+ * 只为**分镜编辑器的文本⇄结构往返**与读历史数据而保留；不要再往新代码里接。
  *
  * 解析 LLM 返回的 Markdown 分镜文本为结构化分镜数组。
  *
@@ -1119,88 +1093,3 @@ export function parsePageLevelBlock(
   }
 }
 
-/**
- * 生成分镜：剧本为主输入，本章资产（状态级绑定依据）+ 原文分析与章节原文为辅。
- * prompt 为 PromptRunBar 组装好的最终提示词（优先）；未提供时用 template + 输入现场组装（注入本章资产清单）。
- * chapterAssets 注入 {{本章资产}} 变量（模板没写该变量时自动退化）；assets 用于解析格级/页级「出场资产」声明的绑定回填；
- * chapterAssets 同时用于生成状态编号表，渲染清单与解析编号共用同一份（`buildVariantCodeMap`）。
- */
-export async function generateStoryboard(options: { model: ModelConfig; template?: PromptTemplate; scriptContent: string; analysis?: string; chapterContent?: string; assets?: LongProjectAsset[]; chapterAssets?: ChapterAssetContext[]; chapterId: string; chapterOrders: Record<string, number>; prompt?: string }) {
-  const prompt = options.prompt ?? buildStoryboardPrompt(options.template?.content ?? '', options.scriptContent, options.analysis, options.chapterContent, options.chapterAssets)
-  const result = await llmService.call({ modelConfig: options.model, userMessage: prompt })
-  if (!result.success || !result.content) throw new Error(result.error || '模型没有返回内容')
-  return { rawResponse: result.content, panels: parseStoryboardResponse(result.content, options.assets ?? [], options.chapterId, options.chapterOrders, options.chapterAssets?.length ? buildVariantCodeMap(options.chapterAssets) : undefined) }
-}
-
-/**
- * 单页分镜「AI 优化」提示词：只做格式与信息完整度校正（补画面、理清台词类、校正资产与格数建议），
- * 不改动剧情事实与台词文字。输出仍走分镜输出协议：
- * 页级文本（没有格标题）输出页级字段，旧的多格文本仍按格级字段校正。
- */
-export function buildPanelPolishPrompt(blockText: string, scriptContext?: string): string {
-  return hasCellStructure(blockText) ? buildCellPolishPrompt(blockText, scriptContext) : buildPageLevelPolishPrompt(blockText, scriptContext)
-}
-
-/** 旧数据（含「第X格」）的格级校正，保持既有行为。 */
-function buildCellPolishPrompt(blockText: string, scriptContext?: string): string {
-  return `你是条漫分镜校对员。请对下面这一页分镜做「格式与节奏」的校正，输出优化后的这一页分镜。
-
-【只允许做这些校正】
-- 补齐或修正每一格的「景别」（远景 / 中景 / 近景 / 特写 / POV / 过肩 / 仰拍 之一，每格必填）；
-- 补齐「人物」（本格画面内出现的角色）、「动作」、「表情」，只写画面上能看到的内容，不得编造；
-- 台词类字段补全说话人写法：对白用「台词」、内心独白用「心声」、说话人不在本格画面内用「画外」、
-  无人称叙述用「旁白」；写法为 说话人：“台词”，引号用中文引号，说话人不得省略；
-- 保持每格标题（第X格）的序号连续；同一格内台词 / 心声 / 画外 / 旁白最多出现一个；
-- 单句台词不超过 20 字（单格满版不超过 30 字），超出时拆成多格；一页最多 4 格；
-- 一格内混入两条叙事线索时拆格；「画面」补足到 30~80 字。
-
-【必须遵守】
-- 剧情、画面事实、台词文字与说话人一律不得改动、增删或润色；不要补写剧本里没有的情节；
-- 只输出这一页分镜文本，不要输出其它页；不要解释、不要代码块、不要输出 ## 分镜 N 页头行（每格标题 第X格 必须保留）。
-
-【输出格式】
-${outputFormatSpec('storyboard')}
-
-【所属章节漫画剧本（仅供核对本页说话人与剧情，不要据此增删本页内容）】
-${scriptContext?.trim() || '（本章尚未生成剧本）'}
-
-【当前这一页分镜】
-${blockText.trim()}`
-}
-
-/** 页级协议（无「第X格」）的校正：只动页级字段，不引入分格。 */
-function buildPageLevelPolishPrompt(blockText: string, scriptContext?: string): string {
-  return `你是条漫分镜校对员。请对下面这一页分镜做「格式与信息完整度」的校正，输出修正后的这一页分镜。
-
-【只允许做这些校正】
-- 补齐或修正「画面」：写成整页的视觉事实（在哪、什么时候、谁在什么位置朝哪个方向、光从哪来、这一页的视觉重心是什么），60~120 字，一行写完；**不得改成逐格描述**。
-- 台词类拆清楚：把 对白 / 画外 / 心声 / 旁白 分到正确的行，补全说话人，正文用中文引号；旁白不带说话人与引号。
-- 画外判据：声源不在本页画面内才写画外；死者的虚影、幻觉里的人物只要形体出现在画面内，一律写对白。
-- 「出场资产」原样保留编号与状态；原文缺状态时才按上下文补状态名，不得编造清单外的资产或编号。
-- 分镜说明书五行（剧情目的 / 剧情范围 / 剧情内容 / 页面容量 / 页面结尾）原样保留；原本缺的可以补一句，已写好的不得改写。
-
-【必须遵守】
-- 剧情、画面事实、台词文字与说话人一律不得改动、增删或润色；不要补写剧本里没有的情节。
-- 不写「第X格」，不写景别、镜头、人物、动作、表情、音效、光效、备注、分栏、主格、出血、气泡位置。
-- 只输出这一页分镜文本，不要输出其它页；不要解释、不要代码块、不要输出 ## 分镜 N 页头行。
-
-【输出格式】
-${outputFormatSpec('storyboard')}
-
-【所属章节漫画剧本（仅供核对本页说话人与剧情，不要据此增删本页内容）】
-${scriptContext?.trim() || '（本章尚未生成剧本）'}
-
-【当前这一页分镜】
-${blockText.trim()}`
-}
-
-/** 单页分镜 AI 优化执行：一次 LLM 调用，返回校正后的原文与解析结果。 */
-export async function polishPanelBlock(options: { model: ModelConfig; blockText: string; scriptContext?: string }): Promise<{ text: string; cells: LongProjectStoryboardCell[] }> {
-  const result = await llmService.call({ modelConfig: options.model, userMessage: buildPanelPolishPrompt(options.blockText, options.scriptContext) })
-  if (!result.success || !result.content) throw new Error(result.error || '模型没有返回内容')
-  const text = result.content.trim()
-  const cells = parsePanelBlock(text)
-  // 页级输出没有格标题，cells 为空是正常情形；至少要能解析出一个页块（有「画面」）
-  if (!cells.length && !parsePageLevelBlock(text, [], '', {})) throw new Error('模型返回内容无法解析为分镜页块，请重试')
-  return { text, cells }
-}

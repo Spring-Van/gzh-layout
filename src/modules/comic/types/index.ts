@@ -687,6 +687,13 @@ export interface LongProjectData {
   chapterAnalyses?: LongProjectChapterDoc[]
   /** 每章一份的漫画剧本文档（管线第二环节产物） */
   chapterScripts?: LongProjectChapterDoc[]
+  /**
+   * 画面描述提示词里「资产名册」末尾的说明段（项目级，整段可改写）。
+   *
+   * 缺省/空串 = 用 `DEFAULT_ASSET_ROSTER_NOTES`；支持 `{{本镜}}` / `{{编号}}` 占位符，
+   * 逐镜与整章共用同一份文案（整章没有「本镜」概念，那行会自动消失）。
+   */
+  assetRosterNotes?: string
 }
 
 /* ============================================================
@@ -1117,7 +1124,6 @@ export type TemplateType =
   | 'script'
   | 'extract'
   | 'asset-prompt'
-  | 'storyboard'
   | 'panel-prompt'
   | 'panel-prompt-chapter'
   | 'style'

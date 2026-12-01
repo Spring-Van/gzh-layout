@@ -10,7 +10,6 @@ import {
 } from '../../src/modules/comic/services/panelCastService';
 import {
   parsePanelPromptOutput,
-  splitCastBlock,
 } from '../../src/modules/comic/services/panelPromptService';
 import type { LongProjectAsset, LongProjectStoryboardAssetBinding } from '../../src/modules/comic/types';
 
@@ -18,8 +17,8 @@ import type { LongProjectAsset, LongProjectStoryboardAssetBinding } from '../../
  * 出场资产名册与绑定译码。
  *
  * 2026-11-30 起没有独立的「判定」环节：出场资产由画面描述推导同一次调用产出
- * （Markdown 正文 + `【出场资产】` JSON 区块），所以这里锁四件事：
- * 编号名册、区块切分（正文不含 JSON）、五道校验关、并库时不抹掉人工绑定。
+ * （一个 JSON 对象：`分镜序号` / `画面描述` / `出场资产`），所以这里锁四件事：
+ * 编号名册、JSON 解析（正文与 JSON 不互相污染）、五道校验关、并库时不抹掉人工绑定。
  */
 
 function makeAsset(overrides: Partial<LongProjectAsset> & Pick<LongProjectAsset, 'id' | 'name' | 'type'>): LongProjectAsset {
@@ -83,58 +82,64 @@ describe('panelCast · 判定上下文格式（手工改绑仍用）', () => {
   });
 });
 
-describe('panelCast · 出场资产区块', () => {
-  it('正文与区块被切开，正文里不残留 JSON', () => {
+describe('panelCast · JSON 协议输出', () => {
+  it('画面描述按行拼回正文，出场资产解析成编号条目', () => {
+    const raw = JSON.stringify({
+      分镜序号: 2,
+      画面描述: ['漫画版面：2 格 · 上下双格。', '第1格：', '画面内容：林小雨站在教室门口。'],
+      出场资产: [
+        { 资产编号: 'A1', 状态编号: ['A1-1'], 原文依据: '林小雨站在教室门口' },
+        { 资产编号: 'S1', 状态编号: [] },
+      ],
+    });
+    const output = parsePanelPromptOutput(raw);
+    expect(output.source).toBe('json');
+    expect(output.body).toBe('漫画版面：2 格 · 上下双格。\n第1格：\n画面内容：林小雨站在教室门口。');
+    expect(output.body).not.toContain('资产编号');
+    expect(output.cast).toEqual([
+      { asset: 'A1', states: ['A1-1'], evidence: '林小雨站在教室门口' },
+      { asset: 'S1', states: [], evidence: '' },
+    ]);
+  });
+
+  it('容许 ```json 围栏、前后解释文字与真实的换行；整章数组也取第一条', () => {
     const raw = [
-      '漫画版面：2 格 · 上下双格。',
-      '第1格：',
-      '画面内容：林小雨站在教室门口。',
-      '',
-      '【出场资产】',
+      '好的，以下是结果：',
       '```json',
-      '[{"asset":"A1","states":["A1-1"]},{"asset":"S1","states":["S1-1"]}]',
+      '{',
+      '  "分镜序号": 3,',
+      '  "画面描述": "漫画版面：1 格 · 整页单格。',
+      '第1格：',
+      '画面内容：空镜。",',
+      '  "出场资产": []',
+      '}',
       '```',
     ].join('\n');
     const output = parsePanelPromptOutput(raw);
-    expect(output.hasCastBlock).toBe(true);
-    expect(output.body).toContain('漫画版面：2 格');
-    expect(output.body).not.toContain('出场资产');
-    expect(output.body).not.toContain('```');
-    expect(output.cast).toEqual([
-      { asset: 'A1', states: ['A1-1'], evidence: '' },
-      { asset: 'S1', states: ['S1-1'], evidence: '' },
-    ]);
+    expect(output.source).toBe('json');
+    expect(output.body).toContain('第1格：\n画面内容：空镜。');
+    expect(output.cast).toEqual([]);
   });
 
-  it('没有区块时整段都是正文，不抛异常', () => {
+  it('没有 JSON 时整段都是正文，绑定退回名称扫描', () => {
     const output = parsePanelPromptOutput('漫画版面：1 格 · 整页单格。');
-    expect(output.hasCastBlock).toBe(false);
+    expect(output.source).toBe('text');
     expect(output.cast).toEqual([]);
     expect(output.body).toBe('漫画版面：1 格 · 整页单格。');
-    expect(splitCastBlock('').body).toBe('');
+    expect(parsePanelPromptOutput('').body).toBe('');
   });
 
-  it('兼容 ## 出场资产 / 出场资产： 等写法', () => {
-    const marked = parsePanelPromptOutput('正文\n\n## 出场资产\n[{"asset":"A1","states":[]}]');
-    expect(marked.hasCastBlock).toBe(true);
-    expect(marked.body).toBe('正文');
-    expect(marked.cast[0].asset).toBe('A1');
-    const colon = parsePanelPromptOutput('正文\n出场资产：[{"asset":"P1","states":["P1-1"]}]');
-    expect(colon.hasCastBlock).toBe(true);
-    expect(colon.cast[0].asset).toBe('P1');
-  });
-
-  it('模型把 states 写成字符串、asset 写成 code 也能收', () => {
+  it('模型把 状态编号 写成字符串、用英文键也能收', () => {
     expect(parseRawCastItems('[{"code":"A1","state":"A1-2","evidence":"黑甲"}]')).toEqual([
       { asset: 'A1', states: ['A1-2'], evidence: '黑甲' },
     ]);
-    expect(parseRawCastItems('{"panels":[{"panel":7,"cast":[{"asset":"S1","states":[]}]}]}')).toEqual([
+    expect(parseRawCastItems('{"分镜":[{"分镜序号":7,"出场资产":[{"资产编号":"S1","状态编号":[]}]}]}')).toEqual([
       { asset: 'S1', states: [], evidence: '' },
     ]);
   });
 
   it('同一「资产::状态」重复声明只保留一条', () => {
-    expect(parseRawCastItems('[{"asset":"A1","states":["A1-1"]},{"asset":"A1","states":["A1-1"]}]')).toHaveLength(1);
+    expect(parseRawCastItems('[{"资产编号":"A1","状态编号":["A1-1"]},{"资产编号":"A1","状态编号":["A1-1"]}]')).toHaveLength(1);
   });
 
   it('完全不是 JSON 时返回空数组，不抛异常', () => {

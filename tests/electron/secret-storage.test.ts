@@ -51,4 +51,24 @@ describe('SecretStorage', () => {
     const storage = new SecretStorage(createAdapter(false));
     expect(() => storage.protect('secret')).toThrow(SecretStorageUnavailableError);
   });
+
+  it('解密失败时清空该字段而不是抛错（userData 搬家 / 换机器后旧密文失效）', () => {
+    const storage = new SecretStorage({
+      isEncryptionAvailable: () => true,
+      encryptString: (value) => Buffer.from(value, 'utf8'),
+      // 模拟 DPAPI 密钥已更换：任何密文都解不开
+      decryptString: () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.'); },
+    });
+    const failures: unknown[] = [];
+    const record = { id: 'm1', name: '模型', apiKey: 'safe-storage:v1:AAAA', baseUrl: 'https://x' };
+
+    expect(storage.reveal('safe-storage:v1:AAAA', (e) => failures.push(e))).toBeUndefined();
+    expect(storage.revealFields(record, ['apiKey'], (e) => failures.push(e))).toEqual({
+      id: 'm1', name: '模型', apiKey: undefined, baseUrl: 'https://x',
+    });
+    // 明文与非密钥字段原样保留，且只有解密失败的字段触发回调
+    expect(storage.reveal('plain')).toBe('plain');
+    expect(storage.reveal(undefined)).toBeUndefined();
+    expect(failures.length).toBe(2);
+  });
 });

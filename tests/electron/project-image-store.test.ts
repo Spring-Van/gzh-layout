@@ -530,3 +530,58 @@ describe('deleteProjectCascade 的图片回收', () => {
     expect(existsSync(betaDir)).toBe(true);
   });
 });
+
+describe('写盘失败时内存状态回滚（幽灵项目）', () => {
+  /** 让 ComicDatabaseService 的主库 store.save 抛出指定错误。 */
+  const failNextSave = (service: InstanceType<typeof ComicDatabaseService>, code: string) => {
+    const store = (service as unknown as { store: { save: () => void } }).store;
+    return vi.spyOn(store, 'save').mockImplementation(() => {
+      throw Object.assign(new Error(`operation not permitted, open comic-gen.json.tmp`), { code });
+    });
+  };
+
+  it('saveProject 新建写盘失败：内存里不留项目，错误原样抛出', async () => {
+    const service = new ComicDatabaseService();
+    await service.init();
+    const project = makeLongProject('deadbeef-0000-0000-0000-000000000000', '幽灵项目');
+    const spy = failNextSave(service, 'EPERM');
+
+    await expect(service.saveProject(project)).rejects.toMatchObject({ code: 'EPERM' });
+
+    expect(service.getProject(project.id)).toBeNull();
+    expect(service.getAllProjects().some((p) => p.id === project.id)).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('saveProject 更新写盘失败：内存里保留写盘前的旧版本', async () => {
+    const service = new ComicDatabaseService();
+    await service.init();
+    const project = makeLongProject('deadbeef-0000-0000-0000-000000000001', '原名');
+    await service.saveProject(project);
+    const spy = failNextSave(service, 'EPERM');
+
+    await expect(service.saveProject({ ...project, name: '新名' })).rejects.toMatchObject({ code: 'EPERM' });
+
+    expect(service.getProject(project.id)?.name).toBe('原名');
+    spy.mockRestore();
+  });
+
+  it('deleteProjectCascade 写盘失败：项目及关联数据全部回滚，错误原样抛出', async () => {
+    const service = new ComicDatabaseService();
+    await service.init();
+    const project = makeLongProject('deadbeef-0000-0000-0000-000000000002', '待删项目');
+    await service.saveProject(project);
+    service.saveProjectAsset({
+      id: 'asset-x', projectId: project.id, name: '资产', type: 'character',
+      aliases: [], fixedTraits: [], variants: [], status: 'confirmed', sourceChapterIds: [],
+      createdAt: 1, updatedAt: 1,
+    } as never);
+    const spy = failNextSave(service, 'EPERM');
+
+    await expect(service.deleteProjectCascade(project.id)).rejects.toMatchObject({ code: 'EPERM' });
+
+    expect(service.getProject(project.id)?.name).toBe('待删项目');
+    expect(service.getProjectAssetsByProjectId(project.id).length).toBe(1);
+    spy.mockRestore();
+  });
+});

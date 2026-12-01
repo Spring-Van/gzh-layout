@@ -3,7 +3,7 @@
   <div class="flex h-full min-h-0 flex-col overflow-hidden bg-app-bg text-text-primary">
     <!-- 顶部操作区：Teleport 到主页面 tab 行右侧容器（#storyboard-actions）
          动作组由内容阶段决定（页签行「分镜」下拉 / 右栏「分镜 | 绘画」共用同一状态）；资产常驻。
-         出场资产**不需要单独判定**：画面描述推导时同一次调用就产出绑定（正文 + 出场资产区块）。 -->
+         出场资产**不需要单独判定**：画面描述推导时同一次调用就产出绑定（返回一个 JSON，正文与出场资产各一段）。 -->
     <Teleport v-if="actionsTarget" :to="actionsTarget">
       <!-- 分镜阶段只有「批量推导画面」一个主流程：绑定随推导一起产出，不再有独立的判定按钮 -->
       <template v-if="stage === 'storyboard'">
@@ -250,6 +250,7 @@
       :build-chapter-prompt="buildChapterPromptPreview"
       :build-copy-text="buildCopyText"
       :create-template="createPanelPromptTemplate"
+      :edit-roster-notes="openRosterNotesEditor"
       @confirm="runBatchPrompts"
       @import="promptImportVisible = true"
     />
@@ -266,7 +267,15 @@
       :busy="currentPanel ? promptBusyIds.has(currentPanel.id) : false"
       :build-prompt="buildSinglePromptPreview"
       :create-template="createPanelPromptTemplate"
+      :edit-roster-notes="openRosterNotesEditor"
       @confirm="runSinglePrompt"
+    />
+
+    <!-- 资产名册说明段：画面描述提示词里名册列表之后那几段（项目级，整段可改写） -->
+    <AssetRosterNotesModal
+      v-model="rosterNotesVisible"
+      :value="rosterNotes"
+      @save="saveRosterNotes"
     />
 
     <!-- 大图预览：分镜成图可删；查看**资产图**（中栏底部）时 removable=false，不提供删除 -->
@@ -351,9 +360,9 @@
  * **绑定有两个来源，都只写 `panel.assetBindings`，绝不进 imagePrompt**：
  * 1. 出处对位（`services/panelEvidenceService`）：资产提取时每个视觉状态已标好「出自哪一镜」，
  *    确认落库后由 `syncPanelsAutoBindings` 查表，零成本、状态确定 —— 这是**没有画面描述时**的初始绑定；
- * 2. **画面描述推导同时产出**（2026-11-30 起，`parsePanelPromptOutput`）：同一次调用先写 Markdown 正文，
- *    再在末尾输出 `【出场资产】` JSON 区块；正文进 `artwork.imagePrompt`，区块解析成绑定并以
- *    `model` 来源合并（手工绑定永远保留）。独立判定入口已下线，不再需要单独跑一次。
+ * 2. **画面描述推导同时产出**（2026-11-30 起，`parsePanelPromptOutput`）：同一次调用返回一个 JSON 对象
+ *    （`分镜序号` / `画面描述` / `出场资产`）；`画面描述` 按行拼成 Markdown 进 `artwork.imagePrompt`，
+ *    `出场资产` 译成绑定并以 `model` 来源合并（手工绑定永远保留）。独立判定入口已下线，不再需要单独跑一次。
  * 镜头 / 景别 / 分格 / 台词归属这些**画面语言由画面描述环节生成**（落 `artwork.imagePrompt`），不回写剧本原文。
  * 画面描述按「依次推导」执行（滑动窗口携带前文），生图自动携带绑定资产参考图。
  */
@@ -368,6 +377,7 @@ import { imageGenerationService } from '@comic/services/imageGenerationService'
 import { RECOMMENDED_TEMPLATES } from '@comic/services/promptTemplateRegistry'
 import {
   DEFAULT_PREV_PANEL_WINDOW,
+  PANEL_OUTPUT_SPEC_TITLE,
   bindingScanPrompt,
   buildChapterOutline,
   buildChapterPanelPromptPrompt,
@@ -397,6 +407,7 @@ import PanelContentEditor, { type PanelEditPayload } from '@comic/components/pan
 import TabPanel from '@comic/components/common/TabPanel.vue'
 import PanelPromptPanel, { type PanelRefConfig, type TypedRefGroup } from '@comic/components/panel-gen/PanelPromptPanel.vue'
 import PanelPromptGenerateModal from '@comic/components/panel-gen/PanelPromptGenerateModal.vue'
+import AssetRosterNotesModal from '@comic/components/panel-gen/AssetRosterNotesModal.vue'
 import PanelImageAdjustModal from '@comic/components/panel-gen/PanelImageAdjustModal.vue'
 import StoryboardContextMenu, { type StoryboardMenuAction } from '@comic/components/StoryboardContextMenu.vue'
 import StoryboardMergeDialog from '@comic/components/StoryboardMergeDialog.vue'
@@ -571,6 +582,28 @@ const currentRun = computed(() => {
 })
 const panels = computed(() => currentRun.value?.panels ?? [])
 const chapterOutline = computed(() => buildChapterOutline(panels.value))
+
+/**
+ * 项目级「资产名册说明段」：画面描述提示词里名册列表之后那几段。
+ * 空串 = 用内置默认文案（见 `DEFAULT_ASSET_ROSTER_NOTES`）。
+ */
+const rosterNotes = computed(() => project.value?.longProjectData?.assetRosterNotes ?? '')
+const rosterNotesVisible = ref(false)
+
+/** 保存说明段（空串 = 恢复默认）。说明段只影响提示词拼装，不落任何缓存，保存后预览自动重算。 */
+async function saveRosterNotes(text: string) {
+  await props.mutateLongProjectData((data) => {
+    const next = text.trim()
+    if (next) data.assetRosterNotes = next
+    else delete data.assetRosterNotes
+  })
+  toast.success(text.trim() ? '资产说明已保存，预览已按新文案重算' : '已恢复默认资产说明')
+}
+
+/** 打开资产说明编辑器（批量 / 单镜弹窗都有入口）。 */
+function openRosterNotesEditor() {
+  rosterNotesVisible.value = true
+}
 
 // ========== 资产接力引导（有分镜但本章资产未就绪 → 引导去资产 tab） ==========
 
@@ -1250,11 +1283,11 @@ watch(
 /** 整章画面描述手动导入（外部 AI 代跑「整章一次生成」后回贴）。 */
 const promptImportVisible = ref(false)
 
-/** 导入预览：按分镜标记对位，标出命中的镜号与方式。 */
+/** 导入预览：按 `分镜序号` 对位，标出命中的镜号。 */
 function parsePromptImportPreview(content: string): { title: string; items: string[] } {
   const parsed = parseChapterPanelPrompts(content, panels.value.map((panel) => ({ id: panel.id, order: panel.order })))
-  if (!parsed.entries.length) throw new Error('没有解析出任何分镜描述，请检查内容是否为空。')
-  const head = parsed.mode === 'marked' ? `按 ## 分镜 N 对位到 ${parsed.entries.length} 个分镜` : `未找到分镜标记，按顺序对位到 ${parsed.entries.length} 个分镜（请核对序号）`
+  if (!parsed.entries.length) throw new Error('没有解析出任何分镜描述：请确认粘贴的是协议 JSON（{"分镜":[…]}, 每镜含 分镜序号 / 画面描述 / 出场资产）。')
+  const head = `按 JSON 对位到 ${parsed.entries.length} 个分镜`
   const items = parsed.entries.map((entry) => `分镜 ${entry.order}：${entry.prompt.slice(0, 40)}${entry.prompt.length > 40 ? '…' : ''}`)
   if (parsed.missingOrders.length) items.push(`未对上（保持原样）：分镜 ${parsed.missingOrders.join('、')}`)
   return { title: head, items }
@@ -1274,9 +1307,9 @@ async function confirmPromptImport(content: string) {
       toast.error('没有解析出任何分镜描述')
       return
     }
-    // 导入的外部结果同样带出场资产区块 → 与内置推导走同一条落库路径（正文 + 绑定）
+    // 导入的外部结果同样是协议 JSON → 与内置推导走同一条落库路径（正文 + 绑定）
     await upsertPromptResults(parsed.entries.map((entry) => ({ panelId: entry.panelId, body: entry.prompt, cast: entry.cast })), 'manual')
-    // 兜底：外部结果没带出场资产区块时，退回确定性名称扫描
+    // 兜底：外部结果没带出场资产时，退回确定性名称扫描
     if (parsed.entries.every((entry) => !entry.cast.length)) {
       syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
     }
@@ -1454,10 +1487,12 @@ function buildPromptForPanel(panel: LongProjectStoryboardPanel, index: number, t
     prevEntries: prevEntriesOf(index),
     targetImageModel: imageModelName.value,
     // 资产名册：描述里必须写库里的规范名，同时带本次调用专用短编号，
-    // 模型据此在 `【出场资产】` 区块里回答，程序再把编号译回 id。
+    // 模型据此在返回 JSON 的 `出场资产` 里回答，程序再把编号译回 id。
     // 🔴 必须与解析侧（`currentCastRoster`）用**同一份**资产列表：编号是按列表顺序现算的，
     // 两边列表不同 → 同一个 `A3` 指的不是同一个资产，绑定就会静默错位。
     assets: toRaw(castRosterAssets.value),
+    // 名册末尾说明段：项目级可整段改写（默认文案见 DEFAULT_ASSET_ROSTER_NOTES）
+    rosterNotes: rosterNotes.value,
   })
 }
 
@@ -1471,6 +1506,7 @@ function buildChapterPromptFor(template: PromptTemplate | null): string {
     targetImageModel: imageModelName.value,
     // 与逐镜版同一份名册（也同一份解析名册），保证编号口径一致
     assets: toRaw(castRosterAssets.value),
+    rosterNotes: rosterNotes.value,
   })
 }
 
@@ -1491,14 +1527,20 @@ function buildChapterPromptPreview(template: PromptTemplate | null): string {
  * 内置调用是逐镜的、本就知道是哪一镜，不需要标记；写进模板反而污染内置输出。
  */
 const COPY_FORMAT_NOTE = `【输出格式要求】
-为每一镜各输出一段，逐镜之间用 ## 分镜 N 标题行分段；N 必须与上面的分镜序号一致，按序号递增，不遗漏、不新增、不打乱顺序。
-每段只写该镜的纯画面内容：标题下面第一行「漫画版面：」，随后逐格用普通正文行「第1格：」「第2格：」组织（不要用 Markdown 标题），每格写「景别与镜头：」「画面内容：」「表现元素：」「文字元素：」；不要输出参考图清单、图号、共用属性或全局画风。`
+只输出一个 JSON 对象，不要解释文字、代码块围栏或 Markdown 标题：
+{"分镜":[{"分镜序号":1,"画面描述":["漫画版面：…","第1格：","景别与镜头：…"],"出场资产":[{"资产编号":"A1","状态编号":["A1-1"],"原文依据":"本镜原句"}]}]}
+每个分镜一条，分镜序号必须与上面的序号一致，按序号递增，不遗漏、不新增、不打乱顺序；画面描述一行一个元素（第 1 个元素写「漫画版面：」，随后逐格写「第1格：」「景别与镜头：」「画面内容：」「表现元素：」「文字元素：」）；出场资产只取名册方括号里的编号，没有就写 []；不要输出参考图清单、图号、共用属性或全局画风。`
 
 /** 复制到外部 AI 的文本：整章一次 → 与内置调用完全一致；逐镜依次 → 全章逐镜拼接 + 输出格式要求。 */
 function buildCopyText(template: PromptTemplate | null, source: 'per-panel' | 'chapter'): string {
   if (!template) return ''
   if (source === 'chapter') return buildChapterPromptFor(template)
-  const parts = panels.value.map((panel, index) => `## 分镜 ${panel.order}\n${buildPromptForPanel(panel, index, template)}`)
+  // 逐镜提示词各自带一段返回协议 → 复制时切掉，文末只保留一份（COPY_FORMAT_NOTE），
+  // 否则 50 镜就是 50 份一模一样的协议，白烧上下文。
+  const parts = panels.value.map((panel, index) => {
+    const prompt = buildPromptForPanel(panel, index, template).split(`\n\n${PANEL_OUTPUT_SPEC_TITLE}`)[0]
+    return `## 分镜 ${panel.order}\n${prompt}`
+  })
   return [COPY_FORMAT_NOTE, ...parts].join('\n\n')
 }
 
@@ -1539,7 +1581,7 @@ async function generalRunPrompts(options: { modelId: string; templateId: string 
   targets.forEach(({ panel }) => promptBusyIds.add(panel.id))
   let failed = 0
   let dropped = 0
-  // 模型没按协议输出出场资产区块的镜：留到最后用确定性名称扫描兜底绑定
+  // 模型没按 JSON 协议返回（整段当正文）的镜：留到最后用确定性名称扫描兜底绑定
   const missingCastPanels: string[] = []
   try {
     for (const { panel, index } of targets) {
@@ -1550,7 +1592,7 @@ async function generalRunPrompts(options: { modelId: string; templateId: string 
         const output = parsePanelPromptOutput(raw)
         const stats = await upsertPromptResults([{ panelId: panel.id, body: output.body, cast: output.cast }])
         dropped += stats.dropped
-        if (!output.hasCastBlock) missingCastPanels.push(panel.id)
+        if (output.source === 'text') missingCastPanels.push(panel.id)
       } catch (error) {
         failed += 1
         console.error(`[分镜推导] 分镜${panel.order} 失败:`, error)
@@ -1559,8 +1601,8 @@ async function generalRunPrompts(options: { modelId: string; templateId: string 
         promptBusyIds.delete(panel.id)
       }
     }
-    // 兜底：只要有镜没按协议给区块，就整章再跑一遍确定性名称扫描（以 model 绑定优先，
-    // 扫描只会补出「区块没提到、但描述里写了名字」的资产；给了区块的镜不必再扫，
+    // 兜底：只要有镜没按 JSON 协议返回，就整章再跑一遍确定性名称扫描（以 model 绑定优先，
+    // 扫描只会补出「JSON 没提到、但描述里写了名字」的资产；按协议返回的镜不必再扫，
     // 但扫描是整章口径 —— 这点额外绑定是可接受代价，总好过那些镜完全没有参考图）。
     if (missingCastPanels.length) syncBindingsAfterPromptWrite(new Map())
   } finally {
@@ -1571,7 +1613,7 @@ async function generalRunPrompts(options: { modelId: string; templateId: string 
 }
 
 /**
- * 整章一次：一次 LLM 调用产出全章各镜描述，按 `## 分镜 N` 标题分段对位写回。
+ * 整章一次：一次 LLM 调用产出全章各镜描述（协议 JSON 的 `分镜` 数组），按 `分镜序号` 对位写回。
  *
  * 与逐镜的差别：调用 1 次（快、便宜、上下文全局一致），但没有滑动窗口的「已生成描述」做
  * 连续性锚点，且长章可能被截断 / 模型漏段 —— 因此对位失败会逐条提示，未对上的镜保持原状、
@@ -1607,14 +1649,14 @@ async function runChapterPrompts(options: { modelId: string; templateId: string 
     if (missingPanelIds.length) {
       await upsertArtworksBatch(missingPanelIds.map((panelId) => ({ panelId, patch: { promptStatus: 'failed' as const } })))
     }
-    // 兜底：整章都没有出场资产区块时，退回确定性名称扫描（有区块就以区块为准）
+    // 兜底：整章都没有出场资产时，退回确定性名称扫描（有就以 JSON 为准）
     if (parsed.entries.length && parsed.entries.every((entry) => !entry.cast.length)) {
       syncBindingsAfterPromptWrite(new Map(parsed.entries.map((entry) => [entry.panelId, entry.prompt])))
     }
     if (stats.dropped) toast.warning(`有 ${stats.dropped} 条出场资产编号不在本章名册，已丢弃（核对提示词里的名册或重新确认资产）`)
     const ok = parsed.entries.length
-    if (parsed.mode === 'sequential' && ok) {
-      toast.info('模型未输出分镜标记，已按顺序对位，请逐镜核对')
+    if (parsed.matchedBy === 'position' && ok) {
+      toast.info('模型没给分镜序号，已按输出顺序对位，请逐镜核对')
     }
     toast[parsed.missingOrders.length ? 'warning' : 'success'](
       `整章推导完成：成功 ${ok}，未对上 ${parsed.missingOrders.length}`,
@@ -1646,7 +1688,7 @@ async function runSinglePrompt(options: { modelId: string; templateId: string; p
     const output = parsePanelPromptOutput(raw)
     const stats = await upsertPromptResults([{ panelId: panel.id, body: output.body, cast: output.cast }])
     // 兜底：这一镜没按协议给区块时，退回名称扫描（给了区块就以区块为准）
-    if (!output.hasCastBlock) syncBindingsAfterPromptWrite(new Map([[panel.id, output.body]]))
+    if (output.source === 'text') syncBindingsAfterPromptWrite(new Map([[panel.id, output.body]]))
     if (stats.dropped) toast.warning(`有 ${stats.dropped} 条出场资产编号不在本章名册，已丢弃`)
     toast.success('画面描述已生成')
   } catch (error) {
@@ -1721,11 +1763,11 @@ function syncBindingsAfterPromptWrite(promptOverrides: Map<string, string>) {
 // ========== 画面推导产出的出场资产 → 分镜绑定（2026-11-30） ==========
 //
 // 独立的「批量绑定资产／判定本镜资产」已下线：出场资产由画面描述推导**同一次调用**产出
-// （Markdown 正文 + 末尾 `【出场资产】` JSON 区块），这里负责把区块译成绑定。
+// （一个 JSON：`分镜序号` / `画面描述` / `出场资产`），这里负责把 `出场资产` 译成绑定。
 //
 // 为什么仍然分成两条写入路径：正文进 `artwork.imagePrompt`（会原样发给生图模型），
-// 绑定进 `panel.assetBindings`。区块在解析层就已剥离（`parsePanelPromptOutput`），
-// 因此 JSON 永远不会混进生图正文。
+// 绑定进 `panel.assetBindings`。解析层（`parsePanelPromptOutput`）只取 `画面描述` 数组拼回
+// Markdown，JSON 外壳永远不会混进生图正文。
 
 /** 本镜已绑定条数（底部提示；绑定明细在中栏「资产」页签改）。 */
 const currentPanelCastCount = computed(() => currentPanel.value?.assetBindings?.length ?? 0)
@@ -1788,7 +1830,7 @@ async function upsertPromptResults(
         })
       }
 
-      // 2) 出场资产 → 绑定（模型没输出区块时不动已有绑定）
+      // 2) 出场资产 → 绑定（模型没给这一项时不动已有绑定）
       if (!result.cast.length || !roster.entries.length) continue
       const index = orderedPanels.findIndex((item) => item.id === panel.id)
       // 上一镜的绑定在循环里已被本次结果更新 → 状态延续与逐镜推导口径一致

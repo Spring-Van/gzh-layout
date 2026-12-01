@@ -11,13 +11,15 @@ import { bindingIdentityKey } from './promptAssetService'
  * 出场资产名册与绑定译码（**纯函数层**，不含任何 LLM 调用）。
  *
  * 🔴 2026-11-30 改版：**不再有独立的「批量绑定资产／判定本镜资产」环节**。
- * 出场资产由画面描述推导**同一次调用**产出（正文 + `【出场资产】` JSON 区块），
+ * 出场资产由画面描述推导**同一次调用**产出：模型只返回一个 JSON 对象
+ * （`分镜序号` / `画面描述` / `出场资产`），正文与绑定在同一次响应里各自落库。
  * 本文件负责：给名册编号（`buildCastRoster`）、把模型回的编号译回 id（`toCastBindings`）、
  * 与已有绑定合并（`mergeCastBindings`）。
  *
- * 为什么仍然要独立解析而不是把 JSON 留在正文里：`imagePrompt` 会**原样**发给生图模型，
- * 混进去的 JSON 会被当成要绘制的文字。所以正文与区块必须在解析层就切开（见
- * `panelPromptService.parsePanelPromptOutput`），绑定只写 `panel.assetBindings`。
+ * 为什么正文要包在 JSON 里而不是「Markdown + 附加区块」：`imagePrompt` 是**原样**发给
+ * 生图模型的，正文与旁路数据必须结构上分开，不能靠文本标记切分（模型少写一个标记、
+ * 多写一行解释就切坏）。JSON 由 `panelPromptService.parsePanelPromptOutput` 解出，
+ * 只把 `画面描述` 数组拼回 Markdown 交给生图，`出场资产` 只写 `panel.assetBindings`。
  *
  * 三条边界：
  * 1. 只认名册编号：名册外的名字一律丢弃（模型编造资产是最大误差源）；
@@ -143,13 +145,75 @@ export interface RawCastItem {
   evidence: string
 }
 
-/** 去掉围栏与常见脏尾，尽量让 JSON 能 `JSON.parse`：去行尾逗号、去 BOM、全角引号转半角。 */
-function repairJson(text: string): string {
-  return text
-    .replace(/^\uFEFF/, '')
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’]/g, "'")
-    .replace(/,\s*([}\]])/g, '$1')
+/**
+ * 把字符串里的**真换行 / 制表符**转义掉。
+ *
+ * 画面描述是整页 Markdown（几十行），模型十次有八次会直接在 JSON 字符串里换行，
+ * 那是非法 JSON，`JSON.parse` 必炸 —— 而这里换行本来就该是正文的一部分，
+ * 转义后语义完全不变，属于零风险修复。
+ */
+function escapeRawControlChars(text: string): string {
+  let result = ''
+  let inString = false
+  let escaped = false
+  for (const char of text) {
+    if (!inString) {
+      if (char === '"') inString = true
+      result += char
+      continue
+    }
+    if (escaped) {
+      result += char
+      escaped = false
+      continue
+    }
+    if (char === '\\') {
+      result += char
+      escaped = true
+      continue
+    }
+    if (char === '"') {
+      result += char
+      inString = false
+      continue
+    }
+    if (char === '\n') {
+      result += '\\n'
+      continue
+    }
+    if (char === '\r') continue
+    if (char === '\t') {
+      result += '\\t'
+      continue
+    }
+    result += char
+  }
+  return result
+}
+
+/**
+ * 尽量把模型吐出的 JSON 片段解析出来。
+ *
+ * 按**从轻到重**尝试，顺序有讲究：先按原样解析，原样能过就绝不动内容 ——
+ * 内容里的中文引号（`原文依据：“他把外套甩在椅背上”`）被当成结构引号替换掉会直接毁掉 JSON。
+ * 只有原样失败时才依次试：转义裸换行 → 去行尾逗号 → 全角引号当分隔符。
+ */
+function tryParseJson(text: string): unknown {
+  const base = text.replace(/^\uFEFF/, '')
+  const candidates = [
+    base,
+    base.replace(/,\s*([}\]])/g, '$1'),
+    base.replace(/[“”]/g, '"').replace(/[‘’]/g, "'"),
+    base.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/,\s*([}\]])/g, '$1'),
+  ]
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(escapeRawControlChars(candidate))
+    } catch {
+      // 换下一种修复
+    }
+  }
+  return undefined
 }
 
 /** 从 `start`（必须是 `{` 或 `[`）开始找配平的结束下标；找不到返回 -1。 */
@@ -176,8 +240,8 @@ function findBalancedEnd(text: string, start: number): number {
 }
 
 /** 从一段文本里抠出**所有**顶层 JSON 片段并解析（容忍 ```json 围栏与前后夹杂的解释文字）。 */
-function extractJsonChunks(text: string): unknown[] {
-  const cleaned = text.replace(/```[a-zA-Z]*/g, '')
+export function extractJsonValues(text: string): unknown[] {
+  const cleaned = String(text ?? '').replace(/```[a-zA-Z]*/g, '')
   const chunks: unknown[] = []
   let index = 0
   while (index < cleaned.length) {
@@ -185,73 +249,46 @@ function extractJsonChunks(text: string): unknown[] {
     if (char !== '{' && char !== '[') { index += 1; continue }
     const end = findBalancedEnd(cleaned, index)
     if (end < 0) { index += 1; continue }
-    try {
-      chunks.push(JSON.parse(repairJson(cleaned.slice(index, end + 1))))
-      index = end + 1
-    } catch {
+    const value = tryParseJson(cleaned.slice(index, end + 1))
+    if (value === undefined) {
       // 这一段不是合法 JSON，从下一个字符重新找起点
       index += 1
+      continue
     }
+    chunks.push(value)
+    index = end + 1
   }
   return chunks
 }
 
-/** 单条 cast 的宽松归一（模型常把 states 写成字符串、把 asset 写成 assetId/code）。 */
-function normalizeCastItem(value: unknown): RawCastItem | null {
-  if (!value || typeof value !== 'object') return null
+/**
+ * 单条 cast 的宽松归一。
+ *
+ * 协议键是中文（资产编号 / 状态编号 / 原文依据），英文旧键与常见别名只为容错；
+ * 模型把 `状态编号` 写成字符串也收（单状态是最常见的偷懒写法）。
+ */
+export function coerceCastItem(value: unknown): RawCastItem | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
-  const asset = String(record.asset ?? record.assetId ?? record.code ?? record.编号 ?? '').trim()
+  const asset = String(record.资产编号 ?? record.资产 ?? record.asset ?? record.assetId ?? record.code ?? record.编号 ?? '').trim()
   if (!asset) return null
-  const rawStates = record.states ?? record.state ?? record.状态
+  const rawStates = record.状态编号 ?? record.状态 ?? record.states ?? record.state
   const states = (Array.isArray(rawStates) ? rawStates : rawStates ? [rawStates] : [])
     .map((state) => String(state ?? '').trim())
     .filter(Boolean)
-  return { asset, states, evidence: String(record.evidence ?? record.依据 ?? '').trim() }
+  return { asset, states, evidence: String(record.原文依据 ?? record.依据 ?? record.evidence ?? '').trim() }
 }
 
 /**
- * 从一段文本里抠出**全部** cast 条目（扇出：数组 / `{cast:[…]}` / `{panels:[…]}` / 单个对象）。
+ * cast 列表可能挂在哪些键下。
  *
- * 这是「出场资产区块」的唯一解析入口：单镜只给一个数组，整章给「一镜一个对象」的数组；
- * 两种形态在这里统一成扁平列表，由调用方按需取用。
- * 容错只服务于模型的坏习惯 —— ```json 围栏、区块外多一句解释、多个并列数组。
+ * `出场资产` 是协议形态；`分镜` / `panels` 是整章外层容器（从整章 JSON 里取全部 cast 用），
+ * 其余为英文旧键与外部工具的常见写法。
  */
-export function parseRawCastItems(text: string): RawCastItem[] {
-  const items: RawCastItem[] = []
-  const pushList = (list: unknown[]) => {
-    for (const entry of list) {
-      const item = normalizeCastItem(entry)
-      if (item) items.push(item)
-      // `{cast:[…]}` 形态：再展开一层
-      else if (entry && typeof entry === 'object') {
-        const nested = (entry as Record<string, unknown>).cast
-        if (Array.isArray(nested)) {
-          for (const sub of nested) {
-            const parsed = normalizeCastItem(sub)
-            if (parsed) items.push(parsed)
-          }
-        }
-      }
-    }
-  }
-  for (const chunk of extractJsonChunks(String(text ?? ''))) {
-    const wrapper = chunk && typeof chunk === 'object' && !Array.isArray(chunk)
-      ? (chunk as Record<string, unknown>)
-      : null
-    // `{panels:[…]}` 形态：每个对象内是 cast，且对象本身带 panel 序号
-    if (wrapper && Array.isArray(wrapper.panels)) {
-      for (const panelEntry of wrapper.panels) {
-        if (!panelEntry || typeof panelEntry !== 'object') continue
-        const cast = (panelEntry as Record<string, unknown>).cast
-        if (Array.isArray(cast)) pushList(cast)
-      }
-      continue
-    }
-    if (Array.isArray(chunk)) pushList(chunk)
-    else if (wrapper && Array.isArray(wrapper.cast)) pushList(wrapper.cast)
-    else if (wrapper) pushList([wrapper])
-  }
-  // 同一「资产::状态」只保留一条（模型偶尔重复声明）
+const CAST_LIST_KEYS = ['出场资产', '资产清单', 'cast', 'assets', '分镜', '分镜列表', 'panels', 'entries'] as const
+
+/** 同一「资产::状态」只保留一条（模型偶尔重复声明）。 */
+function dedupeCastItems(items: RawCastItem[]): RawCastItem[] {
   const seen = new Set<string>()
   return items.filter((item) => {
     const key = `${item.asset}::${[...item.states].sort().join(',')}`
@@ -259,6 +296,42 @@ export function parseRawCastItems(text: string): RawCastItem[] {
     seen.add(key)
     return true
   })
+}
+
+/**
+ * 从任意 JSON 值里抠出**全部** cast 条目。
+ *
+ * 三种常见形态都认：`[...]`（直接给数组）、`{"出场资产":[...]}`（协议形态）、
+ * `{"分镜":[{"出场资产":[...]}, …]}`（整章）。空数组、字段缺失一律返回空列表 ——
+ * 「没有资产」和「解析失败」由调用方用 `source` 区分，不在这里猜。
+ */
+export function coerceCastList(value: unknown): RawCastItem[] {
+  const items: RawCastItem[] = []
+  // 层级最多走到「整章 → 分镜数组 → 分镜对象 → 出场资产数组 → cast 对象」这五层，留出余量
+  const walk = (node: unknown, depth: number) => {
+    if (depth > 8 || !node) return
+    if (Array.isArray(node)) {
+      for (const entry of node) walk(entry, depth + 1)
+      return
+    }
+    if (typeof node !== 'object') return
+    const item = coerceCastItem(node)
+    if (item) {
+      items.push(item)
+      return
+    }
+    const record = node as Record<string, unknown>
+    for (const key of CAST_LIST_KEYS) {
+      if (record[key]) walk(record[key], depth + 1)
+    }
+  }
+  walk(value, 0)
+  return dedupeCastItems(items)
+}
+
+/** 文本里的全部 cast 条目（文本入口保留给「粘贴一段 JSON」这类外部输入）。 */
+export function parseRawCastItems(text: string): RawCastItem[] {
+  return coerceCastList(extractJsonValues(text))
 }
 
 /** 判定过程中的丢弃原因（UI 用来说明「为什么这一条没绑上」，不落库）。 */
