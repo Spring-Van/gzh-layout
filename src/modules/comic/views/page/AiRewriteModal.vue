@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm p-5" @click.self="close">
+    <div v-if="modelValue" class="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-5" @click.self="close">
       <section class="w-[900px] max-w-full h-[620px] max-h-[90vh] bg-surface border border-border-subtle rounded-lg shadow-2xl flex flex-col overflow-hidden">
         <header class="shrink-0 px-5 py-3 border-b border-border-subtle flex items-center justify-between">
           <div class="flex items-center gap-2">

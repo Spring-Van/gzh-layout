@@ -196,6 +196,7 @@
           :script-doc="scriptDoc"
           :source-changed="scriptSourceChanged"
           :script-only="selectedChapter?.startMode === 'script'"
+          :template-stale="staleScriptTemplate"
           :image-lines="scriptImageLines"
           @save-script="saveScript"
         />
@@ -306,7 +307,7 @@ import { buildAnalysisPrompt, buildScriptPrompt } from "@comic/services/chapterD
 import { stageAfterSourceEdit } from "@comic/utils/chapterStage";
 import { collectImageLines } from "@comic/services/storyboardSync";
 import { cleanupChapterData, hasSweepWork, sweepProjectData } from "@comic/services/projectDataCleanup";
-import type { LongChapterStartMode, LongProjectNode, LongProjectNodeType, ModelConfig, PromptTemplate } from "@comic/types";
+import type { LongProjectNode, LongProjectNodeType, ModelConfig, PromptTemplate } from "@comic/types";
 
 const route = useRoute();
 const router = useRouter();
@@ -434,6 +435,20 @@ const scriptImageLines = computed(() => {
 /** 分析生成后原文已变更（与当前草稿比对，用于"原文已变更"徽标）。 */
 const analysisSourceChanged = computed(() => Boolean(analysisDoc.value && analysisDoc.value.status === "completed" && analysisDoc.value.sourceContent !== draftContent.value));
 const scriptSourceChanged = computed(() => Boolean(scriptDoc.value && scriptDoc.value.status === "completed" && scriptDoc.value.sourceContent !== draftContent.value));
+
+/**
+ * 当前剧本模板是否还是「零改写」旧版。
+ *
+ * 2026-12-02 起剧本模板改成「先按原文分析的改编策略改写，再切分」。旧模板里写着
+ * 「严禁修改原文中的任何措辞」「只能通过调整分段位置」，会把分析给出的【改编策略】整段压掉——
+ * 表现为「分析扩了、改编却没发生」，而且不报错。模板没有版本机制，只能在界面上点名让用户
+ * 去「填入推荐模板」。新模板的标志是含「改编边界」这一节。
+ */
+const staleScriptTemplate = computed(() => {
+  const template = scriptTemplates.value.find((item) => item.id === selectedTemplateByKind.value.script);
+  if (!template) return false;
+  return !template.content.includes("改编边界");
+});
 const nodeDialogParentName = computed(() => nodeDialogParentId.value ? nodes.value.find((node) => node.id === nodeDialogParentId.value)?.name ?? "" : project.value?.name ?? "");
 const deleteDialogContent = computed(() => {
   if (!deletingNode.value) return "删除后无法恢复，是否确认删除？";
@@ -443,8 +458,8 @@ const deleteDialogContent = computed(() => {
 
 const workflowSteps = [
   { title: "添加章节", description: "录入小说原文", icon: FileText },
-  { title: "原文分析", description: "人物场景与时间线", icon: ScanText },
-  { title: "漫画剧本", description: "按场景改编剧情", icon: ScrollText },
+  { title: "原文分析", description: "剧情梳理与改编策略", icon: ScanText },
+  { title: "漫画剧本", description: "按策略改编并分行", icon: ScrollText },
   { title: "分镜", description: "拆解每格画面", icon: ListTree },
   { title: "资产与生图", description: "固定视觉并绘制", icon: FileImage },
 ];
@@ -670,7 +685,7 @@ const openFromContext = (type: LongProjectNodeType) => {
   nodeDialogVisible.value = true;
 };
 
-const handleNodeDialogSubmit = async ({ name, content, startMode }: { name: string; content: string; startMode: LongChapterStartMode }) => {
+const handleNodeDialogSubmit = async ({ name, content }: { name: string; content: string }) => {
   if (editingNode.value) {
     const editingId = editingNode.value.id;
     await persistNodes(nodes.value.map((node) => node.id === editingId ? { ...node, name, updatedAt: Date.now() } : node));
@@ -685,8 +700,8 @@ const handleNodeDialogSubmit = async ({ name, content, startMode }: { name: stri
   if (nodeDialogType.value === "chapter") {
     newNode.content = content;
     newNode.stage = stageAfterSourceEdit(undefined, Boolean(content.trim()));
-    // 「从剧本开始」的章节：记录起笔模式（隐藏原文页签，提取/生成分镜时以剧本为主输入）
-    if (startMode === "script") newNode.startMode = "script";
+    // 章节一律从原文起笔（「从剧本开始」的新建入口已下线）：不再写 startMode。
+    // 存量 startMode: 'script' 的章节仍按原逻辑显示（读取侧未改）。
   }
   await persistNodes([...nodes.value, newNode]);
   nodeDialogVisible.value = false;
@@ -698,8 +713,7 @@ const handleNodeDialogSubmit = async ({ name, content, startMode }: { name: stri
     draftContent.value = "";
     assetLibraryOpen.value = false;
     persistLastSelection({ chapterId: newNode.id, library: false });
-    // 剧本起稿章节直接落到剧本页签
-    activeTab.value = newNode.startMode === "script" ? "script" : "source";
+    activeTab.value = "source";
   }
 };
 

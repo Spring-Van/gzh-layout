@@ -1709,8 +1709,8 @@ defineExpose({
   padding: 2px;
   border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(4px);
+  /* 不透明底：取消毛玻璃，避免缩放手柄与画布内容叠在一起看不清 */
+  background: #10141c;
 }
 .zoom-btn {
   width: 20px;

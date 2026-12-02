@@ -1,9 +1,9 @@
 <template>
   <div
-    class="fixed bottom-4 left-4 w-80 max-h-48 overflow-y-auto bg-slate-900/90 text-white text-xs p-3 rounded-lg shadow-2xl z-40 font-mono backdrop-blur-sm"
+    class="fixed bottom-4 left-4 w-80 max-h-48 overflow-y-auto bg-slate-900 text-white text-xs p-3 rounded-lg shadow-2xl z-40 font-mono"
   >
     <div
-      class="flex justify-between items-center mb-2 sticky top-0 bg-slate-900/90 pb-1 border-b border-slate-700"
+      class="flex justify-between items-center mb-2 sticky top-0 bg-slate-900 pb-1 border-b border-slate-700"
     >
       <span class="font-bold">调试日志</span>
       <div class="flex gap-1">

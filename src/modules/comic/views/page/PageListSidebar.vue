@@ -174,7 +174,7 @@
       <Transition name="fade">
         <div
           v-if="contextMenu.visible"
-          class="fixed z-[300] min-w-[140px] rounded-lg bg-surface border border-border-subtle backdrop-blur-xl shadow-2xl shadow-black/40 py-1"
+          class="fixed z-[300] min-w-[140px] rounded-lg bg-surface border border-border-subtle shadow-2xl shadow-black/40 py-1"
           :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }"
           @click.stop
         >

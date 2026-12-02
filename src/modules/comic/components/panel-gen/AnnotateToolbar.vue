@@ -1,6 +1,6 @@
 <template>
   <!-- 竖排：舞台左上角一列。横排会吃掉画面顶部一整条，竖排只占 32px 宽 -->
-  <div class="flex w-8 flex-col items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur">
+  <div class="flex w-8 flex-col items-center gap-0.5 rounded-lg border border-white/10 bg-[#0f172a] p-0.5">
     <!-- 工具：选择 / 画笔 / 矩形 / 椭圆 / 箭头 / 文字 / 评论标记 -->
     <button
       v-for="item in tools"

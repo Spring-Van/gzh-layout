@@ -664,7 +664,6 @@ export function buildPanelPromptPrompt(options: {
     content: options.templateContent,
     values: {
       当前分镜: buildPanelInfoText(panel),
-      镜头: panel.shot ?? '',
       前文分镜: buildPrevPanelsContext(options.prevEntries),
       本章分镜概要: options.chapterOutline,
       // 名册：列全部已确认资产 + 本次调用专用短编号，逐镜附上本镜已定状态

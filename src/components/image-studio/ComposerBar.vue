@@ -313,7 +313,7 @@
     <teleport to="body">
       <div
         v-if="showSavePromptDialog"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
         @click="showSavePromptDialog = false"
       >
         <div class="w-80 rounded-2xl border border-border-subtle bg-surface p-5 shadow-2xl" @click.stop>
@@ -369,7 +369,7 @@
     <teleport to="body">
       <div
         v-if="previewImage"
-        class="fixed inset-0 z-[70] flex cursor-zoom-out items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+        class="fixed inset-0 z-[70] flex cursor-zoom-out items-center justify-center bg-black/70 p-6"
         @click="previewImage = null"
       >
         <img

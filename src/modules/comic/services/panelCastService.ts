@@ -3,7 +3,6 @@ import type {
   LongProjectAssetType,
   LongProjectAssetVariant,
   LongProjectStoryboardAssetBinding,
-  LongProjectStoryboardPanel,
 } from '@comic/types'
 import { bindingIdentityKey } from './promptAssetService'
 
@@ -83,44 +82,6 @@ export function buildCastRoster(assets: LongProjectAsset[]): CastRoster {
     return `- ${entry.code} ${entry.asset.name}（${TYPE_LABEL[entry.asset.type]}）｜状态：${states}`
   }).join('\n')
   return { text, entries }
-}
-
-/** 一条待判定的分镜：本镜原文 + 前后上下文行（上下文只喂给模型消解代词，不参与 evidence 校验之外的判定）。 */
-export interface CastTargetPanel {
-  panel: Pick<LongProjectStoryboardPanel, 'id' | 'order' | 'content'>
-  before?: string[]
-  after?: string[]
-}
-
-/** 上下文窗口：前 5 行 / 后 2 行（剧本行短，对话镜只看本行会让「她」「那人」无从消解）。 */
-export const CAST_CONTEXT_BEFORE = 5
-export const CAST_CONTEXT_AFTER = 2
-
-/** 每批几镜：整章 50 镜一次调用容易被截断 / 漏对象，分批既稳又保住跨批的状态延续。 */
-export const CAST_BATCH_SIZE = 15
-
-/**
- * 分镜（按 order 升序）→ 待判定目标列表。纯函数，批量与单镜共用：
- * 单镜只是从结果里挑一条，**上下文仍按全章切**，否则代词消解会退化。
- */
-export function buildCastTargets(panels: LongProjectStoryboardPanel[]): CastTargetPanel[] {
-  return panels.map((panel, index) => ({
-    panel: { id: panel.id, order: panel.order, content: panel.content },
-    before: panels.slice(Math.max(0, index - CAST_CONTEXT_BEFORE), index).map((item) => item.content).filter(Boolean),
-    after: panels.slice(index + 1, index + 1 + CAST_CONTEXT_AFTER).map((item) => item.content).filter(Boolean),
-  }))
-}
-
-/** 待判定分镜 → 提示词里的【待判定分镜】段。 */
-export function formatCastTargets(targets: CastTargetPanel[]): string {
-  return targets.map((target) => {
-    const lines = [`## 分镜 ${target.panel.order}`, `本镜：${target.panel.content.trim()}`]
-    const before = (target.before ?? []).map((line) => line.trim()).filter(Boolean)
-    const after = (target.after ?? []).map((line) => line.trim()).filter(Boolean)
-    if (before.length) lines.push(`上文：${before.join(' ／ ')}`)
-    if (after.length) lines.push(`下文：${after.join(' ／ ')}`)
-    return lines.join('\n')
-  }).join('\n\n')
 }
 
 /** 绑定 → 「前情绑定」段的一行（沿用 `资产名（状态名）` 写法，与「出场资产」人类可读口径一致）。 */

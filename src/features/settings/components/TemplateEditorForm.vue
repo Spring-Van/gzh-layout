@@ -149,7 +149,7 @@
     <Teleport to="body">
       <div
         v-if="expanded"
-        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
         @click.self="cancelExpanded"
       >
         <section class="flex h-[92vh] w-[min(1080px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">

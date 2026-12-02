@@ -192,7 +192,7 @@
       <!-- 错误（红）与软提示（琥珀）同一列堆叠，都在输入面板正上方 -->
       <div
         v-if="errorMessage"
-        class="pointer-events-auto flex max-w-[560px] items-center gap-2 rounded-xl bg-red-500/90 px-5 py-2.5 text-sm text-white shadow-lg backdrop-blur-sm animate-fade-in"
+        class="pointer-events-auto flex max-w-[560px] items-center gap-2 rounded-xl bg-red-500/90 px-5 py-2.5 text-sm text-white shadow-lg animate-fade-in"
       >
         <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
@@ -207,7 +207,7 @@
 
       <div
         v-if="store.warning"
-        class="pointer-events-auto flex max-w-[560px] items-start gap-2 rounded-xl border border-amber-500/40 bg-elevated px-4 py-2.5 text-xs leading-5 text-text-primary shadow-lg backdrop-blur-sm animate-fade-in"
+        class="pointer-events-auto flex max-w-[560px] items-start gap-2 rounded-xl border border-amber-500/40 bg-elevated px-4 py-2.5 text-xs leading-5 text-text-primary shadow-lg animate-fade-in"
       >
         <svg class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
@@ -240,7 +240,7 @@
     <Teleport to="body">
       <div
         v-if="pendingDeleteImage"
-        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
         @click.self="pendingDeleteImage = null"
       >
         <div class="w-[380px] max-w-full overflow-hidden rounded-2xl bg-surface shadow-2xl">

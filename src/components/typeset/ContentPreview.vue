@@ -265,7 +265,7 @@
     <Teleport to="body">
       <div
         v-if="showStyleSelector"
-        class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[200] flex items-center justify-start"
+        class="fixed inset-0 bg-slate-900/40 z-[200] flex items-center justify-start"
         @click.self="showStyleSelector = false"
       >
         <div

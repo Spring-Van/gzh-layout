@@ -1,6 +1,6 @@
 <template>
   <div
-    class="w-[20%] min-w-[220px] max-w-[280px] rounded-xl bg-surface border border-border-subtle backdrop-blur-sm shadow-lg shadow-black/20 overflow-hidden flex flex-col"
+    class="w-[20%] min-w-[220px] max-w-[280px] rounded-xl bg-surface border border-border-subtle shadow-lg shadow-black/20 overflow-hidden flex flex-col"
   >
     <div class="h-10 px-4 border-b border-border-subtle flex items-center shrink-0">
       <span class="text-xs font-medium text-text-secondary">项目信息</span>

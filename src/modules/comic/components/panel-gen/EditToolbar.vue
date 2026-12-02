@@ -1,6 +1,6 @@
 <template>
   <!-- 和标注工具条同一套视觉（w-8 竖排）：两个模式切来切去时左边不该换一副长相 -->
-  <div class="flex w-8 flex-col items-center gap-0.5 rounded-lg border border-white/10 bg-black/60 p-0.5 backdrop-blur">
+  <div class="flex w-8 flex-col items-center gap-0.5 rounded-lg border border-white/10 bg-[#0f172a] p-0.5">
     <!-- 素材类工具：点了就往图上放东西，右边跟着出现对应的设置面板 -->
     <button
       v-for="item in tools"

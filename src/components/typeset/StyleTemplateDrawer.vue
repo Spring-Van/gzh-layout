@@ -5,7 +5,7 @@
     class="fixed inset-0 z-50 flex justify-start"
   >
     <div
-      class="absolute inset-0 bg-black/30 backdrop-blur-sm"
+      class="absolute inset-0 bg-black/30"
       @click="$emit('close')"
     ></div>
     <div class="relative w-96 bg-white h-full shadow-2xl flex flex-col">

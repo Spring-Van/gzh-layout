@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCastRoster,
   formatCastBindings,
-  formatCastTargets,
   mergeCastBindings,
   normalizeEvidence,
   parseRawCastItems,
@@ -70,15 +69,6 @@ describe('panelCast · 名册', () => {
     const bare = buildCastRoster([makeAsset({ id: 'bare', name: '无状态道具', type: 'prop' })]);
     expect(bare.entries[0].variants).toEqual([]);
     expect(bare.text).toContain('（无视觉状态，只按资产绑定）');
-  });
-});
-
-describe('panelCast · 判定上下文格式（手工改绑仍用）', () => {
-  it('目标分镜包含本镜原文与上下文行', () => {
-    const text = formatCastTargets([
-      { panel: { id: 'p1', order: 3, content: '她把外套甩在椅背上。' }, before: ['门开了。'], after: ['「你来了。」'] },
-    ]);
-    expect(text).toBe('## 分镜 3\n本镜：她把外套甩在椅背上。\n上文：门开了。\n下文：「你来了。」');
   });
 });
 

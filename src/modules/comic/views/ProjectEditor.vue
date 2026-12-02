@@ -122,7 +122,7 @@
         <div class="max-w-5xl mx-auto">
           <!-- 输入故事区域 -->
           <div
-            class="rounded-xl bg-surface border border-border-subtle backdrop-blur-sm shadow-lg shadow-black/20 p-5"
+            class="rounded-xl bg-surface border border-border-subtle shadow-lg shadow-black/20 p-5"
           >
             <div class="flex items-center justify-between mb-4">
               <div>

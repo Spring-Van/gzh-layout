@@ -1,6 +1,6 @@
 <template>
   <div
-    class="flex-1 rounded-xl bg-surface border border-border-subtle backdrop-blur-sm shadow-lg shadow-black/20 overflow-hidden flex flex-col"
+    class="flex-1 rounded-xl bg-surface border border-border-subtle shadow-lg shadow-black/20 overflow-hidden flex flex-col"
     style="min-width: 300px"
   >
     <div

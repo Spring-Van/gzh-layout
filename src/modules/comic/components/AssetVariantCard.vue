@@ -385,7 +385,7 @@
     <Teleport to="body">
       <Transition name="fade">
         <!-- 编辑视觉状态：z-[130] 高于资产全屏抽屉（z-[101]）、低于大图预览（z-[200]） -->
-        <div v-if="editModalVisible" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" @click.self="closeEditModal">
+        <div v-if="editModalVisible" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4" @click.self="closeEditModal">
           <section class="flex h-[92vh] w-[min(1080px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
             <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-4">
               <div>
@@ -424,7 +424,7 @@
     -->
     <Teleport to="body">
       <Transition name="fade">
-        <div v-if="cameraPickerVisible" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" @click.self="cameraPickerVisible = false">
+        <div v-if="cameraPickerVisible" class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4" @click.self="cameraPickerVisible = false">
           <section class="flex max-h-[86vh] w-[min(760px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
             <header class="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
               <div class="min-w-0">

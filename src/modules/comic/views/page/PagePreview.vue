@@ -66,7 +66,7 @@
           <!-- 生成中 loading 遮罩 -->
           <div
             v-if="isGenerating"
-            class="absolute inset-0 z-10 bg-black/40 rounded-xl flex flex-col items-center justify-center backdrop-blur-sm"
+            class="absolute inset-0 z-10 bg-black/40 rounded-xl flex flex-col items-center justify-center"
           >
             <div
               class="w-10 h-10 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mb-3"

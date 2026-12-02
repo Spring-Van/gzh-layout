@@ -377,7 +377,7 @@ describe('parseChapterPanelPrompts — 整章 JSON 对位', () => {
 
 describe('画面描述推导 — 只推导纯画面内容', () => {
   it('逐镜推导只给分镜上下文，不包含参考图、图号或共用属性', () => {
-    const template = ['{{当前分镜}}', '{{镜头}}', '{{前文分镜}}'].join('\n');
+    const template = ['{{当前分镜}}', '{{前文分镜}}'].join('\n');
     const result = buildPanelPromptPrompt({
       templateContent: template,
       panel,
@@ -410,8 +410,8 @@ describe('画面描述推导 — 只推导纯画面内容', () => {
 });
 
 describe('逐镜与全章模板的变量差异', () => {
-  it('逐镜模板含当前分镜/镜头/前文分镜，不含参考图与全章变量', () => {
-    const template = ['{{当前分镜}}', '{{镜头}}', '{{前文分镜}}'].join('\n');
+  it('逐镜模板含当前分镜/前文分镜，不含参考图与全章变量', () => {
+    const template = ['{{当前分镜}}', '{{前文分镜}}'].join('\n');
     const result = buildPanelPromptPrompt({
       templateContent: template,
       panel,

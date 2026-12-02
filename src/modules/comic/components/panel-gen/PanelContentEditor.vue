@@ -7,7 +7,7 @@
           v-if="panel"
           v-model="draftText"
           data-panel-editor
-          class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary caret-cyan-400 outline-none placeholder:text-text-muted focus:outline-none"
+          class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary outline-none placeholder:text-text-muted focus:outline-none"
           placeholder="这一页就是剧本的一行，直接改字即可：&#10;改完会自动写回剧本对应行，分镜与剧本永远一致。&#10;需要更多页就在光标处拆分，需要少页就与相邻页合并（右键左栏分镜）。&#10;镜头、景别、分格这些画面语言不写在这里 —— 切到「提示词」由画面描述环节生成。"
           @blur="commitDraft"
         />
@@ -28,19 +28,24 @@
       <div class="rounded-xl border border-border-subtle bg-surface p-3 shadow-sm shadow-black/10">
         <div class="flex items-center justify-between gap-2">
           <p class="min-w-0 truncate text-[10px] text-text-muted">
-            分镜 {{ panel.order }} · 剧本第 {{ (panel.scriptLine ?? panel.order - 1) + 1 }} 行 · {{ charCount }} 字
+            分镜 {{ panel.order }} · 剧本第 {{ (panel.scriptLine ?? panel.order - 1) + 1 }} 行
           </p>
           <p class="shrink-0 text-[10px] text-text-muted">修改自动写回剧本</p>
         </div>
         <div class="mt-2 flex items-center justify-between gap-2 border-t border-border-subtle pt-2">
-          <button
-            class="min-w-0 truncate text-left text-[10px] transition-colors hover:text-cyan-400"
-            :class="castCount ? 'text-text-secondary' : 'text-text-muted'"
-            title="查看 / 替换本镜资产：打开全章名册，勾选补绑、切换视觉状态、移除绑错的资产（一次保存）"
-            @click="emit('edit-assets')"
-          >
-            已绑定 {{ castCount }} 项资产{{ castCount ? ' · 查看/替换' : '（推导画面后自动带出）' }}
-          </button>
+          <div class="flex min-w-0 flex-1 items-center gap-1">
+            <!-- 剧本行字数：只用文字颜色区分（偏长琥珀 / 过长红），不加徽标底色，正常状态是灰字 -->
+            <span class="shrink-0 text-[10px] tabular-nums" :class="charCountClass" :title="charCountTitle">{{ charCount }} 字</span>
+            <span class="shrink-0 text-[10px] text-text-muted">·</span>
+            <button
+              class="min-w-0 truncate text-left text-[10px] transition-colors hover:text-cyan-400"
+              :class="castCount ? 'text-text-secondary' : 'text-text-muted'"
+              title="查看 / 替换本镜资产：打开全章名册，勾选补绑、切换视觉状态、移除绑错的资产（一次保存）"
+              @click="emit('edit-assets')"
+            >
+              已绑定 {{ castCount }} 项资产{{ castCount ? ' · 查看/替换' : '（推导画面后自动带出）' }}
+            </button>
+          </div>
           <p class="shrink-0 text-[10px] text-text-muted">出场资产随画面推导生成</p>
         </div>
       </div>
@@ -62,6 +67,11 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ListTree, LoaderCircle } from 'lucide-vue-next'
+import {
+  describeScriptLineWeight,
+  scriptLineCharCount,
+  scriptLineWeight,
+} from '@comic/utils/scriptLineWeight'
 import type { LongProjectStoryboardPanel } from '@comic/types'
 
 /** 分镜编辑保存结果：这一页对应的剧本行新文本。 */
@@ -89,7 +99,22 @@ const emit = defineEmits<{
 }>()
 
 /** 本页字数（去空白），只作提示。 */
-const charCount = computed(() => (props.panel?.content ?? '').replace(/\s/g, '').length)
+const charCount = computed(() => scriptLineCharCount(props.panel?.content))
+
+/**
+ * 字数判级：偏长/过长时把字数染色并给出原因。
+ * 切的是剧本，切坏（一段情节压成一行）要等到画面描述或生图才暴露，
+ * 所以在这里按字数提前给一个便宜的先兆提示（见 `utils/scriptLineWeight`）。
+ */
+const charWeight = computed(() => scriptLineWeight(props.panel?.content))
+const charCountClass = computed(() =>
+  charWeight.value === 'xlong'
+    ? 'text-red-600 dark:text-red-400'
+    : charWeight.value === 'long'
+      ? 'text-amber-600 dark:text-amber-400'
+      : '',
+)
+const charCountTitle = computed(() => describeScriptLineWeight(charWeight.value, charCount.value))
 
 // ========== 行文本草稿（切换分镜/失焦时提交保存） ==========
 

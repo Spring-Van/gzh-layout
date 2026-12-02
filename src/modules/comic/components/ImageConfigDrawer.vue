@@ -4,7 +4,7 @@
     <Transition name="fade">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm"
+        class="fixed inset-0 z-[100] bg-black/60"
         @click="close"
       />
     </Transition>
@@ -499,7 +499,7 @@
         class="fixed inset-0 z-[102] flex items-center justify-center"
       >
         <div
-          class="absolute inset-0 bg-black/60 backdrop-blur-sm"
+          class="absolute inset-0 bg-black/60"
           @click="showProjectSelector = false"
         />
         <div

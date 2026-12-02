@@ -30,7 +30,13 @@
     <!-- 分析缺失提示：剧本仍可生成，但仅基于原文（script 起笔模式无原文，不提示） -->
     <div v-if="!scriptOnly && !analysisContent.trim()" class="mx-6 mb-1 flex shrink-0 items-center gap-2 rounded border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
       <TriangleAlert :size="14" class="shrink-0" />
-      <span>本章尚未生成原文分析，将仅基于原文生成剧本。</span>
+      <span>本章尚未生成原文分析：没有改编策略可依据，剧本只会做忠实切分。</span>
+    </div>
+
+    <!-- 模板待更新提示：旧模板写死了「严禁改写」，会把分析给出的改编策略整段压掉（且不报错） -->
+    <div v-else-if="templateStale" class="mx-6 mb-1 flex shrink-0 items-center gap-2 rounded border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
+      <TriangleAlert :size="14" class="shrink-0" />
+      <span>当前剧本模板还是旧版（只切分、不允许改编）：原文分析的改编策略不会生效。请到「设置 → 提示词模板 → 长篇章节漫画剧本」点「填入推荐模板」。</span>
     </div>
 
     <!-- 生成中 -->
@@ -158,6 +164,11 @@ const props = withDefaults(defineProps<{
   /** script 起笔模式：本章无原文，隐藏分析提示 */
   scriptOnly?: boolean;
   /**
+   * 当前剧本模板是否还是「零改写」旧版（父级按模板内容判断）。
+   * 旧模板会把原文分析的改编策略压掉，必须点名让用户换成推荐模板。
+   */
+  templateStale?: boolean;
+  /**
    * 已出图的行号（0 基）。
    *
    * 这些行对应的分镜已经有成图，**合并 / 拆分 / 删除只能在「分镜」页签做** ——
@@ -166,7 +177,7 @@ const props = withDefaults(defineProps<{
    * 改文字不受限制（同步按行号兜底认回同一页，图不动）。
    */
   imageLines?: number[];
-}>(), { scriptOnly: false, imageLines: () => [] });
+}>(), { scriptOnly: false, templateStale: false, imageLines: () => [] });
 
 const emit = defineEmits<{
   (e: "save-script", content: string): void;
@@ -386,16 +397,13 @@ async function addParagraph() {
      表头不扣这一条，所以在这里补回来 —— 两边 grid 的内容盒右边界一致，「操作」列才对得上。 */
   padding: 0.5rem calc(0.5rem + var(--para-sb)) 0.5rem 0.25rem;
   border-bottom: 1px solid var(--border-default);
-  /* 必须写实色：暗色下 --bg-surface / --bg-elevated 都是 rgba，混色出来仍然透明，
-     行内容会从表头背后透出来，看起来像「表头被文字压住」。 */
-  background: #f6f7f8;
+  /* 表头必须是不透明底色，否则表体行内容会从表头背后透上来。
+     语义令牌在明暗两套主题下都是实色（暗色档已改成不透明），直接引用即可。 */
+  background: var(--bg-elevated);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
   color: var(--text-secondary);
-}
-html.dark .para-head {
-  background: #131a26;
 }
 /* 表体：唯一滚动的层。scrollbar-gutter:stable 让滚动条槽**常驻** ——
    否则「内容超出时表体窄 4px、没超出时不窄」，表头那 4px 补偿会一半对一半错。 */

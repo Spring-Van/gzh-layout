@@ -172,7 +172,7 @@
               @click.stop
             >
               <button
-                class="w-7 h-7 rounded-full bg-black/50 backdrop-blur-sm text-white hover:bg-black/70 flex items-center justify-center transition-colors"
+                class="w-7 h-7 rounded-full bg-black/50 text-white hover:bg-black/70 flex items-center justify-center transition-colors"
                 title="查看详情"
                 @click="openDetail(img)"
               >
@@ -197,7 +197,7 @@
                 </svg>
               </button>
               <button
-                class="w-7 h-7 rounded-full bg-black/50 backdrop-blur-sm text-white hover:bg-cyan-600 flex items-center justify-center transition-colors"
+                class="w-7 h-7 rounded-full bg-black/50 text-white hover:bg-cyan-600 flex items-center justify-center transition-colors"
                 title="复用提示词与参考图"
                 @click="reuseImage(img)"
               >
@@ -216,7 +216,7 @@
                 </svg>
               </button>
               <button
-                class="w-7 h-7 rounded-full bg-black/50 backdrop-blur-sm text-white hover:bg-cyan-600 flex items-center justify-center transition-colors"
+                class="w-7 h-7 rounded-full bg-black/50 text-white hover:bg-cyan-600 flex items-center justify-center transition-colors"
                 title="作为参考图编辑"
                 @click="useAsReference(img)"
               >
@@ -286,7 +286,7 @@
     <!-- 添加分类弹窗 -->
     <div
       v-if="showAddCategory"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
       @click.self="showAddCategory = false"
     >
       <div
@@ -320,7 +320,7 @@
     <!-- 重命名分类弹窗 -->
     <div
       v-if="showRenameCategory"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
       @click.self="showRenameCategory = false"
     >
       <div
@@ -364,7 +364,7 @@
     <!-- 操作提示 toast -->
     <div
       v-if="toastMessage"
-      class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-cyan-500/90 text-white text-sm px-4 py-2 rounded-xl shadow-lg backdrop-blur-sm flex items-center gap-2"
+      class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-cyan-500/90 text-white text-sm px-4 py-2 rounded-xl shadow-lg flex items-center gap-2"
     >
       <svg
         class="w-4 h-4 shrink-0"

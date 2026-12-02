@@ -19,12 +19,12 @@
 
       <!-- 左上角：比例 + 像素 -->
       <div class="pointer-events-none absolute left-1.5 top-1.5 flex items-center gap-1">
-        <span class="rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-none text-white/90 backdrop-blur-sm">
+        <span class="rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-none text-white/90">
           {{ ratioText }}
         </span>
         <span
           v-if="sizeText"
-          class="rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-white/90 backdrop-blur-sm"
+          class="rounded bg-black/55 px-1.5 py-0.5 text-[10px] leading-none tabular-nums text-white/90"
         >
           {{ sizeText }}
         </span>

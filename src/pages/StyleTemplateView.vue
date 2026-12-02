@@ -71,7 +71,7 @@
     <Teleport to="body">
       <div
         v-if="showDialog"
-        class="fixed inset-0 bg-black/40 backdrop-blur-sm z-[200] flex items-center justify-center"
+        class="fixed inset-0 bg-black/40 z-[200] flex items-center justify-center"
         @click.self="showDialog = false"
       >
         <div class="bg-white rounded-2xl shadow-2xl w-[560px] max-h-[85vh] flex flex-col overflow-hidden">

@@ -35,16 +35,31 @@
 
   --shadow-glow: 0 4px 20px rgba(8, 145, 178, 0.1);
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  /* ===== 代码块 token 配色（解析结构 / 合规样例的 JSON 高亮） =====
+     与 --asset-* 同一口径：想改配色只动这里的两套值，组件里只引用变量。
+     浅色档取「深饱和」——白底上靠明度对比拉开，别用浅色：
+     字符串是最长的token（整句中文都在里面），必须压到 #065f46 级别才在 12px 上够清楚。 */
+  --code-key: #0e7490;
+  --code-string: #065f46;
+  --code-number: #b45309;
+  --code-literal: #6d28d9;
+  --code-punct: #64748b;
+  --code-heading: #0e7490;
 }
 
 html.dark {
-  /* ===== 暗色模式（comic-gen-ai 原风格） ===== */
+  /* ===== 暗色模式（comic-gen-ai 原风格） =====
+     ⚠️ 表面层一律用「不透明」色值，不要改回 rgba：
+     弹窗 / 抽屉 / 浮层 / 卡片全部挂在 --bg-surface、--bg-elevated 上，
+     一旦带透明度，背后的正文就会从面板里透出来（就是之前的玻璃效果）。
+     层次改由「明度差 + 边框 + 阴影」表达，而不是透明度。 */
   color-scheme: dark;
   --bg-app: linear-gradient(135deg, #0a0a0a 0%, #0f172a 50%, #1a1a2e 100%);
-  --bg-surface: rgba(255, 255, 255, 0.05);
-  --bg-elevated: rgba(255, 255, 255, 0.07);
-  --bg-input: rgba(0, 0, 0, 0.2);
-  --bg-hover: rgba(255, 255, 255, 0.08);
+  --bg-surface: #12161f;
+  --bg-elevated: #1b212c;
+  --bg-input: #0b0f16;
+  --bg-hover: #232b38;
 
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-default: rgba(255, 255, 255, 0.12);
@@ -65,6 +80,14 @@ html.dark {
 
   --shadow-glow: 0 8px 32px rgba(34, 211, 238, 0.15);
   --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.3);
+
+  /* 代码块 token 配色（暗色档：提亮，保证深底上可读） */
+  --code-key: #67e8f9;
+  --code-string: #86efac;
+  --code-number: #fdba74;
+  --code-literal: #c4b5fd;
+  --code-punct: #94a3b8;
+  --code-heading: #67e8f9;
 }
 
 /* 全局背景应用 */

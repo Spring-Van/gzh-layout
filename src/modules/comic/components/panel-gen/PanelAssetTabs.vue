@@ -92,7 +92,7 @@
          Teleport 到 body —— 中栏是固定高度 + overflow 容器，留在原地会被裁掉。 -->
     <Teleport to="body">
       <Transition name="fade">
-        <div v-if="drawerVisible" class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm" @click="closeDrawer" />
+        <div v-if="drawerVisible" class="fixed inset-0 z-[100] bg-black/60" @click="closeDrawer" />
       </Transition>
       <Transition name="slide-left">
         <div v-if="drawerVisible" class="fixed left-0 top-0 bottom-0 z-[101] w-[min(440px,94vw)] flex flex-col overflow-hidden p-4">

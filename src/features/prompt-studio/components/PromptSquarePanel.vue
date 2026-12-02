@@ -521,7 +521,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 弹窗必须实色：--bg-app 在暗色主题是渐变、--bg-surface 是半透明，直接套会在浅色下变透明 */
+/* 弹窗底色必须是实色：--bg-app 在暗色主题是渐变（背景图），不能当背景色用；
+   这里直接写死浅色/暗色两档实色，保证任何主题下都不透出背后的内容。 */
 .square-modal {
   background-color: #ffffff;
 }

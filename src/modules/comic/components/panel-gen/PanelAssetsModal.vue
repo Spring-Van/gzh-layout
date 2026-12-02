@@ -3,7 +3,7 @@
     <Transition name="fade">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 p-4"
         @click.self="close"
       >
         <!-- 固定高度：切 tab / 搜索时弹窗不跳，内容超出由名册区内部滚动 -->

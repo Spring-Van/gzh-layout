@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body">
-    <div v-if="visible" class="fixed inset-0 flex items-center justify-center bg-black/60 p-5 backdrop-blur-sm" :class="zIndexClass" @click.self="close">
+    <div v-if="visible" class="fixed inset-0 flex items-center justify-center bg-black/60 p-5" :class="zIndexClass" @click.self="close">
       <section class="flex h-[min(720px,calc(100vh-3rem))] w-[min(860px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
         <header class="flex shrink-0 items-center justify-between border-b border-border-subtle px-5 py-4">
           <div>

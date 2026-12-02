@@ -112,9 +112,6 @@ describe('promptTemplateRegistry · 推荐模板', () => {
       const template = RECOMMENDED_TEMPLATES[type];
       expect(template, `缺少推荐模板：${type}`).toBeTruthy();
       for (const spec of getTemplateVariables(type)) {
-        // panel-prompt 的「镜头」是 {{当前分镜}} 文本里的一个字段，模板不再单列它作为输入；
-        // 其余变量必须自己写进正文（不依赖运行时兜底）。
-        if (type === 'panel-prompt' && spec.name === '镜头') continue;
         expect(template!.content, `${type} 推荐模板缺少 {{${spec.name}}}`).toContain(`{{${spec.name}}}`);
       }
     }
@@ -206,22 +203,30 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     }
   });
 
-  // 2026-11-25：剧本环节改为「原文语义切分」——不改编、不改写，只按语义把原文切成一行一段，
-  // 下游「一行 = 一个画面」直接消费。旧的九模块编剧协议整体下线。
-  it('剧本模板：只做原文语义切分，不改写、不删减、不调序', () => {
+  // 2026-12-02：剧本环节从「零改写切分」改为「先改编、再切分」——
+  // 允许按原文分析的改编策略改写，但必须贴合原文意思（可改怎么讲，不可改讲了什么）。
+  it('剧本模板：先改编再切分，且改编边界写清「可改什么／禁改什么」', () => {
     const content = RECOMMENDED_TEMPLATES.script!.content;
 
-    // 任务目标与切分依据（按语义完整性，不按字数/句数/标点）
-    expect(content).toContain('小说文本分析与语义切分助手');
+    // 任务目标是两步：改编 + 切分
+    expect(content).toContain('先按改编策略改写，再做语义划分');
+    expect(content).toContain('一个语义单元 = 一个画面 = 一张图');
     expect(content).toContain('按照语义完整性划分');
     expect(content).toContain('不要机械地按照句号、逗号、问号或感叹号切分');
 
-    // 原文零改写：本环节的立身之本
-    expect(content).toContain('严禁修改原文中的任何措辞');
-    expect(content).toContain('严禁删减原文内容');
-    expect(content).toContain('严禁自行补充原文没有出现的内容');
-    expect(content).toContain('严禁调整原文的先后顺序');
-    expect(content).toContain('只能通过调整原文内容的分段位置来完成语义划分');
+    // 允许的改编：六类，逐条落进模板
+    for (const allowed of ['敏感词替换', '开头切入点', '叙事顺序', '措辞改写', '压缩冗余', '补充衔接']) {
+      expect(content, `缺少允许项：${allowed}`).toContain(allowed);
+    }
+    // 禁止的改编：可改怎么讲，不可改讲了什么
+    expect(content).toContain('不得改变人物关系、身份、立场、动机');
+    expect(content).toContain('不得改变事件的结果与因果');
+    expect(content).toContain('不得新增原文没有的人物、事件、关键道具、关键地点');
+    expect(content).toContain('不得删除剧情点、对白、关键动作');
+    expect(content).toContain('不得把旁白改成对白');
+    expect(content).toContain('不得跨章取材');
+    // 冲突时的优先级：三项不可让
+    expect(content).toContain('人物关系、事件结果、对白内容');
 
     // 旧编剧协议必须彻底下线，否则模型会继续写场景与九模块
     for (const stale of ['九模块', '## 场景 S01', '改编备注', '开场与收尾', '章末钩子', '人物对白：角色名']) {
@@ -238,7 +243,8 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(format).toContain('纯文本');
     expect(format).toContain('每个语义单元独占一行');
     expect(format).toContain('不添加序号、编号、项目符号');
-    expect(format).toContain('只调整原文的分段位置');
+    expect(format).toContain('可以按【原文分析】的改编策略改写');
+    expect(format).toContain('必须贴合原文意思');
     // 不能再追加任何 Markdown / 表格结构要求
     expect(format).not.toContain('## ');
     expect(format).not.toContain('### ');
@@ -253,14 +259,14 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(format).toContain('每个语义单元独占一行');
     // 两处都必须禁止编号与解释
     expect(content).toContain('不添加序号、编号或项目符号');
-    expect(content).toContain('不解释为什么在某个位置进行切分');
+    expect(content).toContain('不解释为什么这么切');
     expect(format).toContain('不添加序号、编号、项目符号');
-    expect(format).toContain('也不解释为什么在某个位置切分');
+    expect(format).toContain('不解释为什么这么切');
   });
 
   // 2026-11-09：用户反馈分析报告列了太多实体（含"苏梨私人物品：沙发/散放衬衣/发夹…"），
   // 提取环节照着清单填空而不再读原文。分析层收窄成纯剧情三节。
-  it('原文分析模板：只输出剧情三节，不列人物、场景、道具清单', () => {
+  it('原文分析模板：输出剧情三节 + 改编策略一节，不列人物、场景、道具清单', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
     expect(content).toContain('本环节只看剧情，不看画面');
     expect(content).toContain('不列人物／场景／道具清单');
@@ -274,11 +280,13 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     ]) {
       expect(content, `旧的实体/视觉小节残留：${stale}`).not.toContain(stale);
     }
-    // 格式段必须同步成三节，并显式禁止实体清单
+    // 格式段必须同步成四节，并显式禁止实体清单
     const format = outputFormatSpec('analysis');
     expect(format).toContain('## 章节概述');
     expect(format).toContain('## 事件与时间线');
     expect(format).toContain('## 剧情重点');
+    expect(format).toContain('## 改编策略');
+    expect(format).toContain('小节只有四个');
     expect(format).toContain('不要输出 ## 人物');
     expect(format).toContain('实体识别归资产提取');
   });
@@ -302,17 +310,18 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(content).toContain('你只拿得到**本章原文**');
     expect(content).toContain('没有前序章节、没有后文');
     expect(content).toContain('只靠「这类故事通常会有」推出来的内容，一律不得当作事实');
-    expect(content).toContain('不写漫画剧本、不写分镜');
+    expect(content).toContain('本环节不产出剧本');
+    expect(content).toContain('必须给出改编策略');
     expect(content).toContain('单标「存疑」');
     expect(content).toContain('出处标注只要求在「伏笔」与标了「存疑」的条目上');
-    expect(content).toContain('全篇总长控制在原文篇幅的三成以内');
+    expect(content).toContain('全篇总长控制在原文篇幅的四成以内');
     expect(outputFormatSpec('analysis')).not.toContain('## 世界观与画面硬规则');
   });
 
-  it('原文分析模板：正文小节与格式段清单一致（仅三节）', () => {
+  it('原文分析模板：正文小节与格式段清单一致（四节）', () => {
     const content = RECOMMENDED_TEMPLATES.analysis!.content;
     const format = outputFormatSpec('analysis');
-    const sections = ['章节概述', '事件与时间线', '剧情重点'];
+    const sections = ['章节概述', '事件与时间线', '剧情重点', '改编策略'];
     // 正文里每个小节都得有定义（「- 小节名：」开头）
     for (const section of sections) {
       expect(content, `正文缺少小节定义：${section}`).toContain(`- ${section}：`);

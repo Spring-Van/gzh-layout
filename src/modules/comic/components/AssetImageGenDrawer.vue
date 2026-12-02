@@ -3,7 +3,7 @@
     <!-- 遮罩层 -->
     <Transition name="fade">
       <!-- 生图配置抽屉：z-[130]/[131] 高于资产全屏抽屉（z-[101]）、低于大图预览（z-[200]） -->
-      <div v-if="modelValue" class="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm" @click="handleClose" />
+      <div v-if="modelValue" class="fixed inset-0 z-[130] bg-black/60" @click="handleClose" />
     </Transition>
 
     <!-- 抽屉：浮动卡片，右侧滑入。宽度与分镜绘图配置抽屉一致，共用属性才能左右分栏 -->

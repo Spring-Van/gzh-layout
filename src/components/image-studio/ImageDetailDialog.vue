@@ -7,7 +7,7 @@
   <Teleport to="body">
     <div
       v-if="image"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       @click.self="emit('update:image', null)"
     >
       <!-- 宽度贴合内容：左侧按图片尺寸收边，右侧固定窄栏，整体弹窗随之变小 -->
@@ -62,19 +62,19 @@
                 <div class="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5">
                   <span
                     v-if="images.length > 1"
-                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none tabular-nums text-white/90 backdrop-blur-sm"
+                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none tabular-nums text-white/90"
                   >
                     {{ imageLabel }}
                   </span>
                   <span
                     v-if="ratioLine"
-                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none text-white/90 backdrop-blur-sm"
+                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none text-white/90"
                   >
                     {{ ratioLine }}
                   </span>
                   <span
                     v-if="sizeLine"
-                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none tabular-nums text-white/90 backdrop-blur-sm"
+                    class="rounded-md bg-black/60 px-2 py-1 text-[11px] leading-none tabular-nums text-white/90"
                   >
                     {{ sizeLine }}
                   </span>
@@ -82,7 +82,7 @@
 
                 <!-- 右上角：下载 -->
                 <button
-                  class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/50 text-white backdrop-blur-sm transition-colors hover:bg-black/70"
+                  class="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg bg-black/50 text-white transition-colors hover:bg-black/70"
                   title="下载图片"
                   @click="download"
                 >
@@ -198,7 +198,7 @@
     <!-- 操作提示 toast -->
     <div
       v-if="toastMessage"
-      class="fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-cyan-500/90 px-4 py-2 text-sm text-white shadow-lg backdrop-blur-sm animate-fade-in"
+      class="fixed bottom-6 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-xl bg-cyan-500/90 px-4 py-2 text-sm text-white shadow-lg animate-fade-in"
     >
       <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />

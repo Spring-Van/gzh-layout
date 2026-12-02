@@ -3,7 +3,7 @@
     <Transition name="drawer">
       <div
         v-if="visible"
-        class="drawer-mask fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-end"
+        class="drawer-mask fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-end"
         @click.self="$emit('close')"
       >
     <div
@@ -230,7 +230,7 @@
     <!-- 图片选择弹窗 -->
     <div
       v-if="showImagePicker"
-      class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[60] flex items-center justify-center p-4"
+      class="fixed inset-0 bg-slate-900/60 z-[60] flex items-center justify-center p-4"
       @click.self="closeImagePicker"
     >
       <div
@@ -472,7 +472,7 @@ watch(
 </script>
 
 <style scoped>
-/* 抽屉面板滑入滑出：关闭时彻底卸载，避免隐形合成层持续做 backdrop-blur 计算 */
+/* 抽屉面板滑入滑出：关闭时彻底卸载，避免隐形合成层持续参与合成 */
 .drawer-mask {
   transition: opacity 0.2s ease;
 }

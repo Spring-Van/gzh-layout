@@ -44,7 +44,7 @@
             <LoaderCircle :size="26" class="animate-spin text-cyan-400" />
           </div>
           <h2 class="text-base font-medium text-text-primary">正在提取章节资产</h2>
-          <p class="mt-2 text-sm text-text-secondary">结合原文分析、剧本与分镜，识别需要保持一致的人物、场景和道具。</p>
+          <p class="mt-2 text-sm text-text-secondary">只读本章漫画剧本，识别需要保持一致的人物、场景和道具。</p>
           <div class="mt-7 grid grid-cols-3 gap-2 text-left">
             <div v-for="step in loadingSteps" :key="step.label" class="rounded-md border border-border-subtle bg-surface px-3 py-3">
               <component :is="step.icon" :size="16" class="mb-2 text-cyan-400 extraction-step-icon" />
@@ -72,7 +72,7 @@
       <div v-else class="flex flex-1 flex-col items-center justify-center p-8 text-center">
         <div class="flex h-14 w-14 items-center justify-center rounded-lg border border-border-subtle bg-surface"><ScanText :size="24" class="text-text-muted" /></div>
         <h3 class="mt-4 text-sm font-medium text-text-primary">本章尚未提取资产</h3>
-        <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">在页面顶部选择模型与模板执行「提取资产」，结合原文分析、剧本与分镜，识别需要固定长相的人物、场景和道具。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
+        <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">在页面顶部选择模型与模板执行「提取资产」：只读本章漫画剧本，识别需要固定长相的人物、场景和道具。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
         <button
           class="secondary-button mt-5 h-9 gap-1.5 px-4 text-xs"
           title="手动建立一条资产并归属本章；适合补录提取时漏掉的人物、场景或道具"

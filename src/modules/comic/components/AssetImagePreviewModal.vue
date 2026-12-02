@@ -16,7 +16,7 @@
           不放底部居中：底部那行是「资产名 + 张数 + 删除」，图高 85vh 时会叠在一起。
           百分比本身就是「复位」按钮 —— 放大后用户第一个念头就是点它回原图。
         -->
-        <div class="absolute right-16 top-4 z-10 flex items-center gap-0.5 rounded-md bg-black/50 px-1 py-1 text-white/90 backdrop-blur-sm">
+        <div class="absolute right-16 top-4 z-10 flex items-center gap-0.5 rounded-md bg-slate-900 px-1 py-1 text-white/90">
           <button
             class="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-white/15 hover:text-white disabled:opacity-40 disabled:hover:bg-transparent"
             :disabled="scale <= 1"

@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="confirm">
-      <div v-if="modelValue" class="fixed inset-0 z-[125] flex items-center justify-center bg-black/65 backdrop-blur-sm" @click.self="close">
+      <div v-if="modelValue" class="fixed inset-0 z-[125] flex items-center justify-center bg-black/65" @click.self="close">
         <div class="confirm-card flex h-[88vh] w-[1100px] max-w-[94vw] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface p-4 shadow-2xl shadow-black/40">
           <!-- 标题 + 步骤条 -->
           <div class="flex shrink-0 items-center gap-3">

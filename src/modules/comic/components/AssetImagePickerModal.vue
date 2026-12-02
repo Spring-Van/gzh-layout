@@ -3,7 +3,7 @@
     <Transition name="confirm">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-sm"
+        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60"
         @click.self="close"
       >
         <!-- 🔴 必须给**确定高度**（h-[85vh]），不能只写 max-h：

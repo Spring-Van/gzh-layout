@@ -8,7 +8,7 @@
         <div class="relative min-h-32 flex-1 p-4">
           <textarea
             v-model="activeSlot.text"
-            class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary caret-cyan-400 placeholder:text-text-muted focus:outline-none"
+            class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:outline-none"
             placeholder="在此输入本分镜的画面描述（生图提示词），可点击底部「AI 推导」由 LLM 生成后再修改..."
           />
         </div>

@@ -4,7 +4,7 @@
     <Transition name="fade">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm"
+        class="fixed inset-0 z-[100] bg-black/60"
         @click="close"
       />
     </Transition>

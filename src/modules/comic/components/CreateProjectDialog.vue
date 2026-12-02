@@ -3,7 +3,7 @@
     <Transition name="dialog">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
         @click.self="close"
       >
         <form

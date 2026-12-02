@@ -10,7 +10,7 @@
     >
       <div
         v-if="visible"
-        class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center"
+        class="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center"
         @click.self="$emit('close')"
       >
     <div class="bg-white w-full h-full overflow-hidden flex flex-col">

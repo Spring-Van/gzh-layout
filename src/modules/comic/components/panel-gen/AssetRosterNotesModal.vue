@@ -3,7 +3,7 @@
     <Transition name="fade">
       <div
         v-if="modelValue"
-        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4"
         @click.self="close"
       >
         <section class="flex max-h-[86vh] w-[min(760px,94vw)] flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-2xl shadow-black/40 dark:bg-slate-800">

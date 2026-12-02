@@ -2,7 +2,7 @@
   <Teleport to="body">
     <div
       v-if="visible && guide"
-      class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-5 backdrop-blur-sm"
+      class="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-5"
       @click.self="emit('close')"
     >
       <section class="flex max-h-[min(800px,calc(100vh-3rem))] w-[min(820px,100%)] flex-col overflow-hidden rounded-lg border border-border-subtle bg-surface shadow-2xl">
@@ -38,12 +38,12 @@
 
           <section>
             <h3 class="mb-2 text-xs font-semibold text-text-primary">解析结构（程序按此读取返回，锚点不能改）</h3>
-            <pre class="whitespace-pre-wrap rounded-md border border-border-subtle bg-input-bg px-4 py-3 font-mono text-[11px] leading-5 text-text-primary">{{ guide.structure }}</pre>
+            <pre class="code-block" v-html="structureHtml"></pre>
           </section>
 
           <section>
             <h3 class="mb-2 text-xs font-semibold text-text-primary">合规返回样例（仅示意结构，无需照抄内容）</h3>
-            <pre class="whitespace-pre-wrap rounded-md border border-border-subtle bg-input-bg px-4 py-3 font-mono text-[11px] leading-5 text-text-primary">{{ guide.sample }}</pre>
+            <pre class="code-block" v-html="sampleHtml"></pre>
             <p v-if="guide.note" class="mt-2 text-[11px] leading-4 text-text-muted">{{ guide.note }}</p>
           </section>
         </div>
@@ -83,6 +83,7 @@ import { Copy, X } from 'lucide-vue-next';
 import { useToast } from '@/hooks/useToast';
 import { buildTemplateGuidePrompt, templateParseGuide } from '@comic/services/templateParseGuide';
 import { getTemplateVariables } from '@comic/services/promptTemplateRegistry';
+import { highlightCodeBlock } from '@comic/utils/codeHighlight';
 import type { TemplateType } from '@comic/types';
 
 const props = defineProps<{
@@ -97,6 +98,10 @@ const emit = defineEmits<{
 const { success: toastSuccess, error: toastError } = useToast();
 
 const guide = computed(() => templateParseGuide(props.type));
+
+/** 解析结构 / 合规样例的高亮 HTML（JSON 上 token 色，纯文本骨架只上标题色）。 */
+const structureHtml = computed(() => highlightCodeBlock(guide.value?.structure ?? ''));
+const sampleHtml = computed(() => highlightCodeBlock(guide.value?.sample ?? ''));
 
 const variables = computed(() => getTemplateVariables(props.type));
 
@@ -123,3 +128,38 @@ function onKeydown(event: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onKeydown));
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
+
+<style scoped>
+/**
+ * 代码块：JSON 协议与样例的可读性全靠这一块。
+ * 配色不写死，取 theme/tokens.css 的 --code-*（明暗两套各有取值，跟随 html.dark 切换）。
+ * token 是 v-html 注入的，不带 scoped 属性，选择器必须走 :deep()。
+ */
+.code-block {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 0.375rem;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* 12px 起才看得清：11px 的等宽中文（协议里全是中文键）笔画会糊在一起 */
+  font-size: 12px;
+  line-height: 1.7;
+  /* 值里有很长的中文句子，折行读比横向滚动舒服；缩进仍由 pre-wrap 保留 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.code-block :deep(.tok-key) {
+  /* 键只靠颜色 + 轻微加粗区分：加底色时一行 8 个键会连成色块，比不加更难扫 */
+  color: var(--code-key);
+  font-weight: 500;
+}
+.code-block :deep(.tok-string) { color: var(--code-string); }
+.code-block :deep(.tok-number) { color: var(--code-number); }
+.code-block :deep(.tok-literal) { color: var(--code-literal); }
+.code-block :deep(.tok-punct) { color: var(--code-punct); }
+.code-block :deep(.tok-heading) { color: var(--code-heading); font-weight: 600; }
+</style>

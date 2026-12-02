@@ -2,7 +2,7 @@
   <Teleport to="body">
     <div
       v-if="open"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       @click.self="close"
     >
       <div class="w-[460px] max-w-full bg-surface border border-border-subtle rounded-xl shadow-2xl overflow-hidden">

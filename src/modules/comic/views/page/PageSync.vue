@@ -28,7 +28,7 @@
       <Teleport to="body">
       <div
         v-if="showSyncTerminal"
-        class="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
+        class="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/55 p-4"
         @click.self="closeSyncTerminal"
       >
         <section class="flex h-[min(620px,calc(100vh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 shadow-2xl">
@@ -60,7 +60,7 @@
             </div>
             <div v-if="isPublishing" class="animate-pulse text-emerald-300">▋</div>
           </div>
-          <footer class="flex shrink-0 items-center justify-between border-t border-slate-800 bg-slate-900/80 px-4 py-2.5">
+          <footer class="flex shrink-0 items-center justify-between border-t border-slate-800 bg-slate-900 px-4 py-2.5">
             <span class="text-[11px] text-slate-500">{{ consoleLogs.length }} 条运行日志</span>
             <button class="text-xs text-slate-300 transition-colors hover:text-white" @click="clearSyncTerminalLogs">清空日志</button>
           </footer>

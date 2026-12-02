@@ -341,7 +341,7 @@
                     >图片加载失败</span>
                   </button>
 
-                  <span class="pointer-events-none absolute left-1 top-1 rounded bg-black/55 px-1.5 py-0.5 text-[9px] leading-none text-white/90 backdrop-blur-sm">候选 {{ index + 1 }}</span>
+                  <span class="pointer-events-none absolute left-1 top-1 rounded bg-black/55 px-1.5 py-0.5 text-[9px] leading-none text-white/90">候选 {{ index + 1 }}</span>
                   <button
                     class="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full border-2"
                     :class="images.includes(url) ? 'border-cyan-400 bg-cyan-500' : 'border-white/40 bg-black/40'"
@@ -407,7 +407,7 @@
     <Teleport to="body">
       <div
         v-if="preview"
-        class="fixed inset-0 z-[140] flex cursor-zoom-out items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
+        class="fixed inset-0 z-[140] flex cursor-zoom-out items-center justify-center bg-black/70 p-6"
         @click="preview = null"
       >
         <img
