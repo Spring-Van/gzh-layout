@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { extractScriptSpeech } from '../../src/modules/comic/utils/scriptSpeech';
+
+describe('extractScriptSpeech · 从剧本行提取台词（不改原文符号）', () => {
+  it('连续问答（无说话人）逐句提出，按出现顺序', () => {
+    const line = '「你原谅你前任了吗？」「没有啊。」「那他怎么又开直播了？」「怎么可能，他就在我旁边，开什么直播——」';
+    const items = extractScriptSpeech(line);
+    expect(items).toHaveLength(4);
+    expect(items.map((item) => item.text)).toEqual([
+      '你原谅你前任了吗？',
+      '没有啊。',
+      '那他怎么又开直播了？',
+      '怎么可能，他就在我旁边，开什么直播——',
+    ]);
+    // 原文没写说话人 → 全部留空，交给画面描述按上下文判断（不瞎猜名字）
+    expect(items.every((item) => item.speaker === '')).toBe(true);
+    expect(items.every((item) => item.kind === '对白')).toBe(true);
+  });
+
+  it('「名字：」前缀能认出说话人，且不串到下一句', () => {
+    const line = '林小雨：“你原谅你前任了吗？”陈默：“没有啊。”林小雨：“那他怎么又开直播了？”';
+    const items = extractScriptSpeech(line);
+    expect(items.map((item) => `${item.speaker}:${item.text}`)).toEqual([
+      '林小雨:你原谅你前任了吗？',
+      '陈默:没有啊。',
+      '林小雨:那他怎么又开直播了？',
+    ]);
+  });
+
+  it('「名字说/问/道」形态也能识别说话人', () => {
+    expect(extractScriptSpeech('陈默冷笑：“可能吗？”')[0]).toMatchObject({ speaker: '陈默', kind: '对白' });
+    expect(extractScriptSpeech('林小雨低声问：“谁在外面？”')[0]).toMatchObject({ speaker: '林小雨', kind: '对白' });
+  });
+
+  it('心声 / 画外 按引号前的标记归类', () => {
+    expect(extractScriptSpeech('林小雨（心声）：“不会是他。”')[0]).toMatchObject({ kind: '心声', text: '不会是他。' });
+    expect(extractScriptSpeech('门外的人（画外）：“开门。”')[0]).toMatchObject({ kind: '画外', text: '开门。' });
+    expect(extractScriptSpeech('林小雨心想：“他怎么会在这里。”')[0]).toMatchObject({ kind: '心声' });
+  });
+
+  it('显式旁白前缀按旁白处理，并与台词保持先后顺序', () => {
+    const line = '旁白：雨下了整夜。林小雨：“你来了。”';
+    const items = extractScriptSpeech(line);
+    expect(items.map((item) => item.kind)).toEqual(['旁白', '对白']);
+    expect(items[0]!.text).toContain('雨下了整夜');
+    expect(items[1]!.text).toBe('你来了。');
+  });
+
+  it('纯叙述（无引号）不产生台词——动作与环境描写不该变成旁白框', () => {
+    expect(extractScriptSpeech('她推开门，看见满屋子的血。')).toEqual([]);
+    expect(extractScriptSpeech('   ')).toEqual([]);
+    expect(extractScriptSpeech(undefined)).toEqual([]);
+  });
+
+  it('直角引号与双直角引号同样识别', () => {
+    expect(extractScriptSpeech('「站住。」')).toHaveLength(1);
+    expect(extractScriptSpeech('『站住。』')).toHaveLength(1);
+    expect(extractScriptSpeech('“站住。”')).toHaveLength(1);
+  });
+
+  it('空引号与超长内容不炸', () => {
+    expect(extractScriptSpeech('「」')).toEqual([]);
+    const long = `“${'字'.repeat(120)}”`;
+    expect(extractScriptSpeech(long)[0]!.text).toHaveLength(120);
+  });
+});

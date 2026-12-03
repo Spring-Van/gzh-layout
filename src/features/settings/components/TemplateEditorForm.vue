@@ -61,6 +61,7 @@
           <span>提示词内容</span>
           <span class="flex shrink-0 items-center gap-3">
             <button v-if="recommendedTemplate" type="button" class="text-cyan-400 hover:text-cyan-300" @click="applyRecommendedTemplate">填入推荐模板</button>
+            <span v-if="contentOutdated" class="text-amber-500 dark:text-amber-400" title="当前内容还是旧版输出协议（Markdown），与 JSON 要求冲突">旧版协议</span>
             <!-- 输入框本身可编辑，弹窗只用于「占满屏幕写长文」→ 收成图标按钮（与「编辑绘画提示词」弹窗一致） -->
             <button
               type="button"
@@ -351,6 +352,22 @@ const guideVisible = ref(false);
 
 /** 当前类型的推荐模板（含默认名称/描述，一键填入）。 */
 const recommendedTemplate = computed(() => RECOMMENDED_TEMPLATES[form.value.type]);
+
+/**
+ * 当前内容是否是旧版输出协议。
+ *
+ * 推荐模板改了以后，库里存的旧模板不会自动变；而旧模板要求 Markdown、新协议要求 JSON，
+ * 两者互相否定，模型会随机挑一套（表现为「改了模板却没生效」）。
+ * 判据用新版十四节独有的标题——旧版无论如何都不会有。只对画面描述两个类型检测，
+ * 其余环节的协议本来就由各自模板正文承担。
+ */
+const contentOutdated = computed(() => {
+  const type = form.value.type;
+  if (type !== 'panel-prompt' && type !== 'panel-prompt-chapter') return false;
+  const content = form.value.content;
+  if (!content.trim()) return false;
+  return !content.includes('十四、最终输出格式（唯一有效输出协议）');
+});
 
 function applyRecommendedTemplate() {
   const recommended = recommendedTemplate.value;

@@ -87,7 +87,7 @@ export const TEMPLATE_TYPE_META: TemplateTypeMeta[] = [
     label: '分镜画面描述模板（整章一次生成）',
     shortLabel: '画面描述·整章',
     module: 'long-story',
-    hint: '一次把本章全部分镜交给模型，按 ## 分镜 N 分段输出各镜画面描述。',
+    hint: '一次把本章全部分镜交给模型，整章输出同一个 JSON 代码块（{"分镜":[…]}），每镜含分镜序号、画面描述与出场资产。',
   },
   {
     type: 'style',

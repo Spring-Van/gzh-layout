@@ -145,6 +145,8 @@ interface ImageHistoryRecord {
 declare global {
   interface Window {
     electronAPI: {
+      /** 同步原生 UI 主题（Windows 菜单栏 / 标题栏 / 右键菜单） */
+      setNativeTheme: (theme: 'light' | 'dark') => void;
       selectFolder: () => Promise<string | null>;
       scanFolder: (folderPath: string) => Promise<ImageFile[]>;
       backupFolder: (sourcePath: string) => Promise<string>;

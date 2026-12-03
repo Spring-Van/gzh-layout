@@ -27,6 +27,10 @@ export function useTheme() {
     (t) => {
       localStorage.setItem(STORAGE_KEY, t);
       document.documentElement.classList.toggle('dark', t === 'dark');
+      // 原生 UI（顶部菜单栏 / 标题栏 / 右键菜单）不读页面 CSS，只认主进程的 nativeTheme，
+      // 所以每次切换都要同步一次，否则暗色下顶部菜单栏还是白的。
+      // 浏览器里跑（无 preload）时 electronAPI 不存在，用可选链跳过。
+      if (typeof window !== 'undefined') window.electronAPI?.setNativeTheme?.(t);
     },
     { immediate: true }
   );

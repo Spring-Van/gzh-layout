@@ -18,7 +18,7 @@ var __privateWrapper = (obj, member, setter, getter) => ({
   }
 });
 var _root2, _hasMagic, _uflag, _parts, _parent, _parentIndex, _negs, _filledNegs, _options, _toString, _emptyExt, _AST_instances, fillNegs_fn, _AST_static, parseAST_fn, canAdoptWithSpace_fn, canAdopt_fn, canAdoptType_fn, adoptWithSpace_fn, adopt_fn, canUsurpType_fn, canUsurp_fn, usurp_fn, flatten_fn, partsToRegExp_fn, parseGlob_fn, _a2, _constructing, _b, _c, _max, _maxSize, _dispose, _disposeAfter, _fetchMethod, _memoMethod, _size, _calculatedSize, _keyMap, _keyList, _valList, _next, _prev, _head, _tail, _free, _disposed, _sizes, _starts, _ttls, _hasDispose, _hasFetchMethod, _hasDisposeAfter, _LRUCache_instances, initializeTTLTracking_fn, _updateItemAge, _statusTTL, _setItemTTL, _isStale, initializeSizeTracking_fn, _removeItemSize, _addItemSize, _requireSize, indexes_fn, rindexes_fn, isValidIndex_fn, evict_fn, backgroundFetch_fn, isBackgroundFetch_fn, connect_fn, moveToTail_fn, delete_fn, clear_fn, _fs, _dev, _mode, _nlink, _uid, _gid, _rdev, _blksize, _ino, _size2, _blocks, _atimeMs, _mtimeMs, _ctimeMs, _birthtimeMs, _atime, _mtime, _ctime, _birthtime, _matchName, _depth, _fullpath, _fullpathPosix, _relative, _relativePosix, _type, _children, _linkTarget, _realpath, _PathBase_instances, resolveParts_fn, readdirSuccess_fn, markENOENT_fn, markChildrenENOENT_fn, markENOREALPATH_fn, markENOTDIR_fn, readdirFail_fn, lstatFail_fn, readlinkFail_fn, readdirAddChild_fn, readdirAddNewChild_fn, readdirMaybePromoteChild_fn, readdirPromoteChild_fn, applyStat_fn, _onReaddirCB, _readdirCBInFlight, callOnReaddirCB_fn, _asyncReaddirInFlight, _resolveCache, _resolvePosixCache, _children2, _fs2, _patternList, _globList, _index, _platform, _rest, _globString, _isDrive, _isUNC, _isAbsolute, _followGlobstar, _onResume, _ignore, _sep, _GlobUtil_instances, ignored_fn, childrenIgnored_fn;
-import { app, dialog, ipcMain, safeStorage, net, BrowserWindow, shell, session, protocol } from "electron";
+import { app, dialog, ipcMain, safeStorage, net, BrowserWindow, shell, session, protocol, nativeTheme } from "electron";
 import require$$2$3, { fileURLToPath, pathToFileURL } from "node:url";
 import path$6 from "node:path";
 import fs$6, { existsSync, readdirSync, statSync, readFileSync, unlinkSync, mkdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
@@ -50204,6 +50204,11 @@ const MAIN_DIST = path$6.join(process.env.APP_ROOT, "dist-electron");
 const RENDERER_DIST = path$6.join(process.env.APP_ROOT, "dist");
 process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path$6.join(process.env.APP_ROOT, "public") : RENDERER_DIST;
 let win;
+const WINDOW_BG = { dark: "#12161f", light: "#ffffff" };
+function applyNativeTheme(theme) {
+  nativeTheme.themeSource = theme === "dark" ? "dark" : "light";
+  win == null ? void 0 : win.setBackgroundColor(WINDOW_BG[theme]);
+}
 protocol.registerSchemesAsPrivileged([{
   scheme: "app-image",
   privileges: {
@@ -50241,6 +50246,8 @@ function createWindow() {
     width: 1400,
     height: 900,
     icon: path$6.join(process.env.VITE_PUBLIC, "electron-vite.svg"),
+    // 首帧还没画出来时露出的窗口底色：跟当前主题一致，避免暗色下闪一下白屏
+    backgroundColor: nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light,
     webPreferences: {
       preload: path$6.join(__dirname$1, "preload.mjs"),
       contextIsolation: true,
@@ -50267,6 +50274,10 @@ app.on("activate", () => {
 });
 app.whenReady().then(async () => {
   console.log(`[user-data] 数据目录：${activeUserDataPath}`);
+  applyNativeTheme("dark");
+  ipcMain.on("app:set-theme", (_event, theme) => {
+    applyNativeTheme(theme === "light" ? "light" : "dark");
+  });
   registerImageProtocol();
   await Promise.all([dbService.init(), comicDbService.init()]);
   pruneHistoryImagesOnStartup();

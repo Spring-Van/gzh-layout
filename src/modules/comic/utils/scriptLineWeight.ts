@@ -24,6 +24,19 @@ export const SCRIPT_LINE_LONG = 80;
 export const SCRIPT_LINE_XLONG = 150;
 
 /**
+ * 单章剧本行数上限：一行 = 一页 = 一张图，100 行 = 100 页。
+ *
+ * 与剧本推荐模板的「五、行数上限」同步（那边要求模型超出时按合并优先级压到 100 行内）。
+ * 代码这边不拦截，只在超出时提示——模型可能压不下来，硬拦会让用户没法保存正常的长章节。
+ */
+export const SCRIPT_MAX_LINES = 100;
+
+/** 行数是否超出单章容量（用于界面提示「建议拆章」）。 */
+export function exceedsScriptLineLimit(count: number): boolean {
+  return count > SCRIPT_MAX_LINES;
+}
+
+/**
  * 去空白后的字数。
  * 与 ScriptTab / ContentEditor 的 `replace(/\s/g, '').length` 同一口径，
  * 否则同一行在两处显示的字数会不一样。

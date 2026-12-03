@@ -174,3 +174,40 @@ export function paragraphWordCount(paragraph: ScriptParagraph): number {
 export function paragraphCount(doc: ScriptParagraphDoc): number {
   return doc.paragraphs.length
 }
+
+/**
+ * 在文本的选区位置插入一段内容，返回新文本与插入后的光标位置。
+ *
+ * 给「粘贴时清洗」用：手工改 textarea 内容必须自己算光标，写错一处就是丢字或覆盖用户内容。
+ * 选区越界（浏览器偶尔给出负值 / 超出长度的值）一律钳到合法范围。
+ */
+export function insertTextAtSelection(
+  text: string,
+  insert: string,
+  start: number,
+  end: number,
+): { text: string; caret: number } {
+  const clamp = (value: number) => Math.max(0, Math.min(Number.isFinite(value) ? value : 0, text.length))
+  const from = clamp(Math.min(start, end))
+  const to = clamp(Math.max(start, end))
+  return {
+    text: text.slice(0, from) + insert + text.slice(to),
+    caret: from + insert.length,
+  }
+}
+
+/**
+ * 清洗外部剧本文本：去掉行尾的「续行符」。
+ *
+ * 有些模型会把「一行一个语义单元」理解成 Markdown 的**硬换行**，于是给每行末尾补一个 `\`
+ * （Markdown 规范里行尾反斜杠＝强制换行）。这个符号在聊天界面里看不见，
+ * 复制粘贴时才冒出来，然后一路带进剧本、分镜、画面描述，用户还得手动逐行删。
+ *
+ * 只清**行尾**的反斜杠（连同它前后的空白），行内的反斜杠不动 —— 那可能是正文本身。
+ * 这是有意的规范化（不是无损往返），所以只用于「外部内容进入系统」的入口
+ * （模型生成结果 / 手动导入），不放进 `parseParagraphs`。
+ */
+export function stripScriptLineContinuation(text: string): string {
+  if (!text || !text.includes('\\')) return text
+  return text.replace(/[ \t\u3000]*\\+[ \t\u3000]*(?=\r?$)/gm, '')
+}

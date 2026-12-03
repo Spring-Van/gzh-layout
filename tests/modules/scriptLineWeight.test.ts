@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   SCRIPT_LINE_LONG,
   SCRIPT_LINE_XLONG,
+  SCRIPT_MAX_LINES,
+  exceedsScriptLineLimit,
   describeScriptLineWeight,
   scriptLineCharCount,
   scriptLineWeight,
@@ -64,5 +66,14 @@ describe('describeScriptLineWeight', () => {
     expect(xlong).toContain('一段剧情');
     // 两档文案要能区分开，否则提示没有分级意义
     expect(xlong).not.toBe(long);
+  });
+});
+
+describe('单章行数上限', () => {
+  it('刚好到上限不算超，多一行才算超', () => {
+    expect(SCRIPT_MAX_LINES).toBe(100);
+    expect(exceedsScriptLineLimit(SCRIPT_MAX_LINES)).toBe(false);
+    expect(exceedsScriptLineLimit(SCRIPT_MAX_LINES + 1)).toBe(true);
+    expect(exceedsScriptLineLimit(0)).toBe(false);
   });
 });

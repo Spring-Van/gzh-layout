@@ -727,10 +727,6 @@ export function computeAutoBindings(
   index: AssetNameEntry[],
   resolveVariant: (asset: LongProjectAsset, text?: string) => LongProjectAsset['variants'][number] | undefined,
   /**
-   * 出处已证明在场的资产：这些资产的 manual 绑定不因「这一行没写名字」被移除（剧本常只写动作与代词）
-   */
-  evidenceAssetIds?: Set<string>,
-  /**
    * 本镜**不许名字扫描补绑**的资产：本章按声明覆盖（`buildAppearanceSpans` 的 declared 模式）
    * 而这一镜又不在声明区间内。
    *
@@ -748,10 +744,14 @@ export function computeAutoBindings(
   const next = panel.assetBindings.filter((binding) => {
     // 存量里已经挂错的扫描绑定同样要清掉，否则光「不再新增」永远修不干净
     if (binding.assetId && binding.matchSource === 'auto-text' && blockedAutoAssetIds?.has(binding.assetId)) return false
-    if (!['auto-text', 'manual'].includes(binding.matchSource) || !binding.assetId) return true
-    if (detected.has(binding.assetId)) return true
-    // 名字没出现，但出处证明这个状态就在这一镜 → 用户手选的绑定不能被当成「脏数据」清掉
-    return binding.matchSource === 'manual' && evidenceAssetIds?.has(binding.assetId) === true
+    // 2026-12-03 用户口径：**以描述文本为准**。
+    // 以前 `model`（画面推导判定）与 `manual`（本镜资产手勾）不受文本约束，于是在描述里删掉角色名后
+    // 绑定仍然挂着，只能逐条手动清。现在这三类都跟文本走：名字还在就留，名字没了就删。
+    // 想让某个资产不占参考图位就不写它的名字；想补上就把名字写进描述（手动勾的也一样）。
+    if (!['auto-text', 'manual', 'model'].includes(binding.matchSource) || !binding.assetId) return true
+    // 例外：本镜**还没有描述**时无从判断（auto-text 仍然跟剧本原文走，manual/model 保持不动）
+    if (binding.matchSource !== 'auto-text' && !hasPrompt) return true
+    return detected.has(binding.assetId)
   })
 
   let changed = next.length !== panel.assetBindings.length
@@ -829,7 +829,7 @@ export function syncPanelsAutoBindings(
     const evidence = roster.length
       ? matchEvidenceBindings({ panelText: source.content ?? '', scriptLine: source.scriptLine, roster })
       : []
-    const { bindings: mergedBindings, appliedAssetIds } = applyEvidenceLayer(source.assetBindings, evidence)
+    const { bindings: mergedBindings } = applyEvidenceLayer(source.assetBindings, evidence)
     // 区间层：点了名的镜由 evidence 定，没点名但人在段内的镜由 span 定
     const withSpan = applySpanLayer(mergedBindings, spanBindings)
     const panel = withSpan === source.assetBindings ? source : { ...source, assetBindings: withSpan }
@@ -866,7 +866,7 @@ export function syncPanelsAutoBindings(
       const summarizedCellBindings = summarizeCellBindingsForSync(cells)
       const cellKeys = new Set(summarizedCellBindings.map(bindingIdentityKey))
       const pageScanPanel = { ...panel, content: '', dialogue: undefined, narration: undefined, cells: undefined }
-      const pageBindings = computeAutoBindings(pageScanPanel, index, resolveVariant, appliedAssetIds)
+      const pageBindings = computeAutoBindings(pageScanPanel, index, resolveVariant)
       const resolvedPageBindings = pageBindings ?? panel.assetBindings
       const pageAuto = resolvedPageBindings.filter((binding) => binding.matchSource === 'auto-text' && !cellKeys.has(bindingIdentityKey(binding)))
       const pageOverrideKeys = new Set(pageAuto.map(bindingIdentityKey))
@@ -886,7 +886,7 @@ export function syncPanelsAutoBindings(
       return dropMutedBindings({ ...panel, cells: cellsChanged ? cells : panel.cells, assetBindings: nextBindings })
     }
 
-    const nextBindings = computeAutoBindings(panel, index, resolveVariant, appliedAssetIds, blockedAutoAssetIds)
+    const nextBindings = computeAutoBindings(panel, index, resolveVariant, blockedAutoAssetIds)
     // 无论是否变更，都更新延续状态（取该分镜绑定后的最新视觉状态）
     for (const binding of nextBindings ?? panel.assetBindings) {
       if (binding.assetId && binding.visualVersionId) lastVariantByAsset.set(binding.assetId, binding.visualVersionId)

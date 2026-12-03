@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCastRoster,
   formatCastBindings,
-  mergeCastBindings,
+  castBindingsFor,
   normalizeEvidence,
   parseRawCastItems,
   toCastBindings,
@@ -109,6 +109,25 @@ describe('panelCast · JSON 协议输出', () => {
     expect(output.source).toBe('json');
     expect(output.body).toContain('第1格：\n画面内容：空镜。');
     expect(output.cast).toEqual([]);
+  });
+
+  it('围栏只是外层包装：带围栏 / 不带围栏 / 夹解释文字，解析结果完全一致', () => {
+    // 模板现在要求模型把 JSON 放进 ```json 代码块（方便用户复制），
+    // 但解析**不依赖**围栏存在：模型不听话、直接吐裸 JSON 时照样要能解析。
+    const payload = JSON.stringify({
+      分镜序号: 2,
+      画面描述: ['漫画版面：2 格 · 上下双格。', '第1格：', '画面内容：林小雨站在门口。'],
+      出场资产: [{ 资产编号: 'A1', 状态编号: ['A1-1'], 原文依据: '林小雨站在门口' }],
+    });
+    const bare = parsePanelPromptOutput(payload);
+    const fenced = parsePanelPromptOutput('```json\n' + payload + '\n```');
+    const noisy = parsePanelPromptOutput('好的，结果如下：\n```json\n' + payload + '\n```\n如需调整请告知');
+
+    for (const output of [fenced, noisy]) {
+      expect(output.source).toBe('json');
+      expect(output.body).toBe(bare.body);
+      expect(output.cast).toEqual(bare.cast);
+    }
   });
 
   it('没有 JSON 时整段都是正文，绑定退回名称扫描', () => {
@@ -245,30 +264,29 @@ describe('panelCast · 校验与译码', () => {
   });
 });
 
-describe('panelCast · 并库', () => {
-  it('只替换 model 绑定，manual 留在前面不动', () => {
+describe('panelCast · 落库口径：以本次为准', () => {
+  it('画面描述给出的出场资产直接落成绑定，不保留旧的手工绑定', () => {
     const existing: LongProjectStoryboardAssetBinding[] = [
       { assetId: 'asset-class', assetName: '教室', visualVersionId: 'v-dusk', visualVersionName: '黄昏', matchSource: 'manual' },
-      { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-plain', visualVersionName: '便装', matchSource: 'model' },
+      { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-plain', visualVersionName: '便装', matchSource: 'manual' },
     ];
     const cast: LongProjectStoryboardAssetBinding[] = [
       { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-armor', visualVersionName: '战斗服', matchSource: 'model' },
     ];
-    const merged = mergeCastBindings(existing, cast);
-    expect(merged.map((binding) => `${binding.assetName}:${binding.visualVersionName}:${binding.matchSource}`)).toEqual([
-      '教室:黄昏:manual',
+    const next = castBindingsFor(cast);
+    // 旧绑定（含 manual）全部被覆盖：描述里只出现了林小雨的战斗服
+    expect(next.map((binding) => `${binding.assetName}:${binding.visualVersionName}:${binding.matchSource}`)).toEqual([
       '林小雨:战斗服:model',
     ]);
+    // 入参不被改写
+    expect(existing).toHaveLength(2);
   });
 
-  it('人工已绑同一状态时不重复添加', () => {
-    const existing: LongProjectStoryboardAssetBinding[] = [
-      { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-armor', visualVersionName: '战斗服', matchSource: 'manual' },
-    ];
+  it('同一资产重复出现在 cast 里也不会翻倍', () => {
     const cast: LongProjectStoryboardAssetBinding[] = [
       { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-armor', visualVersionName: '战斗服', matchSource: 'model' },
     ];
-    expect(mergeCastBindings(existing, cast)).toHaveLength(1);
+    expect(castBindingsFor(cast)).toHaveLength(1);
   });
 
   it('前情绑定文本用「资产名（状态名）·、分隔」', () => {

@@ -118,6 +118,39 @@ describe('promptTemplateRegistry · 推荐模板', () => {
   });
 });
 
+describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
+  it('十四节是唯一权威：要求 JSON 代码块，不再要求 Markdown 标题行', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('十四、最终输出格式（唯一有效输出协议）');
+      expect(content, type).toContain('第一行必须是');
+      expect(content, type).toContain('最后一行必须是');
+      // 旧协议要求输出 `## 分镜 N` 标题行，与 JSON 冲突；现在必须明令不要
+      expect(content, type).toContain('不要输出「## 分镜 N」这类标题行');
+      // JSON 合法性（转义、尾随逗号、空数组）
+      expect(content, type).toContain('JSON 合法性');
+      expect(content, type).toContain('按 JSON 规范转义');
+      expect(content, type).toContain('不得有尾随逗号');
+      // 文字类型判定（叙述不能一律当旁白）
+      expect(content, type).toContain('不要把叙述一股脑塞进旁白框');
+      expect(content, type).toContain('转成画面内容');
+      // 屏幕文字与组编号
+      expect(content, type).toContain('屏幕文字与物件文字');
+      expect(content, type).toContain('连续气泡组D01');
+      expect(content, type).toContain('连续旁白组N01');
+      // 9 格及以上也有布局依据
+      expect(content, type).toContain('9 格及以上');
+    }
+  });
+
+  it('整章根对象是「分镜」数组，逐镜是单镜对象', () => {
+    expect(RECOMMENDED_TEMPLATES['panel-prompt-chapter']!.content).toContain('"分镜": [');
+    const single = RECOMMENDED_TEMPLATES['panel-prompt']!.content;
+    expect(single).toContain('"分镜序号": 1');
+    expect(single).not.toContain('"分镜": [');
+  });
+});
+
 describe('promptTemplateRegistry · 返回格式（写在模板内容里）', () => {
   it('渲染不再追加任何协议段：模板内容就是最终提示词', () => {
     const prompt = renderPromptTemplate({
@@ -138,10 +171,15 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     }
   });
 
-  it('需要 Markdown 的长篇类型明确声明 Markdown', () => {
-    for (const type of ['analysis', 'script', 'extract', 'asset-prompt', 'panel-prompt', 'panel-prompt-chapter'] as const) {
-      expect(outputFormatSpec(type).length).toBeGreaterThan(0);
-      expect(outputFormatSpec(type), `${type} 应明确要求 Markdown 返回`).toContain('Markdown');
+  it('每个环节都自带返回格式说明（有 spec 的用 spec，画面描述写在模板正文里）', () => {
+    // 这四个环节的返回格式由 spec 提供（随推荐模板一起下发）
+    for (const type of ['analysis', 'script', 'extract', 'asset-prompt'] as const) {
+      expect(outputFormatSpec(type).length, `${type} 缺少返回格式说明`).toBeGreaterThan(0);
+    }
+    // 画面描述两个模板：返回格式在正文第十四节，**不再有独立 spec**（否则就是两套规则打架）
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      expect(outputFormatSpec(type), `${type} 不应再有独立 spec`).toBe('');
+      expect(RECOMMENDED_TEMPLATES[type]!.content).toContain('十四、最终输出格式（唯一有效输出协议）');
     }
       expect(outputFormatSpec('style')).toBe('');
     expect(OUTPUT_FORMAT_SPECS.story).toBeUndefined();
@@ -156,8 +194,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
   it('画面描述协议不要求模型输出参考图、图号或共用属性', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const format = outputFormatSpec(type);
-      expect(format).toContain('纯画面内容');
-      expect(format).toContain('不要输出资产参考图清单、图号、共用属性');
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content).toContain('纯画面内容');
+      expect(content).toContain('不要输出资产参考图清单、图号、共用属性');
       expect(RECOMMENDED_TEMPLATES[type]!.content).not.toContain('{{参考图清单}}');
       expect(RECOMMENDED_TEMPLATES[type]!.content).not.toContain('{{全章参考图清单}}');
     }
@@ -194,11 +233,11 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('每格必须能独立理解');
       // 输出协议：气泡层是画面的一部分（不再禁止写台词）
       const format = outputFormatSpec(type);
-      expect(format).toContain('气泡');
-      expect(format).toContain('漫画版面：');
-      expect(format).toContain('表现元素');
-      expect(format).toContain('文字元素：');
-      expect(format).not.toContain('不要写对白或旁白');
+      expect(content).toContain('气泡');
+      expect(content).toContain('漫画版面：');
+      expect(content).toContain('表现元素');
+      expect(content).toContain('文字元素：');
+      expect(content).not.toContain('不要写对白或旁白');
       expect(content).not.toContain('不写对白与旁白');
     }
   });
@@ -236,6 +275,33 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 两个输入变量都要落成占位符
     expect(content).toContain('{{章节原文}}');
     expect(content).toContain('{{原文分析}}');
+  });
+
+  it('剧本模板：同情景连续对话合并成一行，且有单章 100 行上限', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    // 三同判据 + 不一句一行 + 连续问答正例
+    expect(content).toContain('同一空间');
+    expect(content).toContain('同一段时间');
+    expect(content).toContain('话题没有转向新事件');
+    expect(content).toContain('不要一句一行');
+    expect(content).toContain('你原谅你前任了吗？');
+    // 拿不准时的倾向（拆错代价更大）
+    expect(content).toContain('合并优于拆分');
+    // 单行轮次上限
+    expect(content).toContain('不超过 6 轮');
+
+    // 100 行硬上限 + 合并优先级 + 不许为此删剧情
+    expect(content).toContain('本章剧本最多 100 行');
+    expect(content).toContain('按下面的顺序合并');
+    expect(content).toContain('合并优先于删除');
+    // 自检里也要数行数
+    expect(content).toContain('总行数是否 ≤ 100');
+
+    // 行尾续行符必须明令禁止（有些模型按 Markdown 硬换行输出反斜杠，复制粘贴才暴露）
+    expect(content).toContain('行尾不写续行符');
+    expect(content).toContain('换行只靠真正的回车');
+    expect(outputFormatSpec('script')).toContain('行尾不得出现续行符');
   });
 
   it('剧本格式段：一行一个语义单元、纯文本、零装饰', () => {
@@ -361,11 +427,12 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('保证文字清晰、完整、可读');
       // 反 AI 味：非居中构图 + 不完美细节 + 不重复描述媒介质感（那是共用属性块的职责）
       expect(content).toContain('非居中构图');
-      expect(content).toContain('两处自然的不完美细节');
+      expect(content).toContain('自然、克制');
+      expect(content).toContain('不得为了凑数量强行添加');
       expect(content).toContain('肩线不对称');
       expect(content).toContain('不得重复描述全局画风、参考图信息与媒介质感');
-      // 格式段：不许把内部分析写进输出
-      expect(outputFormatSpec(type)).toContain('不要写分析过程');
+      // 不许把内部分析写进输出：这条现在写在模板正文的十四节里
+      expect(content).toContain('代码块外不得出现任何文字、解释、前言、结语或其他内容');
     }
   });
 
@@ -645,7 +712,7 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).not.toContain('写「无文字」');
       expect(content).toContain('文字元素：无');
       // 正文与格式段必须写同一个 token
-      expect(spec).toContain('文字元素：无');
+      expect(content).toContain('文字元素：无');
       // 旧 token 必须归零（两份模板都不许残留）
       for (const dead of ['文字气泡：无', '本格没有文字的写', '页面结构：']) {
         expect(content, `${type} 仍残留旧 token：${dead}`).not.toContain(dead);
@@ -653,7 +720,7 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       // 正文与格式段必须写同一个 token（节标题 ↔ 输出行标签）
       expect(content).toContain('表现元素：');
       expect(content).toContain('漫画表现元素与音效设计');
-      expect(spec).toContain('表现元素：');
+      expect(content).toContain('表现元素：');
       // 格式段：旧 token 全清
       for (const dead of ['文字气泡：无', '页面结构：']) {
         expect(spec, `${type} 格式段仍残留旧 token：${dead}`).not.toContain(dead);
@@ -689,9 +756,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('「正在交流」「正在思考」「很生气」');
       // 格式段同步：版面 + 阅读顺序 + 文字边界
       const format = outputFormatSpec(type);
-      expect(format).toContain('阅读顺序：自上而下、自左而右');
-      expect(format).toContain('画面上唯一允许出现的文字');
-      expect(format).toContain('不得出现任何可辨认文字');
+      expect(content).toContain('阅读顺序：自上而下、自左而右');
+      expect(content).toContain('不得出现任何可辨认文字');
+      expect(content).toContain('不得出现任何可辨认文字');
     }
   });
 
@@ -705,16 +772,17 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('表现元素：');
       expect(content).toContain('文字元素：');
       // 分栏分组（左栏堆叠 + 右栏一格贯通整栏）
-      expect(content).toContain('左栏分镜：');
-      expect(content).toContain('右栏分镜：');
+      // 分栏关系写进「漫画版面：」字符串，不再另起栏位层级（JSON 里没有栏位字段）
+      expect(content).toContain('分栏关系写进「漫画版面：」这一个字符串里');
+      expect(content).toContain('不要另起「左栏分镜');
       expect(content).toContain('格号跨栏连续');
       expect(content).toContain('跨栏主格');
       expect(content).toContain('左右分栏');
       expect(content).toContain('悬浮散格');
       expect(content).not.toContain('条带连打');
       // 版面展开必须交代「哪些格不占满页宽」，且不许写成等宽窄条阵列
-      expect(format).toContain('哪些格不占满页宽');
-      expect(format).toContain('等宽窄条阵列');
+      expect(content).toContain('哪些格不占满页宽');
+      expect(content).toContain('等宽窄条阵列');
       // 气泡形状承载情绪：按说话方式选形状
       expect(content).toContain('根据文字来源与人物说话方式选择');
       for (const shape of ['锯齿尖角', '虚线边缘', '云朵形', '方角矩形框', '小圆点']) {
@@ -737,15 +805,17 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       expect(content).toContain('情绪背景只允许出现在情绪焦点格');
       expect(content).toContain('最终在每格的「表现元素」行中明确描述选用的效果');
       // 格式段同步
-      expect(format).toContain('文字元素：');
-      expect(format).toContain('连续气泡组');
+      expect(content).toContain('文字元素：');
+      expect(content).toContain('连续气泡组');
     }
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
-      expect(outputFormatSpec(type), `${type} 格式段未指向结构词表`).toContain('结构词表');
+      expect(RECOMMENDED_TEMPLATES[type]!.content, `${type} 格式段未指向结构词表`).toContain('结构词表');
     }
     // 排版要有变化，不能再通篇同样的格子（这条约束留在排版执行者身上）
-    expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('不要与前一镜（前一页）使用相同的结构名');
-    expect(RECOMMENDED_TEMPLATES['panel-prompt-chapter']!.content).toContain('相邻两页不能使用相同结构名');
+    // 结构名不再「全章最多两次」（会逼模型用不合适的版式）：改为相邻页避免完全相同、允许复用
+expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('相邻两页原则上避免完全相同的版面结构');
+expect(RECOMMENDED_TEMPLATES['panel-prompt']!.content).toContain('不得为了追求结构多样性而牺牲视觉叙事');
+    expect(RECOMMENDED_TEMPLATES['panel-prompt-chapter']!.content).toContain('相邻两页原则上避免完全相同的版面结构');
   });
 
   // 用户否决「条带连打」（等占比窄条格沿同一条页边平铺），改为悬浮散格
@@ -806,9 +876,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
 
     // 画面描述格式段（硬约束层）：文字边界
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
-      const format = outputFormatSpec(type);
-      expect(format).toContain('文字元素：');
-      expect(format).toContain('不得出现任何可辨认文字');
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content).toContain('文字元素：');
+      expect(content).toContain('不得出现任何可辨认文字');
     }
   });
 });

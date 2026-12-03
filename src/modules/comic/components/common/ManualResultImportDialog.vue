@@ -16,6 +16,7 @@
             v-model="content"
             :placeholder="placeholder"
             aria-label="粘贴导入内容"
+            @paste="handlePaste"
             @input="handleInput"
           />
         </div>
@@ -65,6 +66,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ArrowRight, X } from 'lucide-vue-next'
 import { sanitizeExternalAiResult } from '@comic/services/manualImportService'
+import { insertTextAtSelection, stripScriptLineContinuation } from '@comic/utils/scriptParagraphs'
 
 const props = withDefaults(defineProps<{
   visible: boolean
@@ -76,9 +78,19 @@ const props = withDefaults(defineProps<{
   zIndexClass?: string
   /** 落库进行中：确认按钮转圈禁用，避免「点了没反应」的观感。 */
   busy?: boolean
+  /**
+   * 粘贴时清掉行尾续行符（**仅剧本**开启）。
+   *
+   * 有些模型把「一行一个语义单元」写成 Markdown 硬换行，每行末尾补一个反斜杠；
+   * 它在聊天窗口里不可见，粘进来才现形。在粘贴这一步就清掉，用户立刻看到干净的正文，
+   * 不必等保存后才发现。原文分析是 Markdown（保留自身语法）、资产与画面描述是 JSON
+   * （反斜杠是转义符，绝不能动），所以不能默认开。
+   */
+  stripLineContinuation?: boolean
 }>(), {
   zIndexClass: 'z-50',
   busy: false,
+  stripLineContinuation: false,
 })
 
 const emit = defineEmits<{
@@ -109,12 +121,40 @@ watch(() => props.visible, (visible) => {
   }
 })
 
+/**
+ * 粘贴时先清洗，再让浏览器插入。
+ *
+ * 为什么在 `paste` 这一层而不是只靠 `@input`：`@input` 触发时内容已经进了 textarea，
+ * 只能整体回写 value —— 在文本中间插入时光标会被甩到末尾。这里直接改要插入的片段，
+ * 光标位置自然保持住；而且用户粘完立刻看到清洗结果，不用等点「保存」。
+ */
+function handlePaste(event: ClipboardEvent) {
+  if (!props.stripLineContinuation) return
+  const pasted = event.clipboardData?.getData('text')
+  if (!pasted || !pasted.includes('\\')) return
+  const cleaned = stripScriptLineContinuation(pasted)
+  if (cleaned === pasted) return
+  event.preventDefault()
+  const target = event.target as HTMLTextAreaElement
+  const start = target.selectionStart ?? content.value.length
+  const end = target.selectionEnd ?? start
+  const inserted = insertTextAtSelection(content.value, cleaned, start, end)
+  content.value = inserted.text
+  parseError.value = ''
+  preview.value = []
+  void nextTick(() => {
+    target.setSelectionRange(inserted.caret, inserted.caret)
+  })
+}
+
 function handleInput(event: Event) {
   const raw = (event.target as HTMLTextAreaElement).value
   const sanitized = sanitizeExternalAiResult(raw)
-  if (!sanitized.removedThinking) return
-  content.value = sanitized.content
-  removedThinking.value = true
+  // 行尾续行符兜底：拖拽插入、输入法上屏等不走 paste 的路径也要清（仅剧本开启）
+  const next = props.stripLineContinuation ? stripScriptLineContinuation(sanitized.content) : sanitized.content
+  if (sanitized.removedThinking) removedThinking.value = true
+  if (next === raw) return
+  content.value = next
   parseError.value = ''
   preview.value = []
 }
@@ -148,7 +188,9 @@ async function runParse() {
 
 function confirm() {
   if (!canConfirm.value) return
-  emit('confirm', sanitizeExternalAiResult(content.value).content)
+  const sanitized = sanitizeExternalAiResult(content.value).content
+  // 兜底：输入框里可能还留有未经 paste 路径进来的续行符
+  emit('confirm', props.stripLineContinuation ? stripScriptLineContinuation(sanitized) : sanitized)
 }
 
 function close() {

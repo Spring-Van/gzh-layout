@@ -164,6 +164,7 @@
             @save="savePromptEdit"
             @update-slots="updatePanelGenSlots"
             @repair-bindings="repairCurrentPanelBindings"
+            @update-mentions="handlePanelMentionsUpdate"
             @single-generate="runSingleGenerate"
           />
           <div v-else class="flex h-full items-center justify-center text-xs text-text-muted">先去「剧本」页签写行，这里会一页一行跟上</div>
@@ -310,12 +311,12 @@
       @save="handleSaveImageConfig"
     />
 
-    <!-- 手动导入画面描述（外部 AI 代跑整章生成）：粘贴 → 按 ## 分镜 N 对位预览 → 确认写入；z-[140] 压过批量推导弹窗 -->
+    <!-- 手动导入画面描述（外部 AI 代跑整章生成）：粘贴 → 按分镜序号对位预览 → 确认写入；z-[140] 压过批量推导弹窗 -->
     <ManualResultImportDialog
       :visible="promptImportVisible"
       :busy="promptImportBusy"
       title="手动导入整章画面描述"
-      placeholder="粘贴外部 AI 生成的整章画面描述（每镜以 ## 分镜 N 开头）…"
+      placeholder="粘贴外部 AI 生成的整章画面描述（一个 JSON 对象，含「分镜」数组；代码块围栏可带可不带）…"
       z-index-class="z-[140]"
       :parse="parsePromptImportPreview"
       @confirm="confirmPromptImport"
@@ -375,9 +376,10 @@ import { useToast } from '@comic/composables/useToast'
 import ManualResultImportDialog from '@comic/components/common/ManualResultImportDialog.vue'
 import { imageGenerationService } from '@comic/services/imageGenerationService'
 import { RECOMMENDED_TEMPLATES } from '@comic/services/promptTemplateRegistry'
+import { buildAssetMentions, reconcileAssetMentions } from '@comic/utils/assetMentions'
+import { annotatePromptRefs } from '@comic/utils/promptRefAnnotation'
 import {
   DEFAULT_PREV_PANEL_WINDOW,
-  PANEL_OUTPUT_SPEC_TITLE,
   bindingScanPrompt,
   buildChapterOutline,
   buildChapterPanelPromptPrompt,
@@ -391,7 +393,7 @@ import {
   type RuntimeRefManifest,
 } from '@comic/services/panelPromptService'
 import { buildPanelRefManifest, groupManifestByType } from '@comic/services/panelRefManifest'
-import { buildCastRoster, mergeCastBindings, toCastBindings, type RawCastItem } from '@comic/services/panelCastService'
+import { buildCastRoster, castBindingsFor, toCastBindings, type RawCastItem } from '@comic/services/panelCastService'
 import { defaultVariant } from '@comic/services/storyboardService'
 import { buildEvidenceRoster } from '@comic/services/panelEvidenceService'
 import { resolveActiveGenSlot, slotAttachShared, slotUseAssetRefs } from '@comic/utils/genPromptSlots'
@@ -420,7 +422,7 @@ import { resolveBatchConcurrency } from '@comic/utils/batchGenConcurrency'
 import { buildAdjustDescription, buildAdjustExtras, type PanelAdjustPayload } from '@comic/utils/panelImageAdjust'
 import { notifyGenWarning } from '@/shared/ui/genWarningNotice'
 import type { PanelListItem } from '@comic/components/panel-gen/PanelListSidebar.vue'
-import { LONG_CHAPTER_STAGE_ORDER, type ComicProject, type GenPromptSlot, type ImageGenConfig, type LongProjectAsset, type LongProjectNode, type LongProjectPanelArtwork, type LongProjectStoryboardAssetBinding, type LongProjectStoryboardPanel, type ModelConfig, type PromptTemplate } from '@comic/types'
+import { LONG_CHAPTER_STAGE_ORDER, type ComicProject, type GenPromptSlot, type ImageGenConfig, type LongProjectAsset, type LongProjectAssetMention, type LongProjectNode, type LongProjectPanelArtwork, type LongProjectStoryboardAssetBinding, type LongProjectStoryboardPanel, type ModelConfig, type PromptTemplate } from '@comic/types'
 
 const props = defineProps<{
   projectId: string
@@ -1120,6 +1122,44 @@ function openPanelAssets(index: number) {
  * - 移除过的身份写进 `mutedBindingKeys`，自动层下次重算不会再绑回来；
  * - 状态有变化的资产跑一遍延续链（与中栏「切状态」同一条规则，避免两处行为不一致）。
  */
+/**
+ * 悬停资产名 tag 选了某处（第 N 次出现）的视觉状态 → 写「每处选择 + 去重后的绑定」。
+ *
+ * 与「本镜资产」弹窗的区别：那边是整镜勾选（多状态），这里是**逐处**指定。
+ * 绑定由组件按状态去重算好后传上来，所以这里只负责落库，不再二次推导。
+ */
+function handlePanelMentionsUpdate(mentions: LongProjectAssetMention[], bindings: LongProjectStoryboardAssetBinding[]) {
+  const panel = currentPanel.value
+  if (!panel) return
+  void savePanelMentions(panel.id, mentions, bindings)
+}
+
+/** 写「描述里每处资产的状态选择」及其去重后的绑定（不动描述正文本身）。 */
+async function savePanelMentions(
+  panelId: string,
+  mentions: LongProjectAssetMention[],
+  bindings: LongProjectStoryboardAssetBinding[],
+) {
+  const runId = currentRun.value?.id
+  if (!runId) return
+  await props.mutateLongProjectData((data) => {
+    const run = (data.storyboardRuns ?? []).find((item) => item.id === runId)
+    if (!run) return
+    const target = run.panels.find((panel) => panel.id === panelId)
+    if (!target) return
+    let nextPanels = run.panels.map((panel) => panel.id === panelId
+      ? { ...panel, assetBindings: bindings, assetMentions: mentions.length ? mentions : undefined }
+      : panel)
+    // 状态变了要跑延续链（与「本镜资产」弹窗同一口径），否则后面几镜还挂着旧状态
+    for (const binding of bindings) {
+      if (!binding.assetId || !binding.visualVersionId) continue
+      nextPanels = reapplyVariantContinuation(nextPanels, binding.assetId, binding.visualVersionId, target.order, assets.value) ?? nextPanels
+    }
+    data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
+      item.id === run.id ? { ...item, panels: nextPanels, updatedAt: Date.now() } : item)
+  })
+}
+
 async function savePanelAssets(payload: {
   panelId: string
   bindings: LongProjectStoryboardAssetBinding[]
@@ -1163,6 +1203,35 @@ async function savePanelAssets(payload: {
     }
     data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
       item.id === run.id ? { ...item, panels: nextPanels, updatedAt: Date.now() } : item)
+
+    // 反向同步：**新勾上的资产把名字追加到描述末尾**。
+    // 依据是「描述里写了名字才算在场」，绑定与文本必须一致；否则勾完资产、下次编辑描述
+    // 就被扫描删掉了（B 方案的必然结果）。只在描述非空时追加——还没有描述时不该凭空造一段。
+    const addedAssetIds = new Set(
+      payload.bindings
+        .filter((binding) => binding.assetId && !target.assetBindings.some((old) => old.assetId === binding.assetId))
+        .map((binding) => binding.assetId as string),
+    )
+    if (addedAssetIds.size) {
+      const artworkIndex = (data.panelArtworks ?? []).findIndex((item) => item.panelId === payload.panelId)
+      if (artworkIndex >= 0) {
+        const artwork = data.panelArtworks![artworkIndex]
+        const current = artwork.imagePrompt ?? ''
+        if (current.trim()) {
+          const missing = [...addedAssetIds]
+            .map((assetId) => assets.value.find((asset) => asset.id === assetId)?.name)
+            .filter((name): name is string => Boolean(name) && !current.includes(name!))
+          if (missing.length) {
+            data.panelArtworks![artworkIndex] = {
+              ...artwork,
+              imagePrompt: `${current.replace(/\s+$/, '')}\n${missing.join('、')}`,
+              promptSource: 'manual',
+              updatedAt: Date.now(),
+            }
+          }
+        }
+      }
+    }
   })
   toast.success('本镜资产已更新')
 }
@@ -1523,25 +1592,18 @@ function buildChapterPromptPreview(template: PromptTemplate | null): string {
 }
 
 /**
- * 逐镜批量复制时附加的输出格式要求 —— **只加在复制文本里，不写进模板**：
- * 内置调用是逐镜的、本就知道是哪一镜，不需要标记；写进模板反而污染内置输出。
+ * 复制到外部 AI 的文本：整章一次 → 与内置调用完全一致；逐镜依次 → 全章逐镜提示词拼接。
+ *
+ * 返回格式**完全由模板定义**（模板内的「十四、最终输出格式」），代码这里既不追加协议、
+ * 也不再插入统一的格式说明 —— 两套规则并存时模型会随机选一套，这正是之前格式不生效的原因。
+ * 每镜提示词自带「分镜序号：N」，所以这里连分镜标题都不需要，用水平线分隔即可。
  */
-const COPY_FORMAT_NOTE = `【输出格式要求】
-只输出一个 JSON 对象，不要解释文字、代码块围栏或 Markdown 标题：
-{"分镜":[{"分镜序号":1,"画面描述":["漫画版面：…","第1格：","景别与镜头：…"],"出场资产":[{"资产编号":"A1","状态编号":["A1-1"],"原文依据":"本镜原句"}]}]}
-每个分镜一条，分镜序号必须与上面的序号一致，按序号递增，不遗漏、不新增、不打乱顺序；画面描述一行一个元素（第 1 个元素写「漫画版面：」，随后逐格写「第1格：」「景别与镜头：」「画面内容：」「表现元素：」「文字元素：」）；出场资产只取名册方括号里的编号，没有就写 []；不要输出参考图清单、图号、共用属性或全局画风。`
-
-/** 复制到外部 AI 的文本：整章一次 → 与内置调用完全一致；逐镜依次 → 全章逐镜拼接 + 输出格式要求。 */
 function buildCopyText(template: PromptTemplate | null, source: 'per-panel' | 'chapter'): string {
   if (!template) return ''
   if (source === 'chapter') return buildChapterPromptFor(template)
-  // 逐镜提示词各自带一段返回协议 → 复制时切掉，文末只保留一份（COPY_FORMAT_NOTE），
-  // 否则 50 镜就是 50 份一模一样的协议，白烧上下文。
-  const parts = panels.value.map((panel, index) => {
-    const prompt = buildPromptForPanel(panel, index, template).split(`\n\n${PANEL_OUTPUT_SPEC_TITLE}`)[0]
-    return `## 分镜 ${panel.order}\n${prompt}`
-  })
-  return [COPY_FORMAT_NOTE, ...parts].join('\n\n')
+  return panels.value
+    .map((panel, index) => buildPromptForPanel(panel, index, template))
+    .join('\n\n---\n\n')
 }
 
 /** 单镜弹窗预览：当前分镜的最终提示词（可在弹窗内编辑）。 */
@@ -1749,9 +1811,20 @@ function syncBindingsAfterPromptWrite(promptOverrides: Map<string, string>) {
   const syncedPanels = autoSyncBindings(scanPanels, chapter.id)
   const nextPanels = run.panels.map((original, index) => {
     const synced = syncedPanels[index]
-    if (synced.assetBindings === scanPanels[index].assetBindings && synced.cells === scanPanels[index].cells) return original
+    const text = promptOverrides.get(original.id) ?? scanPanels[index].imagePrompt ?? original.content ?? ''
+    // 文本改了，每一处的出现次序可能变：按新文本重排选择，能对上的沿用原来的
+    const mentions = reconcileAssetMentions(text, assets.value, synced.assetBindings, original.assetMentions)
+    const bindingsSame = synced.assetBindings === scanPanels[index].assetBindings
+    const cellsSame = synced.cells === scanPanels[index].cells
+    const mentionsSame = JSON.stringify(mentions) === JSON.stringify(original.assetMentions ?? [])
+    if (bindingsSame && cellsSame && mentionsSame) return original
     // imagePrompt 属于 panelArtworks：扫描时临时注入，落库只取绑定与格，避免双份存储
-    return { ...original, assetBindings: synced.assetBindings, cells: synced.cells }
+    return {
+      ...original,
+      assetBindings: synced.assetBindings,
+      cells: synced.cells,
+      assetMentions: mentions.length ? mentions : undefined,
+    }
   })
   if (!nextPanels.some((panel, index) => panel !== run.panels[index])) return
   void props.mutateLongProjectData((data) => {
@@ -1782,7 +1855,7 @@ function currentCastRoster() {
  *
  * 合在一次 mutate 里：长篇每次落库都是整库读改写，拆两次会成倍拖慢批量推导。
  * 绑定按顺序计算（`orderedPanels` 逐步带入上一镜结果），状态延续不会因为批量而失效；
- * 合并只替换 `model` 来源，手工绑定永远保留（见 `mergeCastBindings`）。
+ * **绑定以本次为准**（见 `castBindingsFor`）：描述里没出现的资产就被覆盖掉，不再保留旧的手工绑定。
  *
  * 返回值给调用方做提示用：`dropped` 是「模型写了名册外编号」被丢弃的条数 ——
  * 这类丢弃必须让用户看见，否则表现为「明明写了这个角色却没绑上」。
@@ -1848,7 +1921,10 @@ async function upsertPromptResults(
       })
       if (outcome.issues.length) droppedCodes.push(...outcome.issues.map((issue) => `分镜${issue.order} ${issue.code}`))
       if (!outcome.bindings.length) continue
-      panel.assetBindings = mergeCastBindings(panel.assetBindings ?? [], outcome.bindings)
+      // 以本次为准：画面描述给出的出场资产就是这一镜的最终答案，覆盖旧的出处预绑定
+      panel.assetBindings = castBindingsFor(outcome.bindings)
+      // 把状态分配到文本里每一处出现（tag 显示用）；绑定仍是去重后的权威
+      panel.assetMentions = buildAssetMentions(result.body, assets.value, panel.assetBindings)
       stats.bound += outcome.bindings.length
     }
 
@@ -2007,7 +2083,9 @@ async function generatePanelImage(
   // 图片顺序、图号定义与最终提示词在同一步生成，资产/共用属性变化后自动同步。
   // attachShared=false 时清单里已没有共用属性图，这里也**不能**再拼前置/后置文字，否则提示词会
   // 指向一批根本没发出去的图。
-  const prompt = composeFinalPrompt(description, sharedBlocks.value, manifest, extras, { attachShared: options.attachShared })
+  // 描述里的资产名先标上「[图N]」：同一资产多个状态时，模型才知道这一处该用哪张图
+  const annotated = annotatePromptRefs(description, assets.value, panel.assetMentions, manifest.entries)
+  const prompt = composeFinalPrompt(annotated, sharedBlocks.value, manifest, extras, { attachShared: options.attachShared })
   const referenceImages = [...manifest.images, ...extras.map((entry) => entry.image)]
   const model = imageModels.value.find((item) => item.id === config.imageModelId)
   if (!model) {

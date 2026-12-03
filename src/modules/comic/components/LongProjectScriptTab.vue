@@ -13,7 +13,13 @@
         >{{ lockedLineCount }} 行已出图</span>
       </div>
       <div class="flex min-w-0 shrink-0 items-center gap-2">
-        <p class="truncate text-xs text-text-muted">{{ wordCount }} 字 · {{ paragraphCount }} 段 · 失焦自动保存</p>
+        <p
+          class="min-w-0 truncate text-xs"
+          :class="lineLimitExceeded ? 'text-amber-600 dark:text-amber-400' : 'text-text-muted'"
+          :title="lineLimitExceeded ? `本章 ${paragraphCount} 行，超过单章上限 ${SCRIPT_MAX_LINES} 行（一行 = 一页 = 一张图）。建议拆成两章，或压缩合并重复情节。` : ''"
+        >
+          {{ wordCount }} 字 · {{ paragraphCount }} 段<span v-if="lineLimitExceeded"> · 超出单章 {{ SCRIPT_MAX_LINES }} 行上限，建议拆章</span> · 失焦自动保存
+        </p>
         <div class="mode-switch">
           <button class="mode-btn" :class="{ on: mode === 'table' }" title="一行一行，左输入右操作" @click="setMode('table')">表格</button>
           <button
@@ -140,6 +146,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { LoaderCircle, ScrollText, TriangleAlert } from 'lucide-vue-next'
 import ScriptParagraphCard from '@comic/components/long-script/ScriptParagraphCard.vue'
 import { resolveScriptLineLock } from '@comic/services/storyboardSync'
+import { SCRIPT_MAX_LINES, exceedsScriptLineLimit } from '@comic/utils/scriptLineWeight'
 import type { LongProjectChapterDoc } from '@comic/types'
 import {
   appendParagraph,
@@ -207,6 +214,9 @@ watch(() => props.scriptDoc?.content, (content) => {
 }, { immediate: true })
 
 const paragraphCount = computed(() => doc.value.paragraphs.length)
+
+/** 是否超出单章行数上限（一行 = 一页；超了就是一章塞了太多页，该拆章）。 */
+const lineLimitExceeded = computed(() => exceedsScriptLineLimit(paragraphCount.value))
 
 const wordCount = computed(() => {
   if (mode.value === 'text') return plainDraft.value.replace(/\s/g, '').length

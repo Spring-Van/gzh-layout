@@ -497,6 +497,29 @@ export interface LongProjectStoryboardPanel {
    * 只影响自动层，`manual` / `model` 绑定本身不看这个字段。
    */
   mutedBindingKeys?: string[]
+  /**
+   * 描述文本里**每一处**资产名选了哪个视觉状态（2026-12-03）。
+   *
+   * 为什么单开一份而不是塞进 `assetBindings`：绑定按「资产 + 状态」去重（生图取图用），
+   * 而界面上每个 tag 要能各自显示、各自改——同一资产出现两次、选了不同状态时，
+   * `assetBindings` 里有两条，但无法知道「第 1 处是哪个、第 2 处是哪个」。
+   *
+   * 分工：
+   * - 本字段按**出现次序**记每一处的选择（只服务 UI 与手动编辑）；
+   * - `assetBindings` 是它按状态去重后的投影（决定带几张参考图）。
+   * 所以「两处都选便装」→ 这里有两条、绑定只有一条（一张图）；
+   * 「一处便装一处黑甲」→ 这里两条、绑定也两条（两张图）。
+   */
+  assetMentions?: LongProjectAssetMention[]
+}
+
+/** 描述文本中一处资产名的视觉状态选择（按出现次序定位，与字符偏移无关，改字不会错位）。 */
+export interface LongProjectAssetMention {
+  assetId: string
+  /** 该资产在描述文本里的第几次出现（0 基） */
+  occurrence: number
+  /** 这一处使用的视觉状态；没选过则为空（按默认/延续推断） */
+  visualVersionId?: string
 }
 
 export interface LongProjectStoryboardRun {

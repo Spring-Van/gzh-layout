@@ -254,6 +254,7 @@
       :title="importDialogConfig.title"
       :placeholder="importDialogConfig.placeholder"
       z-index-class="z-[140]"
+      :strip-line-continuation="importKind === 'script'"
       @confirm="confirmManualImport"
       @close="importKind = null"
     />

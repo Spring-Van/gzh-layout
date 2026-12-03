@@ -5,11 +5,30 @@
       <!-- 输入框：前置/后置共用属性与动态参考图定义都由 composeFinalPrompt 在复制 / 生图时实时拼接，
            不再在上方下方做只读预览（2026-09-22 简化）。 -->
       <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-sm shadow-black/10">
-        <div class="relative min-h-32 flex-1 p-4">
+        <div class="relative min-h-32 flex-1">
+          <!-- 资产名高亮层：与 textarea 同尺寸、同盒模型、同滚动位置的镜像层，只负责着色。
+               资产名会被包成 tag（颜色按资产类型：人物/场景/道具各一色）。
+               🔴 两层的 padding 必须写成同一份：`absolute inset-0` 是相对 **padding box** 定位的，
+               而 textarea 在 content box 里，一旦外层再套 p-4，两层就差整整一圈，文字会重影。 -->
+          <div
+            ref="highlightRef"
+            class="prompt-highlight pointer-events-none absolute inset-0 whitespace-pre-wrap break-words p-4 text-xs leading-relaxed"
+            aria-hidden="true"
+            v-html="highlightedPrompt"
+            @mouseover="onHighlightMouseOver"
+            @mouseleave="onHighlightMouseLeave"
+            @mousedown="onHighlightMouseDown"
+          />
           <textarea
+            ref="textareaRef"
             v-model="activeSlot.text"
-            class="custom-scrollbar relative h-full w-full resize-none bg-transparent text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:outline-none"
+            class="prompt-input custom-scrollbar relative h-full w-full resize-none bg-transparent p-4 text-xs leading-relaxed text-transparent placeholder:text-text-muted focus:outline-none"
             placeholder="在此输入本分镜的画面描述（生图提示词），可点击底部「AI 推导」由 LLM 生成后再修改..."
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            @scroll="syncHighlightScroll"
           />
         </div>
       </div>
@@ -161,6 +180,42 @@
         </div>
       </Transition>
     </Teleport>
+
+    <!-- 状态选择浮层：悬停资产名时选这一镜用哪个视觉状态（文本不变，以手动选择为准） -->
+    <Teleport to="body">
+      <div
+        v-if="statePopover"
+        class="fixed z-[130] w-60 rounded-lg border border-border-subtle bg-surface p-2 shadow-2xl shadow-black/40"
+        :style="{ top: statePopover.top + 'px', left: statePopover.left + 'px' }"
+        @mouseenter="cancelHidePopover"
+        @mouseleave="scheduleHidePopover"
+      >
+        <p class="mb-1.5 px-1 text-[11px] font-medium text-text-primary">{{ statePopover.asset.name }}<span class="ml-1 font-normal text-text-muted">· 单选状态</span></p>
+        <div class="custom-scrollbar max-h-56 space-y-1 overflow-y-auto">
+          <button
+            v-for="variant in statePopover.asset.variants"
+            :key="variant.id"
+            type="button"
+            class="flex w-full items-center gap-2 rounded-md border px-1.5 py-1 text-left text-[11px] transition-colors"
+            :class="isMentionVariant(statePopover.asset.id, statePopover.occurrence, variant.id)
+              ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-500 dark:text-cyan-400'
+              : 'border-transparent text-text-secondary hover:bg-elevated'"
+            @click="selectVariantBinding(statePopover.asset, variant)"
+          >
+            <img
+              v-if="variantThumb(variant)"
+              :src="variantThumb(variant)"
+              class="h-8 w-8 shrink-0 rounded object-cover"
+              alt=""
+            />
+            <span v-else class="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-elevated text-[9px] text-text-muted">无图</span>
+            <span class="min-w-0 flex-1 truncate">{{ variant.name }}</span>
+            <Check v-if="isMentionVariant(statePopover.asset.id, statePopover.occurrence, variant.id)" :size="12" class="shrink-0" />
+          </button>
+        </div>
+        <p v-if="!statePopover.asset.variants.length" class="px-1 py-1 text-[10px] text-text-muted">该资产还没有视觉状态</p>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -185,13 +240,17 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { AlertTriangle, Check, Copy, Eye, FileText, LoaderCircle, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-vue-next'
 import { v4 as uuidv4 } from 'uuid'
-import type { GenPromptSlot, LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardPanel, SharedPromptBlock } from '@comic/types'
+import type { GenPromptSlot, LongProjectAsset, LongProjectAssetMention, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, SharedPromptBlock } from '@comic/types'
 import ToggleSwitch from '@comic/components/common/ToggleSwitch.vue'
-import { composeFinalPrompt, slotRefManifest } from '@comic/services/panelPromptService'
+import { composeFinalPrompt, slotRefManifest, storyboardVariantImages } from '@comic/services/panelPromptService'
 import { createGenPromptSlot, normalizeGenPromptSlot } from '@comic/utils/genPromptSlots'
 import type { PanelRefManifest } from '@comic/services/panelRefManifest'
 import { useToast } from '@comic/composables/useToast'
 import { auditPanelAssetBindings, buildAssetNameIndex, formatPanelBindingAuditIssues } from '@comic/services/promptAssetService'
+import { assetTagClass } from '@comic/utils/assetTypeTheme'
+import { escapeHtml } from '@comic/utils/markdown'
+import { splitAssetHighlight } from '@comic/utils/assetHighlight'
+import { annotatePromptRefs } from '@comic/utils/promptRefAnnotation'
 
 const toast = useToast()
 
@@ -243,6 +302,8 @@ const emit = defineEmits<{
   (e: 'update-slots', slots: GenPromptSlot[], activeId: string): void
   (e: 'single-generate', prompt: string, refConfig: PanelRefConfig): void
   (e: 'repair-bindings', prompt: string): void
+  /** 悬停 tag 选视觉状态后，回传「每处选择 + 去重后的绑定」让父级写库。 */
+  (e: 'update-mentions', mentions: LongProjectAssetMention[], bindings: LongProjectStoryboardAssetBinding[]): void
 }>()
 
 /**
@@ -352,6 +413,210 @@ watch(
   },
 )
 
+/**
+ * 资产名高亮的镜像层：把描述里的**资产名与视觉状态名**包成 tag。
+ *
+ * 切分规则（含状态名识别、长名优先、歧义合并）在 `utils/assetHighlight` 里，
+ * 这里只负责把切分结果渲染成 HTML。资产名用实线 tag、状态名用虚线 tag（同一资产类型同色）。
+ *
+ * 用「透明 textarea + 底层渲染层」实现（textarea 无法只给部分文字着色）。
+ * 两层必须同字体、同行高、同 padding、同滚动条宽度，否则文字会错位。
+ */
+const highlightRef = ref<HTMLElement | null>(null)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
+
+const highlightedPrompt = computed(() => {
+  const text = activeSlot.value?.text ?? ''
+  if (!text) return ''
+  const segments = splitAssetHighlight(text, props.assets ?? [])
+  let offset = 0
+  // 每个资产的第几次出现：同一资产名在正文里出现多次时，每一处可以选不同状态
+  const counters = new Map<string, number>()
+  return segments
+    .map((segment) => {
+      const start = offset
+      offset += segment.text.length
+      if (!segment.hits.length) return escapeHtml(segment.text)
+      if (segment.hits.length > 1) {
+        // 命中多个资产（例如两个角色同名片段）→ 标成「未匹配」色，提示用户写全名。
+        // 也带 data-offset：这类 tag 不弹浮层，但点击仍要把光标还回输入框。
+        const names = segment.hits.map((hit) => hit.assetName).join('、')
+        return `<span class="${assetTagClass(null)}" data-offset="${start}" title="这个词对应多个资产：${escapeHtml(names)}">${escapeHtml(segment.text)}</span>`
+      }
+      const [hit] = segment.hits
+      const occurrence = counters.get(hit.assetId) ?? 0
+      counters.set(hit.assetId, occurrence + 1)
+      const picked = mentionVariantName(hit.assetId, occurrence)
+      const tip = picked ? `${hit.assetName} · ${picked}` : `${hit.assetName} · 未选状态`
+      // data-offset 记录这段文字在正文里的起点：点击 tag 时靠它把光标还回 textarea 的正确位置
+      // data-occurrence 记录这是该资产第几次出现：每处独立选状态
+      return `<span class="${assetTagClass(hit.type)}" data-asset-id="${hit.assetId}" data-offset="${start}" data-occurrence="${occurrence}" title="${escapeHtml(tip)}">${escapeHtml(segment.text)}</span>`
+    })
+    .join('')
+})
+
+/** 输入框滚动时把镜像层挪到同一位置。 */
+function syncHighlightScroll(event: Event) {
+  const target = event.target as HTMLTextAreaElement
+  const layer = highlightRef.value
+  if (!layer) return
+  layer.scrollTop = target.scrollTop
+  layer.scrollLeft = target.scrollLeft
+}
+
+/**
+ * 状态选择浮层 —— 悬停资产名时选「这一镜用哪个视觉状态」。
+ *
+ * 设计口径（2026-12-03 用户定）：
+ * - **文本只写资产名**，状态不写进正文；状态由这里的手动选择决定，或由导入的 JSON 自动给；
+ * - 手动选择后**以手动为准**（`matchSource: 'manual'`），扫描不会覆盖它；
+ * - 一个资产可勾多个状态（换装过渡、变身前后）→ 每勾一个就是一条绑定、一张参考图；
+ *   两个状态相同则只有一条（去重），所以「两处都写便装」= 一张图，符合预期。
+ */
+interface StatePopoverState {
+  asset: LongProjectAsset
+  /** 这是该资产在正文里的第几次出现：每处独立选状态 */
+  occurrence: number
+  top: number
+  left: number
+}
+const statePopover = ref<StatePopoverState | null>(null)
+let popoverHideTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelHidePopover() {
+  if (popoverHideTimer) {
+    clearTimeout(popoverHideTimer)
+    popoverHideTimer = null
+  }
+}
+
+function scheduleHidePopover() {
+  cancelHidePopover()
+  popoverHideTimer = setTimeout(() => { statePopover.value = null }, 160)
+}
+
+/** 事件委托：镜像层里所有资产名 tag 都带 `data-asset-id`。 */
+function onHighlightMouseOver(event: MouseEvent) {
+  const element = (event.target as HTMLElement | null)?.closest?.('[data-asset-id]') as HTMLElement | null
+  if (!element) return
+  const assetId = element.dataset.assetId
+  const asset = (props.assets ?? []).find((item) => item.id === assetId)
+  if (!asset) return
+  cancelHidePopover()
+  const rect = element.getBoundingClientRect()
+  const width = 240
+  statePopover.value = {
+    asset,
+    occurrence: Number(element.dataset.occurrence ?? '0'),
+    top: rect.bottom + 6,
+    left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+  }
+}
+
+function onHighlightMouseLeave() {
+  scheduleHidePopover()
+}
+
+/**
+ * 点击 tag 时把光标**还给 textarea**。
+ *
+ * tag 为了能接住 hover 必须 `pointer-events: auto`，代价是它把点击从输入框手里抢走了：
+ * 光标不动、文字删不掉，用户会觉得「这一块点不进去」。
+ * 所以这里按 tag 的起始偏移 + 点击落在 tag 内的字符位置，手动定位光标并聚焦输入框——
+ * 编辑行为与点在普通文字上完全一致。
+ */
+function onHighlightMouseDown(event: MouseEvent) {
+  // 用 `[data-offset]` 而不是 `[data-asset-id]`：歧义 tag 不弹浮层，但同样要能点进去改字
+  const element = (event.target as HTMLElement | null)?.closest?.('[data-offset]') as HTMLElement | null
+  if (!element) return
+  const textarea = textareaRef.value
+  if (!textarea) return
+  const start = Number(element.dataset.offset ?? '0')
+  let caret = start
+  // 尽量落到点击的那个字符上（span 内部是纯文本节点，caretRangeFromPoint 能给出偏移）
+  const fromPoint = (document as Document & {
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }).caretRangeFromPoint
+  const range = typeof fromPoint === 'function' ? fromPoint.call(document, event.clientX, event.clientY) : null
+  if (range && element.contains(range.startContainer)) {
+    caret = start + range.startOffset
+  } else {
+    // 兜底（点在了 tag 的字缝/边缘）：点右半边就落到词尾，点左半边留在词首
+    const rect = element.getBoundingClientRect()
+    const length = element.textContent?.length ?? 0
+    caret = event.clientX > rect.left + rect.width / 2 ? start + length : start
+  }
+  event.preventDefault()
+  textarea.focus()
+  const caretAt = Math.min(caret, textarea.value.length)
+  textarea.setSelectionRange(caretAt, caretAt)
+}
+
+/** 这一处（该资产的第 occurrence 次出现）选的状态名；没选过返回空串。 */
+function mentionVariantName(assetId: string, occurrence: number): string {
+  const mention = (props.panel.assetMentions ?? []).find(
+    (item) => item.assetId === assetId && item.occurrence === occurrence,
+  )
+  if (!mention?.visualVersionId) return ''
+  const asset = (props.assets ?? []).find((item) => item.id === assetId)
+  return asset?.variants.find((variant) => variant.id === mention.visualVersionId)?.name ?? ''
+}
+
+/** 这一处是否选中了某个状态。 */
+function isMentionVariant(assetId: string, occurrence: number, variantId: string): boolean {
+  return (props.panel.assetMentions ?? []).some(
+    (item) => item.assetId === assetId && item.occurrence === occurrence && item.visualVersionId === variantId,
+  )
+}
+
+/**
+ * 给某一处 tag 选视觉状态（**只改这一处**）。
+ *
+ * - 同一个资产的其它出现位置保持各自的选择；
+ * - 绑定按「资产 + 状态」去重：这一处选的这个状态如果本镜已经绑了（别处选的），复用那一张图；
+ *   没绑过就新增一条绑定（多一张参考图）；
+ * - 再点已选中的状态 = 这一处取消选择。
+ */
+function selectVariantBinding(asset: LongProjectAsset, variant: LongProjectAsset['variants'][number]) {
+  const occurrence = statePopover.value?.occurrence ?? 0
+  const mentions = [...(props.panel.assetMentions ?? [])]
+  const index = mentions.findIndex((item) => item.assetId === asset.id && item.occurrence === occurrence)
+  const already = index >= 0 && mentions[index].visualVersionId === variant.id
+
+  if (already) {
+    mentions.splice(index, 1)
+  } else if (index >= 0) {
+    mentions[index] = { ...mentions[index], visualVersionId: variant.id }
+  } else {
+    mentions.push({ assetId: asset.id, occurrence, visualVersionId: variant.id })
+  }
+
+  // 该资产的绑定 = 它所有出现位置选过的状态去重（其它资产的绑定原样保留）
+  const usedVariantIds = [...new Set(
+    mentions
+      .filter((item) => item.assetId === asset.id && item.visualVersionId)
+      .map((item) => item.visualVersionId as string),
+  )]
+  const rebuilt = usedVariantIds
+    .map((variantId) => asset.variants.find((item) => item.id === variantId))
+    .filter((item): item is LongProjectAsset['variants'][number] => Boolean(item))
+    .map((item) => ({
+      assetId: asset.id,
+      assetName: asset.name,
+      visualVersionId: item.id,
+      visualVersionName: item.name,
+      matchSource: 'manual' as const,
+      referenceImageIds: storyboardVariantImages(item),
+    }))
+  const others = (props.panel.assetBindings ?? []).filter((binding) => binding.assetId !== asset.id)
+  emit('update-mentions', mentions, [...others, ...rebuilt])
+}
+
+/** 状态缩略图（没有可用图时返回 undefined，浮层显示「无图」占位）。 */
+function variantThumb(variant: LongProjectAsset['variants'][number]): string | undefined {
+  return storyboardVariantImages(variant)[0]
+}
+
 /** 有文本改动才保存：第 1 条正文决定 `imagePrompt`，别条只进自己的候选条。 */
 const isDirty = computed(() => {
   const textChanged = (slots.value[0]?.text ?? '').trim() !== (props.artwork?.imagePrompt ?? '').trim()
@@ -452,9 +717,15 @@ const extraReferences = computed(() => {
 /**
  * 最终送生图的完整提示词：动态参考图定义不进入 LLM 模板，在复制/生图时实时拼接。
  * 清单与共用属性都按**当前这条**的开关裁剪 —— 预览与「单独生成」必须同源。
+ * 描述里的资产名先标上「[图N]」（同一资产多状态时才能分清哪处用哪张图），再交给拼接。
  */
 const finalPrompt = computed(() => composeFinalPrompt(
-  promptText.value.trim(),
+  annotatePromptRefs(
+    promptText.value.trim(),
+    props.assets ?? [],
+    props.panel.assetMentions,
+    slotManifest.value.entries,
+  ),
   props.sharedBlocks ?? [],
   slotManifest.value,
   extraReferences.value,
@@ -512,6 +783,93 @@ function handleSingleGenerate() {
 </script>
 
 <style scoped>
+/**
+ * 高亮镜像层与输入框必须逐像素对齐：
+ * - 两层都 `scrollbar-gutter: stable` + 同宽滚动条，正文可用宽度才一致，否则右边换行位置不同；
+ * - 镜像层把滚动条画成透明（看不见、仍占位）；不要用 `scrollbar-width: none`，
+ *   Chromium 里它会覆盖 `::-webkit-scrollbar` 的宽度，占位直接变 0。
+ * - 🔴 镜像层必须在**上层**（`z-index: 2`）：两层 z-index 同 auto 时按 DOM 顺序叠放，
+ *   textarea 在后就压在上面，鼠标永远命中 textarea，tag 的悬停浮层根本不会出现。
+ *   镜像层整体 `pointer-events: none`，除 tag 以外照常穿透，输入不受影响。
+ */
+.prompt-input,
+.prompt-highlight {
+  scrollbar-gutter: stable;
+  font-family: inherit;
+  word-break: break-word;
+}
+.prompt-highlight {
+  z-index: 2;
+  overflow-y: scroll;
+  color: var(--text-primary);
+}
+.prompt-highlight::-webkit-scrollbar {
+  width: 4px;
+}
+.prompt-highlight::-webkit-scrollbar-track,
+.prompt-highlight::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+/**
+ * 光标颜色跟随主题正文色（浅色模式黑、暗黑模式白）。
+ *
+ * 不能用 `currentColor`：这个 textarea 的文字是 `text-transparent`（真正显示的是底下那层镜像），
+ * currentColor 会把光标也变透明。所以直接取正文令牌。
+ */
+.prompt-input {
+  position: relative;
+  z-index: 1;
+  caret-color: var(--text-primary);
+}
+/**
+ * 🔴 tag 必须**对排版零影响**，否则镜像层与 textarea 逐字错位、光标落点全歪。
+ *
+ * 三个来源会改变字宽，一个都不能有：
+ * - `padding` → 用等量负 `margin` 抵消（布局占位不变，但腾出了视觉留白）；
+ * - `border` → 不用 border（会压到邻字），改用 `background-clip: content-box`：
+ *   背景只画在**文字自身**的范围，padding 区留空 —— 于是 tag 左右自然出现间隙，
+ *   而相邻文字的位置一点没动；
+ * - `font-size` / `line-height` → 继承正文（全局 `.asset-tag` 是 10px/1rem，会把行盒撑变形）。
+ * 一行里出现多个 tag 时，每处多出来的几像素会累加，越往后错得越狠 —— 这就是「光标落到文字上面」的原因。
+ */
+.prompt-highlight :deep(.asset-tag) {
+  display: inline;
+  font-size: inherit;
+  line-height: inherit;
+  padding: 0 0.18em;
+  margin: 0 -0.18em;
+  border: 0;
+  border-radius: 0.2em;
+  vertical-align: baseline;
+  /* 背景内缩：只覆盖文字本身，两侧 padding 区留白 = 与相邻文字的间隙 */
+  background-clip: content-box;
+  /* 镜像层整体 pointer-events:none（要让下面的 textarea 可编辑），
+     只有 tag 自己接收 hover —— 悬停它才能弹出状态选择浮层 */
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* 颜色在组件内显式写一份：不依赖全局 @layer components 的顺序，避免被 Tailwind 层级吃掉 */
+.prompt-highlight :deep(.asset-tag--character) {
+  background-color: color-mix(in srgb, var(--asset-character) 16%, transparent);
+  color: var(--asset-character);
+}
+.prompt-highlight :deep(.asset-tag--scene) {
+  background-color: color-mix(in srgb, var(--asset-scene) 16%, transparent);
+  color: var(--asset-scene);
+}
+.prompt-highlight :deep(.asset-tag--prop) {
+  background-color: color-mix(in srgb, var(--asset-prop) 16%, transparent);
+  color: var(--asset-prop);
+}
+.prompt-highlight :deep(.asset-tag--unmatched) {
+  background-color: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+html.dark .prompt-highlight :deep(.asset-tag--unmatched) {
+  background-color: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
 .collapse-enter-active,
 .collapse-leave-active {
   transition: opacity 0.2s ease, max-height 0.2s ease, margin-top 0.2s ease;

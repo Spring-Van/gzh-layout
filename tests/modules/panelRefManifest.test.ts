@@ -232,8 +232,8 @@ describe('composeFinalPrompt — 运行时最终拼接', () => {
     expect(result).toContain('前置条件');
     expect(result).toContain('图1、图2 = 绘画风格参考图。');
     expect(result).toContain('【动态参考图】');
-    expect(result).toContain('图3 = 萧薰儿（便装）人物参考，仅用于第1格的人物身份、脸部、发型、服装与外貌特征。');
-    expect(result).toContain('图6 = 测验魔石碑（常态）道具参考，仅用于第2格的道具外观与材质。');
+    expect(result).toContain('图3 = 萧薰儿（便装）人物参考，仅用于人物身份、脸部、发型、服装与外貌特征。');
+    expect(result).toContain('图6 = 测验魔石碑（常态）道具参考，仅用于道具外观与材质。');
     expect(result).toContain('第1格：她缓缓走向石碑。');
     expect(result).toContain('后置条件');
     expect(result).toContain('不要出现水印');
@@ -432,11 +432,10 @@ describe('逐镜与全章模板的变量差异', () => {
       panels: [panel, panel2],
       targetImageModel: '即梦',
     });
-    // 模板正文部分与「本章分镜概要」同一拼法；其后是系统固定追加的 JSON 返回协议
-    const [body] = result.split('\n\n【输出格式')
-    expect(body).toBe(buildChapterOutline([panel, panel2]))
-    expect(body).not.toContain('分镜序号')
-    expect(result).toContain('画面描述')
+    // 渲染结果就是模板本身：返回格式由模板定义，代码不再追加任何协议段
+    expect(result).toBe(buildChapterOutline([panel, panel2]))
+    expect(result).not.toContain('分镜序号')
+    expect(result).not.toContain('【输出格式')
     expect(result).toContain('分镜1：');
     expect(result).toContain('分镜2：');
     expect(result).not.toMatch(/图\d+\s*=/);

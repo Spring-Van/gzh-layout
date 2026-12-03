@@ -86,6 +86,27 @@ describe('parseAssetExtractionJson · JSON 协议', () => {
     expect(candidates).toHaveLength(1);
   });
 
+  it('围栏只是外层包装：带围栏 / 不带围栏 / 夹解释文字，解析结果完全一致', () => {
+    // 模板现在要求模型把 JSON 放进 ```json 代码块（方便用户复制），
+    // 但解析**不依赖**围栏存在：模型不听话、直接吐裸 JSON 时照样要能解析。
+    const payload = JSON.stringify({ 人物: [character()], 场景: [], 道具: [] });
+    // 候选里带随机 id，只比对内容字段
+    const shape = (list: ReturnType<typeof parseAssetExtractionJson>) =>
+      list.map((item) => ({
+        name: item.name,
+        type: item.type,
+        importance: item.importance,
+        attributes: item.attributes,
+        states: item.states?.map((state) => ({ name: state.name, description: state.description, evidence: state.evidence })),
+      }));
+
+    const bare = shape(parseAssetExtractionJson(payload));
+    const fenced = shape(parseAssetExtractionJson('```json\n' + payload + '\n```'));
+    const noisy = shape(parseAssetExtractionJson('好的：\n```json\n' + payload + '\n```\n以上。'));
+    expect(fenced).toEqual(bare);
+    expect(noisy).toEqual(bare);
+  });
+
   it('非 JSON / 空数组 / 缺名称的条目：报错或跳过', () => {
     expect(() => parseAssetExtractionJson('这是纯文本，没有 JSON')).toThrow(AssetExtractionJsonError);
     expect(() => parseAssetExtractionJson('{"人物": [], "场景": [], "道具": []}')).toThrow(AssetExtractionJsonError);

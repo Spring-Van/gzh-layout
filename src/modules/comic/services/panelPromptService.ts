@@ -4,6 +4,7 @@ import { buildStyleContext } from './assetPromptService'
 import { cellCountLabel, formatCellsForPrompt, serializeBindings } from './storyboardService'
 import { buildBlockText, computeBlockImageNumbers, getBlocksByPosition } from '@comic/utils/sharedBlocks'
 import { renderRefUsage, DEFAULT_REF_USAGE } from './refUsage'
+import { extractScriptSpeech } from '@comic/utils/scriptSpeech'
 import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptInsertPosition, SharedPromptBlock } from '@comic/types'
 import { buildCastRoster, coerceCastList, extractJsonValues, type RawCastItem } from './panelCastService'
 
@@ -117,6 +118,7 @@ export const ASSET_ROSTER_FOCUS_NOTE = '带〔本镜：状态名〕的资产，�
  * 在名册里出现〔本镜：…〕标注时自动前置，与这段文案无关。
  */
 export const DEFAULT_ASSET_ROSTER_NOTES = `名册内出现的资产，一律写规范名（不要用括号里的别名，也不要换成「上司」「那个女人」这类代称）。
+**原文台词、心声、旁白里的称呼保持原样**：不要为了让名字统一去改台词——人物口头怎么叫就怎么叫，规范名只用于画面描述与资产绑定。
 出场资产 JSON 中只能使用方括号编号；状态编号只能取该资产后列出的状态编号。
 名册外的次要对象（一次性路人、群众、只出现一次的临时地点或小物件）照常按画面需要画，但**不给姓名、不起专名、不写成资产名**，用「一个穿灰西装的中年男人」「街角便利店」这类可画但不可命名的写法；它们在剧本里有名字、有台词、承担剧情动作时，照剧本写，不要省略。`
 
@@ -428,22 +430,26 @@ export function buildFinalPromptSections(
     .map((entry) => {
       const type = entry.assetType ?? 'character'
       const state = entry.variantName ? `（${entry.variantName}）` : ''
-      const scope = entry.cellIndexes?.length ? `第${entry.cellIndexes.map((index) => index + 1).join('、')}格` : '整镜'
       // 「资产名（状态）」之后的整句由用户在用途模板里写（默认值即原硬编码文案），
-      // 图号 / 资产名 / 状态名 / 格号始终由代码算，保证与真实发送的图片数组同序。
-      const usage = renderRefUsage(entry.usageTemplate ?? DEFAULT_REF_USAGE[type], type, scope)
+      // 图号 / 资产名 / 状态名始终由代码算，保证与真实发送的图片数组同序。
+      const usage = renderRefUsage(entry.usageTemplate ?? DEFAULT_REF_USAGE[type], type)
       return `图${entry.index} = ${entry.label}${state}${usage}`
     })
   const extraLines = extraReferences.map((entry, index) => `图${(manifest?.images.length ?? 0) + index + 1} = ${entry.label}。`)
-  const referenceSection = [...assetLines, ...extraLines].length
-    ? `【动态参考图】\n${[...assetLines, ...extraLines].join('\n')}`
+  const referenceLines = [...assetLines, ...extraLines]
+  // 描述里已经按「资产名[图N]」标了内联编号时，补一句说明防止模型把它当画面文字。
+  const contentText = imagePrompt.trim()
+  const inlineRefNote = /\[图\d+\]/.test(contentText)
+    ? '\n方括号里的「图N」用于指认该处使用哪张参考图，不要把它画进画面。'
+    : ''
+  const referenceSection = referenceLines.length
+    ? `【动态参考图】\n${referenceLines.join('\n')}${inlineRefNote}`
     : ''
   // 画面描述是唯一由 LLM / 用户产出的正文段，同样要带标题；空描述不留孤零零的标题。
-  const contentText = imagePrompt.trim()
   return {
     front,
     references: referenceSection,
-    content: contentText ? `【画面描述】\n${contentText}` : '',
+    content: contentText ? `【漫画画面描述】\n${contentText}` : '',
     back,
   }
 }
@@ -459,7 +465,16 @@ function stripQuotes(text: string): string {
   return text.replace(/^[“"‘'「『]+/, '').replace(/[”"’'」』]+$/, '').trim()
 }
 
-/** 页级台词的有序清单：新数据直接读 `speech`；旧数据从 dialogue / narration 拆回来。 */
+/**
+ * 页级台词的有序清单。三层来源，按「数据新旧」依次降级：
+ * 1. `panel.speech`：页块协议时代落库的结构化台词；
+ * 2. `panel.dialogue` / `panel.narration`：同一时代的两个纯文本字段；
+ * 3. **`panel.content`（剧本一行）**：2026-11-25 起分镜 = 剧本一行，上面三个字段都不再写。
+ *
+ * 第 3 层不可省：没有它，新数据会拿到空清单，画面描述被告诉「本页没有任何台词与旁白」，
+ * 而剧本行里明明有对白 —— 模型只能自己猜有几句话、谁说的、气泡指向谁（实测漏画与指错都发生在这）。
+ * 抽取规则见 `utils/scriptSpeech`（不改原文符号，只按引号与「名字：」前缀推断）。
+ */
 function pageSpeechLines(panel: LongProjectStoryboardPanel): LongProjectStoryboardSpeech[] {
   if (panel.speech?.length) return panel.speech
   const items: LongProjectStoryboardSpeech[] = []
@@ -477,7 +492,9 @@ function pageSpeechLines(panel: LongProjectStoryboardPanel): LongProjectStoryboa
     const line = raw.trim()
     if (line) items.push({ kind: '旁白', text: stripQuotes(line) })
   }
-  return items
+  if (items.length) return items
+  // 新数据：台词就在剧本行里
+  return extractScriptSpeech(panel.content)
 }
 
 /** 一条台词/旁白 → 提示词里的写法（说话人不能省，正文用中文引号包住）。 */
@@ -563,87 +580,19 @@ export function buildPanelInfoText(panel: LongProjectStoryboardPanel): string {
 }
 
 /**
- * 画面描述的**返回协议**（追加在模板渲染结果之后，单镜 / 整章共用一套口径）。
- *
- * 为什么是「一个 JSON」而不是「Markdown 正文 + 末尾附加区块」：
- * 1. `imagePrompt` 要原样发给生图模型，正文与旁路数据（出场资产）必须结构上分开，
- *    不能靠文本标记切分 —— 模型少写一个 `【出场资产】`、多写一行解释，切分就坏；
- * 2. 键用中文、语义自解释（画面描述 / 出场资产 / 资产编号），模型照抄不容易走样；
- * 3. `画面描述` 是**字符串数组**：整页 Markdown 几十行，塞进 JSON 字符串要逐处转义 `\n`，
- *    模型必漏；数组一行一个元素，零转义、解析稳定。
- *
- * 为什么固定追加而不写进模板：模板是用户可编辑的，协议一旦可改，解析就要兼容无穷多种写法；
- * 版面怎么写才是模板该管的东西。
- */
-/**
- * 追加在模板之后的返回协议标题行。
- *
- * 复制到外部 AI 时用 `.split(PANEL_OUTPUT_SPEC_TITLE)` 把逐镜重复的协议切掉，只留一份。
- */
-export const PANEL_OUTPUT_SPEC_TITLE = '【输出格式（程序解析，必须严格遵守）】'
-
-function panelOutputSpec(scope: 'single' | 'chapter'): string {
-  if (scope === 'single') {
-    return `${PANEL_OUTPUT_SPEC_TITLE}
-
-只输出**一个 JSON 对象**：不要解释文字、不要代码块围栏、不要 Markdown 标题、不要分镜分段标记。
-
-{
-  "分镜序号": 1,
-  "画面描述": [
-    "漫画版面：3 格 · 上下错位双格，下格略宽并右偏，主格在下，阅读顺序：自上而下、自左而右。",
-    "第1格：",
-    "景别与镜头：中景，平视。",
-    "画面内容：……",
-    "表现元素：无",
-    "文字元素：无"
-  ],
-  "出场资产": [{"资产编号": "A1", "状态编号": ["A1-2"], "原文依据": "本镜原文里的一句话"}]
-}
-
-字段：
-- 分镜序号：数字，照抄提示词里的「分镜序号」，不要改、不要省。
-- 画面描述：字符串数组，**一行一个元素**，按顺序拼起来就是这一镜的最终画面正文；元素里不要再嵌换行。
-- 出场资产：数组，只写画面里**真正出现**的资产（画得出、或有声音在场）；旁白顺带提到、回忆里的人、比喻里的东西一律不写。这一镜没有名册资产就写 []。
-  - 资产编号：只能取资产名册里方括号内的编号（A1 / S1 / P1），不许自己编号。
-  - 状态编号：只能取该资产后「可绑定状态」里列出的编号；同一资产多状态（换装过渡、变身前后）就写多个；判不出状态写 []。
-  - 原文依据：一句本镜原文，说明它为什么在场；拿不准就写空字符串。
-
-整段输出只有这一个 JSON 对象：第一个字符是「{」，最后一个字符是「}」。**本协议优先于上文任何「只输出 Markdown／不要 JSON／不要代码块」的约束**——正文放在 画面描述 数组里，不是放在 JSON 外面。`
-  }
-  return `${PANEL_OUTPUT_SPEC_TITLE}
-
-只输出**一个 JSON 对象**：不要解释文字、不要代码块围栏、不要 Markdown 标题、不要分镜分段标记。
-
-{
-  "分镜": [
-    {"分镜序号": 1, "画面描述": ["漫画版面：……", "第1格：", "景别与镜头：……"], "出场资产": [{"资产编号": "A1", "状态编号": ["A1-1"], "原文依据": "本镜原文里的一句话"}]},
-    {"分镜序号": 2, "画面描述": ["……"], "出场资产": []}
-  ]
-}
-
-字段：
-- 分镜：数组，**每个分镜一条**，序号与提示词里给定的分镜序号完全一致（按序号递增，不遗漏、不新增、不打乱顺序）。
-- 分镜序号：数字，照抄该镜的序号。
-- 画面描述：字符串数组，**一行一个元素**，按顺序拼起来就是该镜的最终画面正文；元素里不要再嵌换行。
-- 出场资产：该镜出场资产的数组，口径同下；该镜没有名册资产就写 []。
-  - 资产编号：只能取资产名册里方括号内的编号（A1 / S1 / P1），不许自己编号。
-  - 状态编号：只能取该资产后「可绑定状态」里列出的编号；同一资产多状态就写多个；判不出状态写 []。
-  - 原文依据：一句本镜原文，说明它为什么在场；拿不准就写空字符串。
-
-整段输出只有这一个 JSON 对象：第一个字符是「{」，最后一个字符是「}」。**本协议优先于上文任何「只输出 Markdown／不要 JSON／不要代码块」的约束**——正文放在 画面描述 数组里，不是放在 JSON 外面。`
-}
-
-/**
  * 拼装**逐镜**推导提示词（panel-prompt）。
  *
- * 变量：{{当前分镜}} / {{镜头}} / {{前文分镜}} / {{本章分镜概要}} / {{资产名册}} / {{目标生图模型}}；
- * 是否进入提示词完全由模板决定——模板没写的变量不会出现（无自动追加兜底）。
+ * 变量：{{当前分镜}} / {{前文分镜}} / {{本章分镜概要}} / {{资产名册}} / {{目标生图模型}}；
+ * 是否进入提示词完全由模板决定——模板没写的变量不会出现。
+ *
+ * 🔴 **只做变量替换，不追加任何返回格式**：格式要求写在模板的「十四、最终输出格式」里。
+ * 以前这里会在末尾补一段硬编码协议，与模板里的协议互相否定，模型随机挑一套执行
+ * （表现就是「改了模板像没生效」），所以整段删掉了。
  *
  * **不含共用属性、参考图清单或图号**：这些内容只由 `composeFinalPrompt` 在生图时
  * 根据当前图片顺序动态拼接，既不进模型输入也不进 `imagePrompt` 字段。
  *
- * 模型按末尾的固定协议返回**一个 JSON 对象**（分镜序号 / 画面描述 / 出场资产），
+ * 模型按模板规定的 JSON 返回（分镜序号 / 画面描述 / 出场资产），
  * `parsePanelPromptOutput` 只把 `画面描述` 拼成 Markdown 交给 `imagePrompt`，
  * `出场资产` 单独译成绑定 —— JSON 结构本身就是切分点，没有文本标记可切坏。
  */
@@ -671,7 +620,7 @@ export function buildPanelPromptPrompt(options: {
       目标生图模型: options.targetImageModel ?? '',
     },
   })
-  return `${rendered}\n\n${panelOutputSpec('single')}`
+  return rendered
 }
 
 /**
@@ -706,7 +655,7 @@ export function buildChapterPanelPromptPrompt(options: {
       目标生图模型: options.targetImageModel ?? '',
     },
   })
-  return `${rendered}\n\n${panelOutputSpec('chapter')}`
+  return rendered
 }
 
 /** 一段模型输出拆开后的结果。 */

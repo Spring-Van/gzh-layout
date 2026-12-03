@@ -1,6 +1,12 @@
 import { ipcRenderer, contextBridge } from 'electron'
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  /**
+   * 把应用内主题同步给原生 UI。
+   * 顶部菜单栏 / 标题栏 / 右键菜单是 Chromium 的原生绘制，不读页面 CSS，
+   * 只认主进程的 nativeTheme（见 electron/main.ts 的 applyNativeTheme）。
+   */
+  setNativeTheme: (theme: 'light' | 'dark') => ipcRenderer.send('app:set-theme', theme),
   selectFolder: () => ipcRenderer.invoke('file:selectFolder'),
   scanFolder: (folderPath: string) => ipcRenderer.invoke('image:scanFolder', folderPath),
   backupFolder: (sourcePath: string) => ipcRenderer.invoke('file:backupFolder', sourcePath),

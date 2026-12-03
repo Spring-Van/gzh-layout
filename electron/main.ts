@@ -1,4 +1,4 @@
-import { app, BrowserWindow, net, protocol } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, net, protocol } from 'electron'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 // ⚠️ 必须是第一个业务 import：服务模块的构造函数会读取 userData 路径，晚一步就绑死到系统默认位置
@@ -31,6 +31,23 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL ? path.join(process.env.APP_ROOT, 
 // 注：userData 的切换已在 ./dev-user-data 的模块顶层完成（它必须是第一个业务 import）。
 
 let win: BrowserWindow | null
+
+/**
+ * 应用内主题 → 原生 UI 主题。
+ *
+ * 页面里的暗色是由 <html class="dark"> + CSS 变量控制的，但**窗口非网页区域**不受 CSS 管：
+ * 顶部菜单栏（File / Edit / …）、标题栏、右键菜单、DevTools、系统文件对话框，
+ * 这些是 Chromium 的 Views / 系统绘制，只认 nativeTheme。
+ * 不设的话它们跟着 Windows 系统主题走 —— 系统是浅色时，应用切到暗色后上面那条菜单栏仍然是白的。
+ *
+ * 渲染层（src/theme/useTheme.ts）在主题变化时通过 `app:set-theme` 把当前主题同步过来。
+ */
+const WINDOW_BG = { dark: '#12161f', light: '#ffffff' } as const
+
+function applyNativeTheme(theme: 'light' | 'dark') {
+  nativeTheme.themeSource = theme === 'dark' ? 'dark' : 'light'
+  win?.setBackgroundColor(WINDOW_BG[theme])
+}
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'app-image',
@@ -84,6 +101,8 @@ function createWindow() {
     width: 1400,
     height: 900,
     icon: path.join(process.env.VITE_PUBLIC, 'electron-vite.svg'),
+    // 首帧还没画出来时露出的窗口底色：跟当前主题一致，避免暗色下闪一下白屏
+    backgroundColor: nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light,
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
       contextIsolation: true,
@@ -115,6 +134,12 @@ app.on('activate', () => {
 app.whenReady().then(async () => {
   // 放在 ready 之后打印：import 顶层的 stdout 还没和终端接上，容易丢
   console.log(`[user-data] 数据目录：${activeUserDataPath}`)
+  // 应用默认主题是暗色（见 src/theme/useTheme.ts）：先按暗色建窗口，
+  // 渲染层挂载后如果用户存的是浅色，会立刻通过 app:set-theme 纠正回来。
+  applyNativeTheme('dark')
+  ipcMain.on('app:set-theme', (_event, theme: string) => {
+    applyNativeTheme(theme === 'light' ? 'light' : 'dark')
+  })
   registerImageProtocol()
   await Promise.all([dbService.init(), comicDbService.init()])
   // 生图工作台的历史图片是另一套目录（image-studio/images），不归 project-image-store 管

@@ -1,4 +1,5 @@
 import { ref, type Ref } from 'vue'
+import { stripScriptLineContinuation } from '@comic/utils/scriptParagraphs'
 import { v4 as uuidv4 } from 'uuid'
 import { buildAnalysisPrompt, buildScriptPrompt, runChapterDoc } from '@comic/services/chapterDocService'
 import { LONG_CHAPTER_STAGE_ORDER } from '@comic/types'
@@ -64,24 +65,37 @@ export function useChapterDocRun(options: {
   }
 
   /**
+   * 剧本正文进库前的规范化。
+   *
+   * 有些模型把「一行一个语义单元」当成 Markdown 硬换行，给每行末尾补 `\`（Markdown 规范：
+   * 行尾反斜杠＝强制换行）。这符号在聊天窗口里看不见，复制粘贴才暴露，然后一路带进剧本、
+   * 分镜、画面描述。这里统一清掉，用户不必再手动处理。只清行尾，行内反斜杠不动。
+   * 原文分析不处理（它的 `##` 结构本身是 Markdown，行尾不会出现续行符）。
+   */
+  function normalizeDocContent(kind: ChapterDocKind, content: string): string {
+    return kind === 'script' ? stripScriptLineContinuation(content) : content
+  }
+
+  /**
    * 保存文档编辑内容（右侧编辑区失焦/切回预览时回写）。
    * upsert：本章尚无文档且内容非空时创建一份 handwritten 完成态文档
    * （支持"从剧本开始"章节直接手写剧本），并推进章节 stage（只升不降）。
    * @param sourceContent 新建文档时的原文快照（已有文档不变更该字段）
    */
   async function saveDocContent(kind: ChapterDocKind, chapterId: string, content: string, sourceContent = '') {
+    const next = normalizeDocContent(kind, content)
     await options.mutateLongProjectData((data) => {
       const list = data[docKey[kind]] ?? []
       const existing = list.find((item) => item.chapterId === chapterId)
       if (existing) {
         data[docKey[kind]] = list.map((item) =>
-          item.chapterId === chapterId ? { ...item, content, updatedAt: Date.now() } : item)
+          item.chapterId === chapterId ? { ...item, content: next, updatedAt: Date.now() } : item)
         return
       }
-      if (!content.trim()) return
+      if (!next.trim()) return
       const now = Date.now()
       const doc: LongProjectChapterDoc = {
-        id: uuidv4(), chapterId, content,
+        id: uuidv4(), chapterId, content: next,
         modelId: '', templateId: '', prompt: '',
         sourceContent, sourceWordCount: wordCount(sourceContent),
         status: 'completed', source: 'handwritten', createdAt: now, updatedAt: now,
@@ -120,7 +134,7 @@ export function useChapterDocRun(options: {
         const list = data[docKey[kind]] ?? []
         data[docKey[kind]] = [...list.filter((item) => item.chapterId !== params.chapterId), doc]
       })
-      const content = await runChapterDoc({ model: params.model, prompt: params.prompt })
+      const content = normalizeDocContent(kind, await runChapterDoc({ model: params.model, prompt: params.prompt }))
       await options.mutateLongProjectData((data) => {
         data[docKey[kind]] = (data[docKey[kind]] ?? []).map((item) =>
           item.id === doc.id ? { ...item, content, status: 'completed', error: undefined, updatedAt: Date.now() } : item)
@@ -166,7 +180,7 @@ export function useChapterDocRun(options: {
   async function importDoc(kind: ChapterDocKind, params: { chapterId: string; content: string; sourceContent: string }) {
     const now = Date.now()
     const doc: LongProjectChapterDoc = {
-      id: uuidv4(), chapterId: params.chapterId, content: params.content,
+      id: uuidv4(), chapterId: params.chapterId, content: normalizeDocContent(kind, params.content),
       modelId: '', templateId: '', prompt: '',
       sourceContent: params.sourceContent, sourceWordCount: wordCount(params.sourceContent),
       status: 'completed', source: 'manual', createdAt: now, updatedAt: now,

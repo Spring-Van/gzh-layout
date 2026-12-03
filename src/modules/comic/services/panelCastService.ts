@@ -13,7 +13,7 @@ import { bindingIdentityKey } from './promptAssetService'
  * 出场资产由画面描述推导**同一次调用**产出：模型只返回一个 JSON 对象
  * （`分镜序号` / `画面描述` / `出场资产`），正文与绑定在同一次响应里各自落库。
  * 本文件负责：给名册编号（`buildCastRoster`）、把模型回的编号译回 id（`toCastBindings`）、
- * 与已有绑定合并（`mergeCastBindings`）。
+ * 把结果**直接落成**这一镜的绑定（`castBindingsFor`，以本次为准，不再合并旧绑定）。
  *
  * 为什么正文要包在 JSON 里而不是「Markdown + 附加区块」：`imagePrompt` 是**原样**发给
  * 生图模型的，正文与旁路数据必须结构上分开，不能靠文本标记切分（模型少写一个标记、
@@ -399,15 +399,17 @@ export function toCastBindings(options: {
 }
 
 /**
- * 把判定结果并进已有一页的绑定：**只替换 `matchSource: 'model'` 的历史结果**，
- * `manual`（用户锚点）、`chapter-range`、`unmatched` 一概保留且排在前面（图号不因重判而整体跳位）。
+ * 把本次判定结果落成一页的绑定（**以本次为准**）。
+ *
+ * 2026-12-03 起不再保留任何旧绑定：资产提取阶段的「出处对位」只是**预绑定**，
+ * 画面描述（内置推导或外部导入）给出的出场资产才是这一镜的最终答案。
+ *
+ * 以前保留 `manual` 来源的旧做法，会让「重新生成/导入画面描述」之后仍带着与内容不符的旧绑定：
+ * 描述里删掉的角色还绑着、换了状态也不跟着变，用户只能逐条手动清。
+ *
+ * 注意：`cast` 为空时**不调用本函数**（调用方直接跳过，保持原绑不动）——空数组分不清
+ * 「这一镜确实没有名册资产」还是「模型漏写字段」，清空的破坏性大于收益，另有名称扫描兜底。
  */
-export function mergeCastBindings(
-  existing: LongProjectStoryboardAssetBinding[],
-  cast: LongProjectStoryboardAssetBinding[],
-): LongProjectStoryboardAssetBinding[] {
-  const kept = existing.filter((binding) => binding.matchSource !== 'model')
-  const keptKeys = new Set(kept.map((binding) => bindingIdentityKey(binding)))
-  const added = cast.filter((binding) => !keptKeys.has(bindingIdentityKey(binding)))
-  return [...kept, ...added]
+export function castBindingsFor(cast: LongProjectStoryboardAssetBinding[]): LongProjectStoryboardAssetBinding[] {
+  return cast
 }

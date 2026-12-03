@@ -94,7 +94,7 @@ describe('单图调整：最终提示词（参考图说明 + 要求 + 标注评�
     expect(text).toContain('图1 = ')
     expect(text).toContain('图2 = ')
     expect(text).toContain('图3 = 本次调整附加参考图 1。')
-    const order = ['【动态参考图】', '【画面描述】', '【本次调整要求】', '【标注评论】']
+    const order = ['【动态参考图】', '【漫画画面描述】', '【本次调整要求】', '【标注评论】']
     const positions = order.map((title) => text.indexOf(title))
     expect(positions.every((index) => index >= 0)).toBe(true)
     expect([...positions].sort((a, b) => a - b)).toEqual(positions)

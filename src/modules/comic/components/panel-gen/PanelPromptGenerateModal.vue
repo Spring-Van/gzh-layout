@@ -9,7 +9,7 @@
               <p class="mt-1 text-xs text-text-muted">
                 {{ isBatch
                   ? (isChapter
-                      ? `将本章 ${totalCount ?? 0} 个分镜一次性交给模型，按 ## 分镜 N 标题分段输出（覆盖已有描述）`
+                      ? `将本章 ${totalCount ?? 0} 个分镜一次性交给模型，整章输出同一个 JSON 代码块（覆盖已有描述）`
                       : `将依次推导 ${effectiveCount} 个分镜（一次只生成一条，前后分镜自动关联，覆盖已有描述）`)
                   : '一次只生成本分镜的画面描述，自动携带前文分镜上下文。' }}
               </p>
@@ -67,10 +67,21 @@
               </div>
             </div>
 
+            <!-- 有模板但版本过旧：旧模板要求 Markdown，与 JSON 要求互相否定 -->
+            <div v-if="templateOutdated" class="mt-3 rounded border border-amber-400/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-300">
+              <p class="leading-relaxed">
+                当前模板是<b>旧版</b>：里面的输出格式还是「只输出中文 Markdown / 每镜用 ## 分镜 N」，与 JSON 要求冲突，
+                模型会随机挑一套执行（表现为格式错乱、出场资产丢失）。
+              </p>
+              <p class="mt-1 leading-relaxed">
+                请到「系统设置 → 提示词模板」找到它，点「填入推荐模板」覆盖为最新协议。
+              </p>
+            </div>
+
             <div class="mt-4 flex flex-1 flex-col gap-1.5">
               <div class="flex shrink-0 items-center justify-between">
                 <span class="text-xs text-text-secondary">
-                  {{ isBatch ? (isChapter ? '整章提示词（一次发送，按 ## 分镜 N 标题分段产出）' : '首个目标分镜的提示词示例（批量时逐镜按模板重新拼装，此处仅预览）') : '最终发送的提示词（可在本次执行前修改）' }}
+                  {{ isBatch ? (isChapter ? '整章提示词（一次发送，整章输出同一个 JSON 代码块）' : '首个目标分镜的提示词示例（批量时逐镜按模板重新拼装，此处仅预览）') : '最终发送的提示词（可在本次执行前修改）' }}
                 </span>
               <div class="flex items-center gap-3">
                 <button
@@ -186,6 +197,19 @@ const effectiveCount = computed(() => {
 /** 当前生成方式对应的模板列表。 */
 const activeTemplates = computed(() => (isChapter.value ? (props.chapterTemplates ?? []) : props.templates))
 const selectedTemplate = computed(() => activeTemplates.value.find((t) => t.id === templateId.value) ?? null)
+
+/**
+ * 当前模板是否是旧版（还没有新版 JSON 输出协议）。
+ *
+ * 推荐模板更新后，用户库里存的旧模板**不会自动变**。旧模板里写的是「只输出中文 Markdown」
+ * 「每镜使用以下形式：## 分镜 N」，与 JSON 要求互相否定 —— 不加提示的话，用户只会觉得
+ * 「改了模板却没生效」。判据用新版十四节独有的标题，旧版无论如何都不会有。
+ */
+const templateOutdated = computed(() => {
+  const content = selectedTemplate.value?.content ?? ''
+  if (!content.trim()) return false
+  return !content.includes('十四、最终输出格式（唯一有效输出协议）')
+})
 const builtPrompt = computed(() => {
   if (!selectedTemplate.value) return ''
   if (isChapter.value) return props.buildChapterPrompt?.(selectedTemplate.value) ?? ''

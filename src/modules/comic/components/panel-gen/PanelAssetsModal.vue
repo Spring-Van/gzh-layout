@@ -95,6 +95,13 @@
                       {{ asset.name }}
                       <span v-if="asset.aliases?.length" class="ml-1 text-[10px] text-text-muted">/ {{ asset.aliases.slice(0, 2).join(" / ") }}</span>
                     </p>
+                    <!-- 类型图标（按资产类型配色）+ 短编号：编号与提示词名册同一份来源，方便对上模型回答 -->
+                    <component :is="assetTypeIcon(asset.type)" :size="12" class="shrink-0" :style="{ color: assetTokenVar(asset.type) }" />
+                    <span
+                      v-if="assetCode(asset)"
+                      class="shrink-0 font-mono text-[10px] text-text-muted/70"
+                      :title="`提示词名册里的编号：${assetCode(asset)}`"
+                    >{{ assetCode(asset) }}</span>
                     <span
                       v-if="assetHasMissingImage(asset)"
                       class="shrink-0 rounded border border-amber-400/40 bg-amber-400/10 px-1 py-px text-[9px] leading-3 text-amber-600 dark:text-amber-400"
@@ -197,7 +204,8 @@ import type { LongProjectAsset, LongProjectAssetType, LongProjectAssetVariant, L
 import { bindingIdentityKey } from '@comic/services/promptAssetService'
 import { storyboardVariantImages } from '@comic/services/panelPromptService'
 import { defaultVariant } from '@comic/services/storyboardService'
-import { ASSET_TYPE_ORDER, ASSET_TYPE_THEME, assetTokenVar } from '@comic/utils/assetTypeTheme'
+import { ASSET_TYPE_ORDER, ASSET_TYPE_THEME, assetTokenVar, assetTypeIcon } from '@comic/utils/assetTypeTheme'
+import { buildCastRoster } from '@comic/services/panelCastService'
 
 const props = defineProps<{
   modelValue: boolean
@@ -214,6 +222,19 @@ const emit = defineEmits<{
 }>()
 
 const keyword = ref('')
+
+/**
+ * 资产短编号（A1 / S1 / P1）。
+ *
+ * 与提示词名册用**同一份** `buildCastRoster`，所以界面上看到的编号就是模型回答时用的编号——
+ * 用户核对「模型说的 A1 是哪个角色」时不会对不上。编号不落库、按当前名册顺序现算。
+ */
+const assetCodeMap = computed(() => {
+  const map = new Map<string, string>()
+  for (const entry of buildCastRoster(props.assets).entries) map.set(entry.asset.id, entry.code)
+  return map
+})
+const assetCode = (asset: LongProjectAsset) => assetCodeMap.value.get(asset.id) ?? ''
 /** 本地预选（保存前不写库）；对象能复用就复用，避免无谓覆盖 selectedImageIds。 */
 const draftBindings = ref<LongProjectStoryboardAssetBinding[]>([])
 /** 本次手动移除过的身份：保存后写进 panel.mutedBindingKeys。 */
