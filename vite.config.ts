@@ -36,6 +36,15 @@ export default defineConfig({
         : {},
     }),
   ],
+  server: {
+    watch: {
+      // 开发态 Electron 的 userData 落在项目内 `.app-data/`（见 electron/dev-user-data.ts），
+      // 其中 `Partitions/*.tmp` 会被 Chromium 进程占用并锁定。chokidar 对这类文件调用
+      // fs.watch 会抛 EBUSY，FSWatcher 没有 error 监听时整个 vite 进程会直接退出，
+      // 表现就是 `pnpm dev` 启动后 Electron 一跑起来 dev server 就崩。
+      ignored: ['**/.app-data/**'],
+    },
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'src'),
