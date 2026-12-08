@@ -149,6 +149,127 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
     expect(single).toContain('"分镜序号": 1');
     expect(single).not.toContain('"分镜": [');
   });
+
+  // 2026-12-08：旁白不能只是「把原文剩下的句子搬进框」——
+  // 用户实报「旁白零散、画面看不懂」，给出的是「内容分类 → 六类旁白 → 不重复表 → 提取流程 → 比例留白」这套口径。
+  it('画面描述模板：内容按五类处理，旁白按六类补齐（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      // 四层结构总纲：画面 + 对白 + 旁白 + 音效
+      expect(content, type).toContain('画面描述 + 人物对白 + 旁白 + 音效');
+      // 小说内容 → 漫画处理的对照表（动作/对话/内心/时空/画不出的信息）
+      expect(content, type).toContain('小说原文的内容');
+      expect(content, type).toContain('能当作人物自己的话读的 → 内心气泡');
+      expect(content, type).toContain('场景／时间旁白');
+      // 六类旁白齐全，每类都带例子与使用时机
+      expect(content, type).toContain('旁白只有六类');
+      for (const category of ['时间地点旁白', '叙事旁白', '心理旁白', '背景说明旁白', '情绪渲染旁白', '悬念伏笔旁白']) {
+        expect(content, `${type} 缺少旁白类别：${category}`).toContain(category);
+      }
+      expect(content, type).toContain('背景不要一次倒完');
+      expect(content, type).toContain('只允许写原文已有的悬念');
+    }
+  });
+
+  it('画面描述模板：给出「不要用旁白重复」对照表与好坏改写例子（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('哪些内容不要再用旁白重复');
+      expect(content, type).toContain('画面已经表达的');
+      expect(content, type).toContain('人物正在哭');
+      expect(content, type).toContain('他拔出了手中的剑');
+      expect(content, type).toContain('他受了很重的伤，已经站不起来');
+      expect(content, type).toContain('只差一步……我就能救下她了');
+      // 旁白漏写的禁区（复述画面/抒情/拍摄说明/预告后文）
+      expect(content, type).toContain('旁白不写');
+      expect(content, type).toContain('不写纯抒情与作者评论');
+    }
+  });
+
+  it('画面描述模板：旁白提取流程五步 + 图读／串页验收（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('旁白提取流程');
+      for (const step of ['提取剧情核心', '拆成画面', '找画不出来的', '转成旁白', '检查重复']) {
+        expect(content, `${type} 缺少流程步骤：${step}`).toContain(step);
+      }
+      expect(content, type).toContain('图读测试');
+      expect(content, type).toContain('串页测试');
+      // 完整例子：小说原文 → 四格转化（动作画掉、旁白只补时间/心理/悬念）
+      expect(content, type).toContain('一个完整例子：同一段小说的四格转化');
+      expect(content, type).toContain('四格里只有三格带文字');
+    }
+  });
+
+  it('画面描述模板：旁白分量、留白与指代自足（防零散，两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      // 比例与数量：不是每格都要旁白
+      expect(content, type).toContain('不是每格都要旁白');
+      expect(content, type).toContain('60%～70%');
+      expect(content, type).toContain('每格旁白 0～2 条');
+      expect(content, type).toContain('有旁白的格不超过一半');
+      // 该留白的地方一条都不写
+      expect(content, type).toContain('该留白的地方一条都不写');
+      expect(content, type).toContain('不要提前把包袱说破');
+      // 自足与补写边界
+      expect(content, type).toContain('不得连续三条都用代词');
+      expect(content, type).toContain('时间、地点发生移动时，旁白必须给出锚点');
+      expect(content, type).toContain('可以补写');
+      expect(content, type).toContain('不能编');
+      expect(content, type).toContain('不得新增人物、事件、冲突、结果、伏笔');
+      expect(content, type).toContain('原文没写的，一个字都不许加');
+      // 补写旁白在输出格式里的写法（不加「补写」标记）
+      expect(content, type).toContain('补写的旁白');
+    }
+  });
+
+  it('画面描述模板：原文文字按类型分账——台词逐字、叙述可压缩（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('按类型分开算账');
+      expect(content, type).toContain('逐字保留');
+      expect(content, type).toContain('可压缩改写');
+      expect(content, type).toContain('不得删掉其中的事实、因果、人物称呼与关键信息');
+    }
+  });
+
+  // 2026-12-08：用户要求「示例不是菜单」——镜头/表现元素/音效可以按场景自己构思。
+  it('画面描述模板：明说示例不是菜单，镜头／表现元素／音效可自创（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('示例不是菜单');
+      expect(content, type).toContain('不是候选清单');
+      // 三段自创授权都要在：镜头角度、表现元素、音效
+      expect(content, type).toContain('以上是**常用角度，不是全部**');
+      expect(content, type).toContain('是「表现语言示例 + 判断依据」，不是可选菜单');
+      expect(content, type).toContain('这是示例，不是音效库');
+      // 自创的成立条件（有依据/可绘制/有叙事作用/不越权）
+      expect(content, type).toContain('有依据');
+      expect(content, type).toContain('可绘制');
+      expect(content, type).toContain('有叙事作用');
+      expect(content, type).toContain('不越权');
+      // 结构名同样允许组合，但不能只丢名字
+      expect(content, type).toContain('结构名以本词表为**命名参照**');
+    }
+  });
+
+  // 2026-12-08：内容类「输出前自检」对单次生成基本无效（没有修订预算，模型只会盖章），
+  // 删掉 7 组 60 条清单，只保留 5 条格式级硬校验。
+  it('画面描述模板：自检只保留格式级硬校验，内容清单删除（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('输出前硬校验（只查格式，不查内容）');
+      // 旧的内容自查清单必须整段下线
+      expect(content, type).not.toContain('输出前内部审核清单');
+      expect(content, type).not.toContain('A. 剧情与文字');
+      expect(content, type).not.toContain('G. 连续性与悬念');
+      expect(content, type).not.toContain('以下检查只在内部执行');
+      // 5 条格式项（抽查会真正导致返工的两条）
+      expect(content, type).toContain('能被标准 JSON 解析器解析');
+      expect(content, type).toContain('每格五个项目齐全');
+    }
+  });
 });
 
 describe('promptTemplateRegistry · 返回格式（写在模板内容里）', () => {
@@ -328,6 +449,88 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(content).toContain('不解释为什么这么切');
     expect(format).toContain('不添加序号、编号、项目符号');
     expect(format).toContain('不解释为什么这么切');
+    // 自媒体开头/结尾在正文与格式段都要出现（少一处模型就会漏执行）
+    expect(content).toContain('第一行就是钩子');
+    expect(content).toContain('结尾必须留人');
+    expect(format).toContain('第一行就是钩子');
+  });
+
+  // 2026-12-08：剧本模板按「小说漫画改编与语义分镜」重写——
+  // 补上自媒体开头/结尾硬规则，并把「算行数」从切完再数改成先规划再压缩。
+  it('剧本模板：自媒体开头钩子与结尾留人写成硬规则', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    // 开头：第一行就要钩子，且明确禁止铺垫式起手
+    expect(content).toContain('第一行就是钩子');
+    for (const hook of ['冲突', '异常', '悬念', '强动作', '反常信息', '炸裂的对白']) {
+      expect(content, `钩子类型缺失：${hook}`).toContain(hook);
+    }
+    expect(content).toContain('不许**用天气');
+    // 可以前置，但只能取本章内容，读者仍能还原顺序
+    expect(content).toContain('只能取本章内容');
+    expect(content).toContain('仍须能还原原事件顺序');
+    // 结尾：留人 + 禁止总结/抒情/把话说满
+    expect(content).toContain('结尾必须留人');
+    expect(content).toContain('未解答的问题');
+    expect(content).toContain('悬置的决定');
+    expect(content).toContain('不许**总结');
+    expect(content).toContain('不许抒情');
+    // 节奏密度与「平章不许造爆点」
+    expect(content).toContain('前 1/10 行内必须出现第一个爆点');
+    expect(content).toContain('每 10~15 行至少一次小钩子');
+    expect(content).toContain('不得新增事件、冲突或台词');
+  });
+
+  it('剧本模板：先通读、再规划行数、最后切分，并把 100 行拆成规划与压缩两级', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    // 三阶段顺序（先通读，不许边读边切）
+    expect(content).toContain('通读全章');
+    expect(content).toContain('全章规划');
+    expect(content).toContain('禁止一边读第一段一边改写切分');
+    // 规划目标 90~95、上限 100；规划阶段就控量
+    expect(content).toContain('90~95 行');
+    expect(content).toContain('本章剧本最多 100 行');
+    expect(content).toContain('规划阶段就控量');
+    expect(content).toContain('不要平均分配每个自然段或每个场景的行数');
+    // 六级压缩优先级齐全
+    expect(content).toContain('按下面的顺序合并');
+    for (const priority of ['同场景连续对话', '同一个动作过程及其直接结果', '人物动作、反应与对应旁白', '连续的心理活动与情绪描写', '背景信息、环境描写与人物状态', '重新检查整个场景']) {
+      expect(content, `压缩优先级缺失：${priority}`).toContain(priority);
+    }
+    // 压不下来照实输出、不删剧情
+    expect(content).toContain('合并优先于删除');
+    expect(content).toContain('可以超过 100 行');
+  });
+
+  it('剧本模板：禁止新增与改编无关的内容（时间跳/旁白解说/镜头术语/下章预告）', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    expect(content).toContain('不得新增原文没有的时间跳与转场');
+    expect(content).toContain('三个月后');
+    expect(content).toContain('不得写旁白式解说与作者评论');
+    expect(content).toContain('不得写镜头术语');
+    expect(content).toContain('下章预告');
+    expect(content).toContain('不得为了压行数，把不同时间、不同地点的事件强行拼成一行');
+    // 原有底线不因重写而丢
+    expect(content).toContain('人物关系、事件结果、对白内容');
+    expect(content).toContain('不得跨章取材');
+  });
+
+  it('剧本模板：同画面六条判据与必拆十条都落进模板', () => {
+    const content = RECOMMENDED_TEMPLATES.script!.content;
+
+    // 能否同图的六条判据
+    for (const criterion of ['同一空间', '同一段时间', '画面主体是否一致', '叙事焦点是否一致', '多个对白气泡', '静态画面']) {
+      expect(content, `同图判据缺失：${criterion}`).toContain(criterion);
+    }
+    // 必拆十条（抽查关键几条 + 标题）
+    expect(content).toContain('【必须拆分】');
+    expect(content).toContain('从现实切换到回忆、梦境或其他叙事时空');
+    expect(content).toContain('需要独立画面停顿来呈现重要悬念、反转或情绪爆点');
+    // 禁止的切分方式
+    expect(content).toContain('【禁止的切分方式】');
+    expect(content).toContain('原文一个自然段一行');
   });
 
   // 2026-11-09：用户反馈分析报告列了太多实体（含"苏梨私人物品：沙发/散放衬衣/发夹…"），
@@ -339,6 +542,10 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     expect(content).toContain('章节概述：3~5 句话');
     expect(content).toContain('事件与时间线：按发生顺序逐条列出本章事件');
     expect(content).toContain('剧情重点：按戏剧功能归纳本章');
+    // 2026-12-08：开头钩子 / 结尾收束按自媒体口径给（剧本环节据此抓开头、留结尾）
+    expect(content).toContain('按**自媒体口径**判断');
+    expect(content).toContain('最后一屏必须留下一个未解答的问题');
+    expect(content).toContain('不写总结、不写抒情、不把话说满');
     // 旧的实体与视觉小节必须全部下线，否则提取环节又会照着清单填空
     for (const stale of [
       '- 人物：', '- 场景：', '- 道具：', '- 关键对白：', '- 可入画的视觉信息：',
@@ -529,12 +736,16 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
     // 分析层不产出任何实体清单与复用标注（它已不是提取输入，但仍不得越界）
     expect(analysis).not.toContain('复用预期');
     expect(analysis).not.toContain('固定视觉形象');
-    // 提取层只吃剧本，且把「一行 = 一个分镜」写死在输入规则与出处规则里
+    // 提取层只吃剧本，且把「一行 = 一个分镜」写死在输入规则里
     expect(extract).toContain('本次唯一的内容输入是【漫画剧本】');
     expect(extract).toContain('本章不提供章节原文、也不提供原文分析');
     expect(extract).toContain('剧本一行 = 一个分镜页');
     expect(extract).toContain('第 1 个非空行就是分镜 1');
-    expect(outputFormatSpec('extract')).toContain('号必须是 1~N 内的整数');
+    // 2026-12-08 出处对位下线：模板与返回格式都不再要求「出处 / 分镜号」
+    expect(extract).not.toContain('出处规则');
+    expect(extract).not.toContain('行号直接抄');
+    expect(outputFormatSpec('extract')).not.toContain('出处');
+    expect(outputFormatSpec('extract')).toContain('剧情锚点');
     // 三条判据取代「看分析标的复用预期」
     expect(extract).toContain('会不会被认出来');
     expect(extract).toContain('会不会再次出现');
@@ -734,7 +945,9 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       // 版式声明必须能还原成版面，不能只写结构名
       expect(content).toContain('必须能够根据文字直接还原页面排版');
-      expect(content).toContain('不能随意命名，也不能只写结构名而不解释具体布局');
+      // 结构名是命名参照（2026-12-08 起允许组合/微调），但必须同时写清布局
+      expect(content).toContain('结构名以本词表为**命名参照**');
+      expect(content).toContain('只丢一个结构名不写布局，等于没设计');
       // 阅读顺序声明（不规则布局必须写）
       expect(content).toContain('阅读顺序必须清楚');
       expect(content).toContain('阅读顺序：自上而下、自左而右');

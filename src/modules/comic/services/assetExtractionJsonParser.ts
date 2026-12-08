@@ -14,12 +14,11 @@
  *       "状态名": "便装·日常", "状态标签": ["便装", "米色风衣"],
  *       "服装": { "廓形": "H直筒", "腰线": "高", "长短": "…", "外套": "…", "上装": "…", "下装": "…",
  *                "鞋袜": "…", "结构": "…", "配色": "…", "材质": "…", "纹样": "无", "磨损": "…", "妆造": "…", "局部": "…" },
- *       "剧情锚点": "全章默认",
- *       "出处": [{ "分镜": [1, 2, 3, 4], "原句": "她把外套甩在椅背上" }]
+ *       "剧情锚点": "全章默认"
  *     }]
  *   }],
- *   "场景": [{ …8 个资产字段…, "视觉状态": [{ …, "视觉描述": "同资产字段", "剧情锚点": "全章默认", "出处": […] }] }],
- *   "道具": [{ …6 个资产字段…, "视觉状态": [{ …, "视觉描述": "同资产字段", "剧情锚点": "全章默认", "出处": […] }] }]
+ *   "场景": [{ …8 个资产字段…, "视觉状态": [{ …, "视觉描述": "同资产字段", "剧情锚点": "全章默认" }] }],
+ *   "道具": [{ …6 个资产字段…, "视觉状态": [{ …, "视觉描述": "同资产字段", "剧情锚点": "全章默认" }] }]
  * }
  *
  * 解析产物与旧 Markdown 路径**完全一致**（`LongProjectAssetExtractionCandidate`）：
@@ -32,7 +31,6 @@ import { serializeCandidateContent, type ParsedCandidateFields } from './assetCa
 import type {
   LongProjectAssetExtractionCandidate,
   LongProjectAssetType,
-  LongProjectEvidenceRef,
   LongProjectExtractedState,
 } from '@comic/types'
 
@@ -59,8 +57,8 @@ export const ASSET_FIELD_KEYS: Record<LongProjectAssetType, readonly string[]> =
   prop: ['用途', '轮廓各面', '尺寸', '材质光泽', '结构细节', '当前状态'],
 }
 
-/** 每条资产的通用键（不属于 attributes）。 */
-const COMMON_KEYS = new Set(['名称', '别名', '重要性', '原文依据', '视觉状态', '类型'])
+/** 每条资产的通用键（不属于 attributes）。「出处」是已下线的旧协议键，读到也只忽略。 */
+const COMMON_KEYS = new Set(['名称', '别名', '重要性', '原文依据', '视觉状态', '类型', '出处'])
 
 /** 没有 `类型` 字段时，按该类型**独有**的资产字段猜（命中最多者胜；都命不中按人物）。 */
 function guessTypeByFields(value: Record<string, unknown>): LongProjectAssetType {
@@ -95,52 +93,6 @@ function importanceOf(value: unknown): 'major' | 'minor' {
   return text === '次要' || text.toLowerCase() === 'minor' ? 'minor' : 'major'
 }
 
-/**
- * 出处条目 → 证据引用。
- * 协议形态 `{"分镜":[3,4,5],"原句":"…"}`；容错：分镜写成 "3、4、5" / "3-5" 字符串也收。
- */
-function parseEvidenceItem(value: unknown): LongProjectEvidenceRef[] {
-  if (!isRecord(value)) {
-    // 纯字符串形态（模型偶尔退化）：交给旧的字符串解析
-    const text = str(value)
-    return text ? [{ text }] : []
-  }
-  const text = str(value.原句 ?? value.原句片段 ?? value.text)
-  const rawLines = value.分镜 ?? value.分镜号 ?? value.行号 ?? value.lines
-  const specs: Array<{ start: number; end?: number }> = []
-  /** 一段出处 → 零或多个行号段（区间展开成 start/end）。 */
-  const pushSpec = (item: unknown) => {
-    const cleaned = str(item)
-    if (!cleaned) return
-    const range = /^(\d+)\s*(?:[-~～—–至到])\s*(\d+)$/.exec(cleaned)
-    if (range) {
-      const a = Number(range[1]); const b = Number(range[2])
-      if (a >= 1 && b >= a) specs.push({ start: a, end: b })
-      return
-    }
-    const n = Number(cleaned.replace(/[^\d]/g, ''))
-    if (Number.isInteger(n) && n >= 1) specs.push({ start: n })
-  }
-  if (Array.isArray(rawLines)) {
-    for (const item of rawLines) pushSpec(item)
-  } else if (rawLines !== undefined) {
-    // "3、4、5" / "3-5" / "3~5" / "3 到 5"
-    for (const part of str(rawLines).split(/[、,，;；\s]+/).filter(Boolean)) pushSpec(part)
-  }
-  if (!specs.length) return text ? [{ text }] : []
-  // 一段一个 ref：行号 + 同一句原句
-  return specs.map((spec) => ({
-    scriptLine: spec.start,
-    endLine: spec.end && spec.end > spec.start ? spec.end : undefined,
-    text,
-  }))
-}
-
-function parseEvidenceList(value: unknown): LongProjectEvidenceRef[] {
-  if (!Array.isArray(value)) return parseEvidenceItem(value)
-  return value.flatMap(parseEvidenceItem)
-}
-
 /** 一个视觉状态块。 */
 function parseState(value: unknown): LongProjectExtractedState | null {
   if (!isRecord(value)) return null
@@ -156,7 +108,6 @@ function parseState(value: unknown): LongProjectExtractedState | null {
     description,
     anchor: str(value.剧情锚点 ?? value.锚点) || undefined,
     tags: strList(value.状态标签 ?? value.标签),
-    evidence: parseEvidenceList(value.出处),
     matchSource: 'new',
   }
 }

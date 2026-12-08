@@ -349,6 +349,7 @@ defineOptions({ name: 'PromptTemplatesView' });
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useImageStudioStore } from '@/stores/imageStudio'
+import { askConfirm } from '@/hooks/useConfirm'
 import type { PromptCategory, PromptTemplate } from '@/stores/imageStudio'
 
 const router = useRouter()
@@ -466,8 +467,8 @@ const copyTemplate = async (tpl: PromptTemplate) => {
 }
 
 /** 删除提示词 */
-const deleteTemplate = (id: string) => {
-  if (confirm('确定删除这条提示词？')) {
+const deleteTemplate = async (id: string) => {
+  if (await askConfirm({ title: '删除提示词', message: '确定删除这条提示词？', tone: 'danger' })) {
     store.deletePromptTemplate(id)
     showToast('已删除')
   }
@@ -500,8 +501,13 @@ const confirmRenameCategory = () => {
 }
 
 /** 删除分类 */
-const deleteCategory = (id: string) => {
-  if (confirm('删除分类后，其下提示词将归到「默认」分类，确定删除？')) {
+const deleteCategory = async (id: string) => {
+  const confirmed = await askConfirm({
+    title: '删除分类',
+    message: '删除分类后，其下提示词将归到「默认」分类，确定删除？',
+    tone: 'danger',
+  })
+  if (confirmed) {
     store.deletePromptCategory(id)
     if (selectedCategoryId.value === id) {
       selectedCategoryId.value = ''

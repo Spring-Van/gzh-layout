@@ -10,6 +10,8 @@ const ModalCoverTemplate = defineAsyncComponent(() => import("./components/layou
 const ModalStyleTemplate = defineAsyncComponent(() => import("./components/layout/ModalStyleTemplate.vue"));
 const ModalAccount = defineAsyncComponent(() => import("./components/layout/ModalAccount.vue"));
 import Toast from "./components/common/Toast.vue";
+// 全局应用内确认框：替代 window.confirm / window.alert（原生弹窗会夺走键盘焦点）
+import AppConfirmDialog from "./components/common/AppConfirmDialog.vue";
 import { useToastProvider } from "./hooks/useToast";
 import { useTemplateStore } from "./stores/template";
 import { useCoverTemplateStore } from "./stores/coverTemplate";
@@ -157,6 +159,9 @@ function openModal(type: string) {
     />
 
     <Toast ref="toastRef" />
+
+    <!-- 全局确认框挂在最外层，任何页面 / store 都能通过 askConfirm() 调起 -->
+    <AppConfirmDialog />
   </div>
 </template>
 

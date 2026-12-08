@@ -334,6 +334,61 @@ describe('脏数据自愈', () => {
   });
 });
 
+describe('出处对位下线的存量清理（2026-12-08）', () => {
+  /**
+   * 出处绑定（`evidence` / `span`）在重算层下线后既没人重算、也没人清理，
+   * 留在库里就是永久僵尸：继续参与生图取图、占参考图位。
+   * 载入时必须一次性清空，让「绑定 = 画面描述产出的出场资产」这条口径真正成立。
+   */
+  function makeLegacyData() {
+    const legacyBinding = (matchSource: string) => ({
+      assetId: 'a1', assetName: '林小雨', visualVersionId: 'v1', matchSource,
+    });
+    return {
+      nodes: [node(ALIVE, 0)],
+      storyboardRuns: [run('run-1', ALIVE, [{
+        id: 'panel-1', order: 1, content: '她把外套甩在椅背上',
+        assetBindings: [
+          legacyBinding('evidence'),
+          legacyBinding('span'),
+          { ...legacyBinding('model'), assetId: 'a2', assetName: '训练场', visualVersionId: 'v3' },
+        ],
+      } as unknown as LongProjectStoryboardPanel])],
+      assets: [{
+        ...asset({ id: 'asset-legacy', variants: [] }),
+        variants: [{ ...variant('v1', '便装', [ALIVE]), evidence: [{ scriptLine: 3, text: '她把外套甩在椅背上' }] }],
+      }],
+      chapterAssets: [entry('ca-1', ALIVE, 'asset-legacy', 'v1')],
+    } as unknown as LongProjectData;
+  }
+
+  it('载入时识别出需要清理', () => {
+    expect(hasSweepWork(makeLegacyData())).toBe(true);
+  });
+
+  it('清空 evidence / span 绑定，保留 model（画面描述产出的出场资产）', () => {
+    const data = makeLegacyData();
+    const report = sweepProjectData(data);
+    expect(report.clearedLegacyBindings).toBe(2);
+    expect(data.storyboardRuns?.[0].panels[0].assetBindings).toEqual([
+      expect.objectContaining({ assetId: 'a2', matchSource: 'model' }),
+    ]);
+  });
+
+  it('删掉状态上的 evidence 死字段', () => {
+    const data = makeLegacyData();
+    const report = sweepProjectData(data);
+    expect(report.clearedLegacyEvidence).toBe(1);
+    expect(data.assets?.[0].variants[0]).not.toHaveProperty('evidence');
+  });
+
+  it('清完之后不再触发体检（避免每次载入白写一遍库）', () => {
+    const data = makeLegacyData();
+    sweepProjectData(data);
+    expect(hasSweepWork(data)).toBe(false);
+  });
+});
+
 // 类型自检：确保测试数据形状与项目数据类型一致
 const _typecheck = (data: LongProjectData): NonNullable<ComicProject['longProjectData']> => data;
 void _typecheck;

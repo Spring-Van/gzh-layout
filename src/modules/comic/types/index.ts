@@ -134,35 +134,6 @@ export interface GenPromptSlot {
   uploadedRefs?: string[]
 }
 
-/**
- * 视觉状态的**出处**（2026-11-25）：该状态在剧本里的逐字证据 + 所在行号。
- *
- * 用途：资产提取确认时把「这个状态出现在哪一镜」一并记下来，分镜绑定就不必再调一次模型判定
- * —— 拿分镜那一行的原文对位即可（`panelEvidenceService`）。
- *
- * 两条定位依据的分工（与 `storyboardSync.syncPanelsFromScript` 同款口径）：
- * - `scriptLine`（1 基）是**快路**：模型能数对就一步命中，省一次全章搜索；
- * - `text` 是**真凭据**：行号会因剧本插行/删行/合并而位移，也可能被模型数错，
- *   所以对位前先确认「这一行真的含这句话」，不含就按文本重新定位，找不到才丢弃。
- *
- * 绝不写进画面描述与最终提示词 —— 它只是绑定依据。
- */
-export interface LongProjectEvidenceRef {
-  /** 出处所属章节（变体跨章复用时必须有，否则第二章的行号会去对第一章的分镜） */
-  chapterId?: string
-  /** 剧本行号（1 基）。缺省 = 只知道原文、不知道行，靠文本定位。 */
-  scriptLine?: number
-  /**
-   * 区间终点（1 基，含）。缺省或等于 `scriptLine` = 单点（只知道这一镜）。
-   *
-   * 为什么要有区间：出场是「段」不是「点」，只给点就得靠间隔阈值猜段（猜宽绑错、猜窄漏绑）。
-   * 提取时直接写「分镜 3-11｜原句」，绑定层就是查表，不再猜。
-   */
-  endLine?: number
-  /** 剧本/原文里的逐字连续片段（不改标点、不压缩）。区间只有一条锚句，锚在起点。 */
-  text: string
-}
-
 export interface LongProjectAssetVariant {
   id: string
   name: string
@@ -226,13 +197,6 @@ export interface LongProjectAssetVariant {
    * 缺省（旧数据 + 提取产出）一律按 `extraction` 处理，照旧可被重建删除。
    */
   origin?: 'extraction' | 'manual'
-  /**
-   * 该视觉状态在剧本里的出处（2026-11-25）：分镜绑定的**唯一默认依据**。
-   *
-   * 跨章累积（新增时按 `scriptLine + 归一化文本` 去重），绑定只取当前章的那几条；
-   * 重新提取确认时**只合并、不清空**——同一状态可能被多章引用，清空会让别章的绑定一起失效。
-   */
-  evidence?: LongProjectEvidenceRef[]
   sourceChapterIds: string[]
   createdAt: number
   updatedAt: number
@@ -321,11 +285,6 @@ export interface LongProjectExtractedState {
   description?: string
   /** 剧情锚点：该状态何时/因何切换生效（如「雨夜遇袭后斗篷破损，直至章末」），供分镜环节判断状态起止。 */
   anchor?: string
-  /**
-   * 出处（2026-11-25）：提取阶段让模型给每个状态标出「出自哪一镜、原文哪一句」，
-   * 确认时落到 `variant.evidence`，分镜绑定默认按它做文本对位，不再需要 AI 判定。
-   */
-  evidence?: LongProjectEvidenceRef[]
   imagePrompt?: string
   tags?: string[]
   /** 匹配到的项目已有视觉状态 id，确认时按该 id 归属。 */
@@ -366,13 +325,15 @@ export interface LongProjectStoryboardAssetBinding {
   visualVersionId?: string
   visualVersionName?: string
   /**
-   * 绑定来源，同时就是**优先级**（高 → 低）：
-   * `manual`（用户点选，永不被覆盖）> `model`（AI 批量/单镜判定结果）> `evidence`（提取时记的状态出处，默认路径）
-   * > `span`（由出处声明展开的出场清单，见 `panelEvidenceService.buildAppearanceSpans`）
-   * > `chapter-range`（章节范围推荐）> `auto-text`（名字命中 / 状态延续）> `unmatched`（名册外的占位）。
-   * 低优先级**不得**给已有高优先级绑定的同一资产再加一条（见 `promptAssetService` 的「权威来源」判断）。
+   * 绑定来源（不再是优先级声明）：
+   * - `model`：画面描述推导同一次调用产出的「出场资产」，**这一镜的最终答案**；
+   * - `manual`：用户在中栏点选（同样以描述文本为准，名字从描述里消失会被清理）；
+   * - `auto-text`：描述文本里的名字命中 / 状态延续（兜底通道）；
+   * - `chapter-range` / `unmatched`：历史来源与名册外占位。
+   *
+   * 2026-12-08 起「出处对位」已整体下线：绑定只有一条事实来源 —— 画面描述（含它产出的出场资产）。
    */
-  matchSource: 'model' | 'evidence' | 'span' | 'chapter-range' | 'manual' | 'auto-text' | 'unmatched'
+  matchSource: 'model' | 'chapter-range' | 'manual' | 'auto-text' | 'unmatched'
   referenceImageIds?: string[]
   /**
    * 本镜使用的参考图（**单选，至多一个元素**；在分镜资产卡里点选后写入）。
@@ -492,9 +453,8 @@ export interface LongProjectStoryboardPanel {
   /**
    * 用户在「本镜资产」里**手动移除**过的身份键（`bindingIdentityKey`：`资产::状态`）。
    *
-   * 自动绑定（出处对位 / 区间 / 名字扫描）每次重算都会把这些身份重新算出来，
+   * 名字扫描（含状态延续）每次重算都会把这些身份重新算出来，
    * 不记一笔就会「删了下一次改剧本又回来」。重新勾选同一身份时由写入方清掉。
-   * 只影响自动层，`manual` / `model` 绑定本身不看这个字段。
    */
   mutedBindingKeys?: string[]
   /**

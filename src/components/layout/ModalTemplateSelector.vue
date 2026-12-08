@@ -145,6 +145,7 @@
 import { ref, computed, watch } from "vue";
 import { useTemplateStore } from "../../stores/template";
 import PhoneMockup from "../common/PhoneMockup.vue";
+import { askConfirm } from "../../hooks/useConfirm";
 import type { CustomTemplate } from "../../types";
 
 interface Props {
@@ -165,9 +166,16 @@ const selectedTemplateId = ref<string>(props.currentTemplateId || "");
 
 watch(
   () => props.visible,
-  (newVal) => {
+  async (newVal) => {
     if (newVal && templateStore.customTemplates.length === 0) {
-      if (confirm("暂无排版模板，是否立即新建排版模板？")) {
+      if (
+        await askConfirm({
+          title: "还没有排版模板",
+          message: "暂无排版模板，是否立即新建排版模板？",
+          confirmText: "立即新建",
+          cancelText: "稍后",
+        })
+      ) {
         emit("openTemplate");
         emit("close");
       }

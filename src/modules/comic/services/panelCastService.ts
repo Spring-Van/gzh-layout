@@ -401,15 +401,26 @@ export function toCastBindings(options: {
 /**
  * 把本次判定结果落成一页的绑定（**以本次为准**）。
  *
- * 2026-12-03 起不再保留任何旧绑定：资产提取阶段的「出处对位」只是**预绑定**，
- * 画面描述（内置推导或外部导入）给出的出场资产才是这一镜的最终答案。
+ * 画面描述（内置推导或外部导入）给出的出场资产就是这一镜的**最终答案**：
+ * 描述里没出现的资产一律不再保留（2026-12-03 起），资产提取阶段也不再有预绑定
+ * （出处对位已于 2026-12-08 整体下线，没生成描述的分镜就是没有绑定）。
  *
  * 以前保留 `manual` 来源的旧做法，会让「重新生成/导入画面描述」之后仍带着与内容不符的旧绑定：
  * 描述里删掉的角色还绑着、换了状态也不跟着变，用户只能逐条手动清。
  *
+ * `mutedBindingKeys` 在这里同样生效（2026-12-08 补齐口径）：用户在中栏「移除」过的
+ * `资产::状态` 是「别再自动绑回来」的承诺，重新推导描述时模型又声明了它也不该复活 ——
+ * 否则「移除」只在名字扫描里有效，一推导描述就回来，和界面承诺不一致。
+ *
  * 注意：`cast` 为空时**不调用本函数**（调用方直接跳过，保持原绑不动）——空数组分不清
  * 「这一镜确实没有名册资产」还是「模型漏写字段」，清空的破坏性大于收益，另有名称扫描兜底。
  */
-export function castBindingsFor(cast: LongProjectStoryboardAssetBinding[]): LongProjectStoryboardAssetBinding[] {
-  return cast
+export function castBindingsFor(
+  cast: LongProjectStoryboardAssetBinding[],
+  mutedBindingKeys?: string[],
+): LongProjectStoryboardAssetBinding[] {
+  if (!mutedBindingKeys?.length) return cast
+  const muted = new Set(mutedBindingKeys)
+  const kept = cast.filter((binding) => !muted.has(bindingIdentityKey(binding)))
+  return kept.length === cast.length ? cast : kept
 }

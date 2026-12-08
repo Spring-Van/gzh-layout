@@ -391,6 +391,7 @@ import { useRouter } from "vue-router";
 import { useImageStudioStore } from "@/stores/imageStudio";
 import type { GalleryCategory, GeneratedImage } from "@/stores/imageStudio";
 import { downloadDirect } from "@/modules/comic/services/downloadService";
+import { askConfirm } from "@/hooks/useConfirm";
 import ImageDetailDialog from "@/components/image-studio/ImageDetailDialog.vue";
 
 const router = useRouter();
@@ -494,8 +495,14 @@ const confirmRenameCategory = () => {
   }
 };
 
-const deleteCategory = (id: string) => {
-  if (confirm("确定要删除这个分类吗？该分类下的图片不会被删除。")) {
+const deleteCategory = async (id: string) => {
+  if (
+    await askConfirm({
+      title: "删除分类",
+      message: "确定要删除这个分类吗？该分类下的图片不会被删除。",
+      tone: "danger",
+    })
+  ) {
     store.deleteCategory(id);
     if (selectedCategoryId.value === id) {
       selectedCategoryId.value = "default";

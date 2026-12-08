@@ -136,6 +136,7 @@
 /* eslint-disable vue/no-unused-properties */
 import { ref, computed, watch } from "vue";
 import { useCoverTemplateStore } from "../../stores/coverTemplate";
+import { askConfirm } from "../../hooks/useConfirm";
 
 interface Props {
   visible: boolean;
@@ -166,9 +167,16 @@ const selectedTemplate = computed(() => {
 
 watch(
   () => props.visible,
-  (newVal) => {
+  async (newVal) => {
     if (newVal && coverTemplateStore.coverTemplates.length === 0) {
-      if (confirm("暂无封面模板，是否立即新建封面模板？")) {
+      if (
+        await askConfirm({
+          title: "还没有封面模板",
+          message: "暂无封面模板，是否立即新建封面模板？",
+          confirmText: "立即新建",
+          cancelText: "稍后",
+        })
+      ) {
         emit("openCoverTemplate");
         emit("close");
       }

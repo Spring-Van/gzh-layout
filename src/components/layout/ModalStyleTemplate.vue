@@ -195,6 +195,7 @@ import { ref, reactive, computed, watch } from "vue";
 import { useToast } from "../../hooks/useToast";
 import { useStyleTemplateStore } from "../../stores/styleTemplate";
 import StyleEditor from "../common/StyleEditor.vue";
+import { askConfirm } from "../../hooks/useConfirm";
 import type { StyleTemplate } from "../../types";
 
 interface Props {
@@ -323,7 +324,7 @@ async function handleSave() {
 }
 
 async function deleteTemplate(templateId: string) {
-  if (confirm("确定要删除此样式吗？")) {
+  if (await askConfirm({ title: "删除样式", message: "确定要删除此样式吗？", tone: "danger" })) {
     await styleTemplateStore.removeCustomTemplate(templateId);
     if (selectedTemplateId.value === templateId) {
       selectedTemplateId.value = "";

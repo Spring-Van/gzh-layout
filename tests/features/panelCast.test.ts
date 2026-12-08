@@ -289,6 +289,17 @@ describe('panelCast · 落库口径：以本次为准', () => {
     expect(castBindingsFor(cast)).toHaveLength(1);
   });
 
+  it('用户移除过的身份不会因为重新推导描述而复活（静音在落库口同样生效）', () => {
+    const cast: LongProjectStoryboardAssetBinding[] = [
+      { assetId: 'asset-lin', assetName: '林小雨', visualVersionId: 'v-armor', visualVersionName: '战斗服', matchSource: 'model' },
+      { assetId: 'asset-class', assetName: '教室', visualVersionId: 'v-dusk', visualVersionName: '黄昏', matchSource: 'model' },
+    ];
+    const next = castBindingsFor(cast, ['asset-lin::v-armor']);
+    expect(next.map((binding) => binding.assetId)).toEqual(['asset-class']);
+    // 静音的是「资产::状态」，同资产别状态不受影响
+    expect(castBindingsFor(cast, ['asset-lin::v-plain'])).toHaveLength(2);
+  });
+
   it('前情绑定文本用「资产名（状态名）·、分隔」', () => {
     expect(formatCastBindings([
       { assetId: 'a', assetName: '林小雨', visualVersionId: 'v', visualVersionName: '便装', matchSource: 'model' },

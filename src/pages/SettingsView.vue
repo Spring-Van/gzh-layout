@@ -82,6 +82,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { BotMessageSquare, FileText, FolderOpen, Image, MessageCircle, Video } from 'lucide-vue-next';
 import { comicDb } from '@/api/comic';
 import { useToast } from '@/hooks/useToast';
+import { askConfirm } from '@/hooks/useConfirm';
 import type { TestConnectionResult } from '@comic/services/llmService';
 import { migrateTemplateContent } from '@comic/services/promptTemplateRegistry';
 import { describeIpcError } from '@comic/utils/ipcError';
@@ -252,9 +253,15 @@ function syncQuery() {
   router.replace({ query });
 }
 
-function confirmLeave(): boolean {
+async function confirmLeave(): Promise<boolean> {
   if (!dirty.value) return true;
-  return window.confirm('当前有未保存的修改，确定放弃并离开吗？');
+  return askConfirm({
+    title: '放弃未保存的修改？',
+    message: '当前有未保存的修改，确定放弃并离开吗？',
+    confirmText: '放弃修改',
+    cancelText: '继续编辑',
+    tone: 'danger',
+  });
 }
 
 function applySelection(tab: SettingsTab, id: string | null, isCreating = false) {
@@ -269,22 +276,22 @@ function firstItemIdOf(tab: SettingsTab): string | null {
   return resourceGroups.value.find(group => group.tab === tab)?.items[0]?.id ?? null;
 }
 
-function onTabSelect(key: string) {
+async function onTabSelect(key: string) {
   const tab = key as SettingsTab;
   if (tab === activeTab.value) return;
-  if (!confirmLeave()) return;
+  if (!(await confirmLeave())) return;
   applySelection(tab, firstItemIdOf(tab));
 }
 
-function onSelectFromList(item: ResourceItem) {
+async function onSelectFromList(item: ResourceItem) {
   if (item.tab === activeTab.value && item.id === activeItemId.value && !creating.value) return;
-  if (!confirmLeave()) return;
+  if (!(await confirmLeave())) return;
   applySelection(item.tab as SettingsTab, item.id);
 }
 
-function startCreate() {
+async function startCreate() {
   if (activeTab.value === 'paths') return;
-  if (!confirmLeave()) return;
+  if (!(await confirmLeave())) return;
   applySelection(activeTab.value, null, true);
 }
 
@@ -422,8 +429,9 @@ async function onWechatSaved(accountId: string) {
 const deleteNouns: Record<string, string> = { llm: '模型', image: '模型', video: '模型', template: '提示词模板', wechat: '账号' };
 
 async function removeItem(item: ResourceItem) {
-  if (item.id === activeItemId.value && !creating.value && !confirmLeave()) return;
-  if (!window.confirm(`确定要删除这个${deleteNouns[item.tab] ?? '条目'}吗？`)) return;
+  if (item.id === activeItemId.value && !creating.value && !(await confirmLeave())) return;
+  const noun = deleteNouns[item.tab] ?? '条目';
+  if (!(await askConfirm({ title: `删除${noun}`, message: `确定要删除这个${noun}吗？`, tone: 'danger' }))) return;
 
   if (item.tab === 'wechat') {
     await wechatStore.deleteAccount(item.id);
@@ -465,7 +473,7 @@ async function duplicateItem(item: ResourceItem) {
 }
 
 async function reorderItems({ sourceId, targetId }: { sourceId: string; targetId: string }) {
-  if (!confirmLeave()) return;
+  if (!(await confirmLeave())) return;
   const tab = activeTab.value;
   const now = Date.now();
 

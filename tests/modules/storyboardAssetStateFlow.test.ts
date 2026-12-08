@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  backfillPanelAutoBindings,
   repairDanglingBindings,
 } from '../../src/modules/comic/services/assetExtractionConfirm';
+import { buildAssetNameIndex, syncPanelsAutoBindings } from '../../src/modules/comic/services/promptAssetService';
 import { buildAssetUsageIndex } from '../../src/modules/comic/services/assetUsageService';
 import {
   resolvePanelAssetStates,
@@ -182,9 +182,17 @@ describe('分镜视觉状态绑定全链路', () => {
     expect(index.variants.get('v3')?.panelCount).toBe(1);
   });
 
-  it('后续分镜延续：auto-text 自动绑定并跟随镜末状态', () => {
+  it('后续分镜延续：描述里出现名字时自动绑定并跟随镜末状态', () => {
     const panels = parse();
-    const synced = backfillPanelAutoBindings(panels, assets, 'c1', chapterOrders);
+    // 新口径：绑定只来自画面描述（没描述 = 不绑定），所以给第 2 页补一份描述
+    const withPrompt = panels.map((panel) => panel.order === 2
+      ? { ...panel, imagePrompt: '第1格：远景／林小雨独自站在训练场中央。' }
+      : panel);
+    const synced = syncPanelsAutoBindings(
+      withPrompt,
+      buildAssetNameIndex(assets),
+      (asset) => defaultVariant(asset, 'c1', chapterOrders),
+    );
     const second = synced.find((panel) => panel.order === 2)!;
     expect(second.assetBindings).toMatchObject([
       { assetId: 'a1', visualVersionId: 'v2', visualVersionName: '战斗服', matchSource: 'auto-text' },

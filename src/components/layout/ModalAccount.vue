@@ -331,6 +331,7 @@
 import { ref, computed, watch } from "vue";
 import { useWechatAccountStore } from "../../stores/wechatAccount";
 import { useToast } from "../../hooks/useToast";
+import { askConfirm } from "../../hooks/useConfirm";
 
 interface Props {
   visible: boolean;
@@ -437,7 +438,7 @@ async function setDefaultSync(accountId: string) {
 }
 
 async function deleteAccount(accountId: string) {
-  if (!confirm("确定要删除这个账号吗？")) return;
+  if (!(await askConfirm({ title: "删除账号", message: "确定要删除这个账号吗？", tone: "danger" }))) return;
   await accountStore.deleteAccount(accountId);
   success("账号已删除");
   // emit("close");

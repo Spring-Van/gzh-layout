@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { comicDb } from '@/api/comic';
 import { processImage, type ImageStorageMode } from '@comic/services/uploadService';
 import { useToast } from '@comic/composables/useToast';
+import { askConfirm } from '@/hooks/useConfirm';
 import type { MaterialItem, ProjectAsset } from '@comic/types';
 
 interface MaterialLibraryHandle {
@@ -216,14 +217,16 @@ export function useProjectAssetMedia(
   }
 
   async function handleDeleteOutfit(outfitId: string) {
-    if (!selectedAsset.value?.outfits || !confirm('确定要删除该服装吗？')) return;
+    if (!selectedAsset.value?.outfits) return;
+    if (!(await askConfirm({ title: '删除服装', message: '确定要删除该服装吗？', tone: 'danger' }))) return;
     selectedAsset.value.outfits = selectedAsset.value.outfits.filter(outfit => outfit.id !== outfitId);
     await saveOutfits();
     toast.success('已删除服装');
   }
 
   async function handleDeleteAsset(asset: ProjectAsset) {
-    if (!confirm(`确定要删除资产「${asset.name || '未命名'}」吗？该资产下的服装也会一并删除。`)) return;
+    const message = `确定要删除资产「${asset.name || '未命名'}」吗？该资产下的服装也会一并删除。`;
+    if (!(await askConfirm({ title: '删除资产', message, tone: 'danger' }))) return;
     await comicDb.deleteProjectAsset(asset.id);
     assets.value = assets.value.filter(item => item.id !== asset.id);
     if (selectedAsset.value?.id === asset.id) selectedAsset.value = assets.value[0] || null;

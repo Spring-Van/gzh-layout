@@ -59,9 +59,9 @@ export function buildAssetGlossaryText(
     /**
      * 逐镜推导时传当前镜：给「本镜要用哪个视觉状态」的资产打上〔本镜：状态名〕。
      *
-     * 状态本来就是绑定层的结论（出处区间 + 覆盖行定出来的），描述层如果不看它，
-     * 就会按剧本自由写服装/年龄，写出来跟参考图打架：参考图是「高中·校园装」，
-     * 描述写「她穿着职业套装」。状态只在这一镜成立，所以整章版没有这个标注。
+     * 状态来自**这一镜上一次推导产出的出场资产**（重跑/局部重推时仍在绑定里）。
+     * 首次推导没有绑定，所以名册里的「可绑定状态」必须带上剧情锚点 —— 模型据此判断
+     * 这一镜该用哪个时期/场合的状态，否则会按剧本自由写服装，跟参考图打架。
      */
     focusPanel?: LongProjectStoryboardPanel
     /** 给资产与状态加本次调用专用的短编号（画面描述同时产出绑定 JSON 时必须打开）。 */
@@ -92,7 +92,7 @@ export function buildAssetGlossaryText(
     const aliasNote = aliases.length ? `（别名：${aliases.join('／')}）` : ''
     const rosterEntry = rosterCodes.get(asset.id)
     const codedStates = options?.includeCodes && rosterEntry?.variants.length
-      ? `〔可绑定状态：${rosterEntry.variants.map((item) => `${item.code}=${item.variant.name}`).join('；')}〕`
+      ? `〔可绑定状态：${rosterEntry.variants.map((item) => `${item.code}=${item.variant.name}${item.variant.anchor?.trim() ? `（${item.variant.anchor.trim()}）` : ''}`).join('；')}〕`
       : ''
     const assetCode = options?.includeCodes && rosterEntry ? `[${rosterEntry.code}]` : ''
     groups.find(([type]) => type === asset.type)?.[1].push(`${assetCode}${asset.name}${stateNote}${aliasNote}${codedStates}`)

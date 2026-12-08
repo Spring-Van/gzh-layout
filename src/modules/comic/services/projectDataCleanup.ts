@@ -113,7 +113,20 @@ export interface ProjectSweepReport extends ChapterCleanupReport {
   normalizedPromptSlots: number
   /** 被补上「全章默认」视觉状态的空壳资产数 */
   defaultVariants: number
+  /** 清掉的已退役来源绑定数（`evidence` / `span`，2026-12-08 出处对位下线） */
+  clearedLegacyBindings: number
+  /** 清掉的状态级「出处」死字段数（`variant.evidence`） */
+  clearedLegacyEvidence: number
 }
+
+/**
+ * 已退役的绑定来源（2026-12-08「出处对位」整体下线）。
+ *
+ * 为什么必须清：这两类绑定既不参与重算（没有出处名册了），也不在文本清理的名单里
+ * （`computeAutoBindings` 只清 `auto-text` / `manual`），留在库里就是**永久僵尸**——
+ * 继续参与生图取图、继续占参考图位，用户还删不掉「它为什么一直在」。
+ */
+const RETIRED_BINDING_SOURCES = new Set<string>(['evidence', 'span'])
 
 /**
  * 节点树里已不存在的章节，其名下数据没有任何界面能再访问到。
@@ -187,6 +200,9 @@ export function hasSweepWork(data: LongProjectData): boolean {
   if ((data.assets ?? []).some((asset) => !(asset.variants ?? []).length)) return true
   // 类型里已移除的死字段，旧库里可能还留着
   if ('assetPromptRuns' in (data as unknown as Record<string, unknown>)) return true
+  // 已退役的绑定来源与状态级「出处」（2026-12-08 出处对位下线）
+  if ((data.storyboardRuns ?? []).some((run) => (run.panels ?? []).some(hasRetiredBindings))) return true
+  if ((data.assets ?? []).some((asset) => (asset.variants ?? []).some(hasLegacyEvidenceField))) return true
   if ((data.panelArtworks ?? []).some((artwork) => artwork.referenceImageOrder?.length)) return true
   if ((data.panelArtworks ?? []).some((artwork) => artwork.genPrompts?.some((slot) => typeof slot.text !== 'string'))) return true
   return (data.chapterAssets ?? []).some(
@@ -202,6 +218,16 @@ function hasDanglingChapterAsset(data: LongProjectData): boolean {
     if (!asset) return true
     return Boolean(entry.variantId) && !asset.variants.some((variant) => variant.id === entry.variantId)
   })
+}
+
+/** 这一页是否还挂着已退役来源的绑定（`evidence` / `span`）。 */
+function hasRetiredBindings(panel: { assetBindings?: Array<{ matchSource: string }> }): boolean {
+  return (panel.assetBindings ?? []).some((binding) => RETIRED_BINDING_SOURCES.has(binding.matchSource))
+}
+
+/** 状态对象里是否还留着已删除的 `evidence` 字段（旧文档写下来的出处）。 */
+function hasLegacyEvidenceField(variant: object): boolean {
+  return 'evidence' in variant
 }
 
 /**
@@ -223,7 +249,7 @@ export function sweepProjectData(data: LongProjectData): ProjectSweepReport {
     assetExtractionRuns: 0, chapterAssets: 0, variants: 0, assets: 0, repairedRuns: 0,
     reassignedChapterAssets: 0, droppedChapterAssets: 0,
     danglingChapters: 0, clearedSourceRunIds: 0, clearedReferenceOrders: 0, normalizedPromptSlots: 0,
-    defaultVariants: 0,
+    defaultVariants: 0, clearedLegacyBindings: 0, clearedLegacyEvidence: 0,
   }
   const plan = planSweep(data)
   // 死字段：`assetPromptRuns` 已从类型移除（全项目零读写），旧库里可能还留着一坨
@@ -246,6 +272,19 @@ export function sweepProjectData(data: LongProjectData): ProjectSweepReport {
 
   // ② 分镜版本与派生的画面工件
   const storyboardRuns = (data.storyboardRuns ?? []).filter((run) => plan.keepRunIds.has(run.id))
+    .map((run) => {
+      // 已退役来源的绑定（`evidence` / `span`）：出处对位下线后没人再重算、也没人再清理，
+      // 留着只会继续参与生图取图 —— 一次性清空，让「绑定 = 画面描述产出的出场资产」这条口径真正成立。
+      let changed = false
+      const panels = run.panels.map((panel) => {
+        if (!hasRetiredBindings(panel)) return panel
+        const kept = panel.assetBindings.filter((binding) => !RETIRED_BINDING_SOURCES.has(binding.matchSource))
+        report.clearedLegacyBindings += panel.assetBindings.length - kept.length
+        changed = true
+        return { ...panel, assetBindings: kept }
+      })
+      return changed ? { ...run, panels, updatedAt: Date.now() } : run
+    })
   const panelArtworks = (data.panelArtworks ?? []).filter((artwork) => plan.livePanelIds.has(artwork.panelId))
     .map((artwork) => {
       let next = artwork
@@ -286,8 +325,18 @@ export function sweepProjectData(data: LongProjectData): ProjectSweepReport {
   // ⑤ 空壳资产自愈：有字段、0 个视觉状态（提取时模型漏写 `### 视觉状态：` 块）。
   // 生图的单位是状态，这类资产在生图工作台里表现为「0 个视觉状态 + 右侧整块空白」，
   // 既不能生成资产提示词，也不能出图、绑定。补一个「全章默认」状态让资产重新可用。
+  // 顺带删掉状态上的 `evidence` 死字段：出处对位下线后它只占体积、没有任何读者。
   const assets = (data.assets ?? []).map((asset) => {
-    if ((asset.variants ?? []).length) return asset
+    const variants = (asset.variants ?? []).map((variant) => {
+      if (!hasLegacyEvidenceField(variant)) return variant
+      report.clearedLegacyEvidence += 1
+      // 刻意不动 updatedAt：这是死字段清理，不是资产内容变更
+      const copy = { ...variant }
+      delete (copy as unknown as Record<string, unknown>).evidence
+      return copy
+    })
+    const withVariants = variants.length ? { ...asset, variants } : asset
+    if ((asset.variants ?? []).length) return withVariants
     report.defaultVariants += 1
     return { ...asset, variants: [buildDefaultVariant(asset, asset.sourceChapterIds?.[0] ?? '')], updatedAt: Date.now() }
   })

@@ -221,6 +221,7 @@ import { useToast } from "../../hooks/useToast";
 import { useTemplateStore } from "../../stores/template";
 import TemplateEditor from "../common/TemplateEditor.vue";
 import PhoneMockup from "../common/PhoneMockup.vue";
+import { askConfirm } from "../../hooks/useConfirm";
 import type { CustomTemplate } from "../../types";
 
 interface Props {
@@ -324,9 +325,9 @@ function handleCancelEdit() {
   templateStore.closeEditor();
 }
 
-function deleteTemplate(templateId: string) {
-  if (confirm("确定要删除此模板吗？")) {
-    templateStore.deleteTemplate(templateId);
+async function deleteTemplate(templateId: string) {
+  if (await askConfirm({ title: "删除模板", message: "确定要删除此模板吗？", tone: "danger" })) {
+    await templateStore.deleteTemplate(templateId);
     if (selectedTemplateId.value === templateId) {
       selectedTemplateId.value = "";
     }

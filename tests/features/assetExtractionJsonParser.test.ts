@@ -12,7 +12,6 @@ const character = (overrides: Record<string, unknown> = {}) => ({
     状态名: '阶段一', 状态标签: ['便装'],
     服装: { 廓形: 'H直筒', 腰线: '高' },
     剧情锚点: '全章默认',
-    出处: [{ 分镜: [1, 2, 3], 原句: '主角登场' }],
   }],
   ...overrides,
 });
@@ -31,33 +30,30 @@ describe('parseAssetExtractionJson · JSON 协议', () => {
     expect(person.attributes['标志']).toBe('左眉尾断疤');
     expect(person.content).toContain('### 视觉状态：阶段一');
     expect(person.states?.[0]?.description).toBe('廓形=H直筒｜腰线=高');
-    expect(person.states?.[0]?.evidence).toEqual([
-      { scriptLine: 1, text: '主角登场' },
-      { scriptLine: 2, text: '主角登场' },
-      { scriptLine: 3, text: '主角登场' },
-    ]);
+    // 出处已下线：状态上不再保留 evidence 字段
+    expect(person.states?.[0]).not.toHaveProperty('evidence');
     expect(scene.type).toBe('scene');
     expect(scene.attributes['时代地域']).toBe('现代');
   });
 
-  it('容错：分镜号写成区间字符串 / 数组混排都能解析', () => {
+  it('容错：旧模板多给的「出处」键被忽略，不影响其它字段', () => {
     const candidates = parseAssetExtractionJson(JSON.stringify({
       人物: [character({
+        出处: '旧版资产级出处',
         视觉状态: [
-          { 状态名: '甲', 出处: [{ 分镜: '3-5', 原句: '区间写法' }] },
-          { 状态名: '乙', 出处: [{ 分镜: [7, '9-11'], 原句: '混排写法' }] },
+          { 状态名: '甲', 剧情锚点: '全章默认', 出处: [{ 分镜: '3-5', 原句: '区间写法' }] },
+          { 状态名: '乙', 剧情锚点: '回忆段', 出处: [] },
         ],
       })],
       场景: [], 道具: [],
     }));
     const [a, b] = candidates[0].states!;
-    expect(a.evidence).toEqual([
-      { scriptLine: 3, endLine: 5, text: '区间写法' },
-    ]);
-    expect(b.evidence).toEqual([
-      { scriptLine: 7, text: '混排写法' },
-      { scriptLine: 9, endLine: 11, text: '混排写法' },
-    ]);
+    expect(a.name).toBe('甲');
+    expect(a.anchor).toBe('全章默认');
+    expect(a).not.toHaveProperty('evidence');
+    expect(b.anchor).toBe('回忆段');
+    // 已下线的「出处」不能混进自定义字段（否则会被写进资产信息、带进提示词）
+    expect(candidates[0].attributes?.['出处']).toBeUndefined();
   });
 
   it('容错：顶层直接给资产数组（漏外层分类）时按字段特征归类', () => {
@@ -97,7 +93,7 @@ describe('parseAssetExtractionJson · JSON 协议', () => {
         type: item.type,
         importance: item.importance,
         attributes: item.attributes,
-        states: item.states?.map((state) => ({ name: state.name, description: state.description, evidence: state.evidence })),
+        states: item.states?.map((state) => ({ name: state.name, description: state.description })),
       }));
 
     const bare = shape(parseAssetExtractionJson(payload));

@@ -10,16 +10,11 @@
  * 要调 JSON 解析器 —— 放在 service 里就成循环依赖。
  */
 import { v4 as uuidv4 } from 'uuid'
-import { stripScriptLineNumberPrefix } from './storyboardSync'
 import { stripMarkdownEmphasis } from '@comic/utils/markdown'
-import { looksLikeLineSpecsOnly, parseEvidenceLineSpecs } from '@comic/utils/evidenceSpec'
 import type {
   LongProjectAssetExtractionCandidate,
-  LongProjectEvidenceRef,
   LongProjectExtractedState,
 } from '@comic/types'
-
-export { looksLikeLineSpecsOnly, parseEvidenceLineSpecs }
 
 function splitValue(value: string): string[] { return value.split(/[、,，；;\n]/).map((item) => item.trim()).filter(Boolean) }
 
@@ -34,87 +29,13 @@ export interface ParsedCandidateFields {
 }
 
 /**
- * 「分镜 N」或「分镜 N-M」前缀。区间分隔符模型会写成 - ~ ～ — – 至 到 之一，一律认；
- * 数字后的「镜」「行」是口语写法，允许出现在两端。
- */
-const EVIDENCE_PREFIX_PATTERN = /^(?:分镜|镜|第)\s*([^｜|:：]+)[｜|:：]\s*(.+)$/
-
-/**
- * 解析「- 出处：」字段值 → 状态出处列表。
- *
- * 协议：`分镜 3、4、5、6｜她把外套甩在椅背上…；分镜 12-20｜甲片上的血已经干了`，号段可省略。
- * **逐镜列举优先**：让模型写区间（`3-11`）它会概括、边界数错，一漏就是一大段；
- * 让它把分镜号逐个报出来，它必须一镜一镜核对，漏的只会是单镜 —— 而且「漏哪镜」是能看出来的。
- * 条目切分只认「；后接『分镜…｜』或含『｜』」的片段 —— 原文片段自己带分号（「她说；然后走了」）
- * 时不能凭分号硬切，否则一句原文会被拆成两条废证据。
- */
-export function parseEvidenceValue(value: string): LongProjectEvidenceRef[] {
-  const parts = String(value ?? '').split(/[；;]/).map((part) => part.trim()).filter(Boolean)
-  const merged: string[] = []
-  for (const part of parts) {
-    const startsNew = /^(?:分镜|镜|第)\s*\d+/.test(part) || part.includes('｜') || !merged.length
-    if (startsNew) merged.push(part)
-    else merged[merged.length - 1] = `${merged[merged.length - 1]}；${part}`
-  }
-  return merged.flatMap((item) => {
-    const matched = item.match(EVIDENCE_PREFIX_PATTERN)
-    if (matched) {
-      // 模型会把剧本行首的「12｜」顺手抄进原句：行号是提示词里的坐标，不属于原文，
-      // 落库前必须剥掉，否则归一时永远带一个竖线，全章任何一行都匹配不上（出处整条作废）。
-      const text = stripScriptLineNumberPrefix(matched[2]).trim()
-      if (!text) return []
-      const specs = parseEvidenceLineSpecs(matched[1])
-      // 一段一个 ref：每段都有自己的起点行，校验时各段按自己的原句定位
-      return specs.map((spec) => ({
-        scriptLine: spec.start,
-        endLine: spec.end > spec.start ? spec.end : undefined,
-        text,
-      }))
-    }
-    const bare = stripScriptLineNumberPrefix(item.replace(/^[｜|:：\s]+/, '')).trim()
-    if (!bare) return []
-    // 只有号段、没写「｜原句」：落成**没有原句的声明**（行号即依据）。
-    // 不能当成原句 —— 那样 scriptLine 为空，绑定层没有锚点，整条状态一镜都绑不上。
-    if (looksLikeLineSpecsOnly(bare)) {
-      return parseEvidenceLineSpecs(bare).map((spec) => ({
-        scriptLine: spec.start,
-        endLine: spec.end > spec.start ? spec.end : undefined,
-        text: '',
-      }))
-    }
-    return [{ text: bare }]
-  })
-}
-
-/**
- * 出处列表 → 一行「- 出处：」字段值（与 `parseEvidenceValue` 互逆，供审核页编辑后回写）。
- *
- * 三种形态都要能写出来并原样读回：
- * - 有号有句 `分镜 3-5｜原句`；
- * - 只有号段 `分镜 1-3、15-25`（模型/用户常这么写，落库后 `text` 为空）；
- * - 只有原句 `｜原句` —— 不加前缀会被当成上一条后半句并回去（原句自己可能带分号）。
- */
-export function serializeEvidenceValue(refs: LongProjectEvidenceRef[] | undefined): string {
-  return (refs ?? [])
-    .map((ref) => {
-      const text = (ref.text ?? '').trim()
-      const end = ref.scriptLine && ref.endLine && ref.endLine > ref.scriptLine ? `-${ref.endLine}` : ''
-      const spec = ref.scriptLine ? `分镜 ${ref.scriptLine}${end}` : ''
-      if (!text) return spec
-      return spec ? `${spec}｜${text}` : `｜${text}`
-    })
-    .filter(Boolean)
-    .join('；')
-}
-
-/**
  * 解析单个资产候选的 Markdown 正文（## 标题之后的内容），提取字段与视觉状态。
  * 供审核页在编辑资产信息后同步下方结构化数据；与 serializeCandidateContent 可互相往返。
  */
 export function parseCandidateContent(content: string): ParsedCandidateFields {
   let currentState: LongProjectExtractedState | undefined
   /** 状态字段出现在 ### 视觉状态 标题之前时先缓冲，待标题创建状态后回填 */
-  let pendingStateFields: { description?: string; imagePrompt?: string; tags?: string[]; anchor?: string; evidence?: LongProjectEvidenceRef[] } = {}
+  let pendingStateFields: { description?: string; imagePrompt?: string; tags?: string[]; anchor?: string } = {}
   const result: ParsedCandidateFields = { aliases: [], description: '', evidence: [], attributes: {}, states: [] }
   /**
    * 按名称取视觉状态，不存在时新建。
@@ -134,7 +55,6 @@ export function parseCandidateContent(content: string): ParsedCandidateFields {
     if (pendingStateFields.imagePrompt && !state.imagePrompt) state.imagePrompt = pendingStateFields.imagePrompt
     if (pendingStateFields.tags?.length && !state.tags) state.tags = pendingStateFields.tags
     if (pendingStateFields.anchor && !state.anchor) state.anchor = pendingStateFields.anchor
-    if (pendingStateFields.evidence?.length && !state.evidence?.length) state.evidence = pendingStateFields.evidence
     pendingStateFields = {}
   }
   for (const rawLine of content.replace(/\r/g, '').split('\n')) {
@@ -175,16 +95,13 @@ export function parseCandidateContent(content: string): ParsedCandidateFields {
       if (currentState) currentState.tags = splitValue(value)
       else pendingStateFields.tags = splitValue(value)
     } else if (key === '出处') {
-      // 状态级出处（「分镜 N｜原句」）：分镜绑定的默认依据。与资产级「原文依据」分开，
-      // 前者用于绑定、后者是审核页给人看的资产存在依据，混用会把整章的资产级证据塞进第一条状态。
-      const refs = parseEvidenceValue(value)
-      if (!refs.length) continue
-      if (currentState) currentState.evidence = [...(currentState.evidence ?? []), ...refs]
-      else pendingStateFields.evidence = [...(pendingStateFields.evidence ?? []), ...refs]
+      // 状态级「出处」已下线（2026-12-08，出处对位整层删除）：旧数据 / 旧模板里还有这一行，
+      // 必须显式丢弃 —— 落到 attributes 会被写回资产信息，甚至被当成自定义字段带进提示词。
+      continue
     } else if (value) result.attributes = { ...result.attributes, [key]: value }
   }
   // 前导字段未被任何标题消费：落到默认状态，避免数据丢失
-  if (pendingStateFields.description || pendingStateFields.imagePrompt || pendingStateFields.tags?.length || pendingStateFields.anchor || pendingStateFields.evidence?.length) {
+  if (pendingStateFields.description || pendingStateFields.imagePrompt || pendingStateFields.tags?.length || pendingStateFields.anchor) {
     applyPendingFields(getOrCreateState('默认状态'))
   }
   return result
@@ -206,7 +123,6 @@ export function serializeCandidateContent(candidate: LongProjectAssetExtractionC
     if (state.description) lines.push(`- 视觉描述：${state.description}`)
     if (state.anchor) lines.push(`- 剧情锚点：${state.anchor}`)
     if (state.tags?.length) lines.push(`- 状态标签：${state.tags.join('、')}`)
-    if (state.evidence?.length) lines.push(`- 出处：${serializeEvidenceValue(state.evidence)}`)
     if (state.imagePrompt) lines.push(`- 绘画提示词：${state.imagePrompt}`)
   }
   return lines.join('\n')

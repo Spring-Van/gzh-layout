@@ -53,40 +53,33 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
     const prompt = buildAssetExtractionPrompt(template, '第一行剧本\n第二行剧本', {
       existingAssets: [asset()],
     });
-    // 插入的变量：剧本（带行号说明头）
+    // 插入的变量：剧本（带口径说明头）
     expect(prompt).toContain('第一行剧本');
     expect(prompt).toContain('第二行剧本');
-    expect(prompt).toContain('本章剧本共 2 个分镜');
+    expect(prompt).toContain('本章剧本共 2 行');
     // 没插入的变量：即使有值也不出现
     expect(prompt).not.toContain('已有视觉状态');
   });
 
-  it('资产提取：剧本段带「一行 = 一个分镜」的行号说明头', () => {
+  it('资产提取：剧本段带「一行 = 一个分镜」的说明头', () => {
     const prompt = buildAssetExtractionPrompt('{{漫画剧本}}', '第一镜\n第二镜\n第三镜');
-    expect(prompt).toContain('本章剧本共 3 个分镜');
+    expect(prompt).toContain('本章剧本共 3 行');
     expect(prompt).toContain('第 1 个非空行 = 分镜 1');
     expect(prompt).toContain('第 3 个非空行 = 分镜 3');
     // 行尾空行不计入分镜数（与 readScriptLines 同口径）
     const trailing = buildAssetExtractionPrompt('{{漫画剧本}}', '第一镜\n\n第二镜\n\n');
-    expect(trailing).toContain('本章剧本共 2 个分镜');
+    expect(trailing).toContain('本章剧本共 2 行');
   });
 
-  // 2026-11-26：只给说明头不够 —— 实测模型会按情节段落估位置（真实数据整体漂 4~6 行），
-  // 所以行号直接印在每行开头，模型只需引用看得见的数字。
-  it('资产提取：每行剧本前印好分镜号（12｜正文），模型不用自己数行', () => {
+  // 2026-12-08：出处对位下线后不再需要「分镜号」，剧本按原文输出（不再印 `12｜` 前缀）。
+  it('资产提取：剧本按原文输出，不再印行号前缀', () => {
     const prompt = buildAssetExtractionPrompt('{{漫画剧本}}', '第一镜\n第二镜\n第三镜');
-    expect(prompt).toContain('1｜第一镜');
-    expect(prompt).toContain('2｜第二镜');
-    expect(prompt).toContain('3｜第三镜');
-    // 说明头要把口径说透：行首数字就是分镜号、别自己数、抄原句不带号
-    expect(prompt).toContain('每行开头的数字就是这一行的分镜号');
-    expect(prompt).toContain('不要自己数');
-    expect(prompt).toContain('不要带行首数字');
-    // 行号前缀不改变行数：仍与 readScriptLines 同口径（空行不产）
+    expect(prompt).toContain('第一镜\n第二镜\n第三镜');
+    expect(prompt).not.toContain('1｜第一镜');
+    expect(prompt).not.toContain('｜');
+    // 行号前缀消失不改变行数口径（空行仍不产）
     const trailing = buildAssetExtractionPrompt('{{漫画剧本}}', '第一镜\n\n第二镜\n\n');
-    expect(trailing).toContain('1｜第一镜');
-    expect(trailing).toContain('2｜第二镜');
-    expect(trailing).not.toContain('3｜');
+    expect(trailing).toContain('第一镜\n第二镜');
   });
 
   it('资产提取：不携带已有资产时清单整段消失，且不退化为「项目暂无资产」', () => {

@@ -1,6 +1,5 @@
 import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { buildAssetNameIndex, syncPanelsAutoBindings } from '@comic/services/promptAssetService'
-import { buildEvidenceRoster } from '@comic/services/panelEvidenceService'
 import { bindingScanPrompt } from '@comic/services/panelPromptService'
 import {
   mergeScriptLines,
@@ -317,9 +316,7 @@ export function useStoryboardOps(options: {
   /**
    * 分镜文本自动绑定同步：编辑/合并/拆分后重算这一镜的绑定。
    *
-   * 顺序固定：**先按提取时记下的状态出处对位**（默认路径，零成本、状态确定），
-   * 再扫这一行原文里出现的资产名补它没覆盖的（明确状态名优先 → 延续上一页 → 章节范围默认）。
-   *
+   * 只有一条通路：**画面描述里的名字**（描述没生成 → 不绑定）。
    * 画面描述只在 `bindingScanPrompt` 放行时并入扫描文本 —— 过期描述（stale）写的是别的画面。
    */
   function autoSyncBindings(panels: LongProjectStoryboardPanel[], chapterId: string): LongProjectStoryboardPanel[] {
@@ -331,7 +328,6 @@ export function useStoryboardOps(options: {
       scanPanels,
       buildAssetNameIndex(options.assets.value),
       (asset) => defaultVariant(asset, chapterId, options.chapterOrders.value),
-      { evidenceRoster: buildEvidenceRoster(options.assets.value, chapterId) },
     )
     // imagePrompt 属于 panelArtworks；这里只把扫描所得绑定写回 storyboard panel，避免双份存储。
     return synced.map((panel, index) => {

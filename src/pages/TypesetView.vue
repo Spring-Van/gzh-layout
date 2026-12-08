@@ -267,6 +267,7 @@ import type { ImageFile, ContentBlock } from "../types";
 import { expandTemplateWithImages } from "../composables/useTemplateRender";
 import DebugLogPanel from "../components/common/DebugLogPanel.vue";
 import { getCoverSlotRatios } from "../utils/coverSlotRatios";
+import { showAlert } from "../hooks/useConfirm";
 import { toDisplayImageUrl } from "../shared/image/imageUrl";
 
 const projectStore = useProjectStore();
@@ -550,7 +551,7 @@ async function handleArticleCoverTemplateSelect(templateId: string) {
       await regenerateSingleArticleCover(batchStore.currentArticleIndex);
       coverVersion.value = Date.now();
     } else if (imageCount > 0 && availableImages.length === 0) {
-      alert(
+      await showAlert(
         `封面模板需要 ${imageCount} 张图片，但当前文章没有图片素材。请先添加图片素材后再选择封面图片。`,
       );
     }

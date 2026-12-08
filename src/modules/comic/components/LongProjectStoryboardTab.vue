@@ -358,12 +358,11 @@
  * 顶部操作区 Teleport 到主页面 tab 行右侧（#storyboard-actions）：分镜阶段是「批量推导画面」
  * （同步由剧本 watch 自动做，不给手动入口），绘画阶段是「绘图配置 + 批量生图 + 导出发布」。
  *
- * **绑定有两个来源，都只写 `panel.assetBindings`，绝不进 imagePrompt**：
- * 1. 出处对位（`services/panelEvidenceService`）：资产提取时每个视觉状态已标好「出自哪一镜」，
- *    确认落库后由 `syncPanelsAutoBindings` 查表，零成本、状态确定 —— 这是**没有画面描述时**的初始绑定；
- * 2. **画面描述推导同时产出**（2026-11-30 起，`parsePanelPromptOutput`）：同一次调用返回一个 JSON 对象
- *    （`分镜序号` / `画面描述` / `出场资产`）；`画面描述` 按行拼成 Markdown 进 `artwork.imagePrompt`，
- *    `出场资产` 译成绑定并以 `model` 来源合并（手工绑定永远保留）。独立判定入口已下线，不再需要单独跑一次。
+ * **绑定只有一个来源，且只写 `panel.assetBindings`，绝不进 imagePrompt**（2026-12-08 起）：
+ * 画面描述推导**同一次调用**产出（`parsePanelPromptOutput`）：同一次调用返回一个 JSON 对象
+ * （`分镜序号` / `画面描述` / `出场资产`）；`画面描述` 按行拼成 Markdown 进 `artwork.imagePrompt`，
+ * `出场资产` 译成绑定并以 `model` 来源**整表替换**（描述里没出现的旧绑定一并清掉）。
+ * 没生成描述的分镜**不绑定** —— 资产提取阶段的「出处对位」已整体下线，不再有预绑定。
  * 镜头 / 景别 / 分格 / 台词归属这些**画面语言由画面描述环节生成**（落 `artwork.imagePrompt`），不回写剧本原文。
  * 画面描述按「依次推导」执行（滑动窗口携带前文），生图自动携带绑定资产参考图。
  */
@@ -395,7 +394,6 @@ import {
 import { buildPanelRefManifest, groupManifestByType } from '@comic/services/panelRefManifest'
 import { buildCastRoster, castBindingsFor, toCastBindings, type RawCastItem } from '@comic/services/panelCastService'
 import { defaultVariant } from '@comic/services/storyboardService'
-import { buildEvidenceRoster } from '@comic/services/panelEvidenceService'
 import { resolveActiveGenSlot, slotAttachShared, slotUseAssetRefs } from '@comic/utils/genPromptSlots'
 import { auditPanelAssetBindings, bindingIdentityKey, buildAssetNameIndex, buildPanelBindingFixes, formatPanelBindingAuditIssues, reapplyVariantContinuation, syncPanelsAutoBindings, type PanelBindingFix } from '@comic/services/promptAssetService'
 import { auditPanelRefReadiness, formatPanelRefReadinessIssues } from '@comic/services/panelRefReadiness'
@@ -1022,7 +1020,7 @@ function applyBindingFix(payload: {
     }
 
     if (!changed) return
-    // 「移除」要留下静音键：否则下一次改剧本，自动层（出处 / 区间 / 扫描）又会把它算回来。
+    // 「移除」要留下静音键：否则下一次改描述，名字扫描又会把它算回来。
     // 反向：任何被重新绑上的身份都从静音表里划掉（用户改主意了）。
     const nextKeySet = new Set(nextBindings.map(bindingIdentityKey))
     const mutedSet = new Set([...(target.mutedBindingKeys ?? []),
@@ -1276,13 +1274,12 @@ async function syncStoryboardFromScript(force = false) {
   if (unchanged && !force) return
   scriptSyncBusy.value = true
   try {
-    // 文本变过就必须重算绑定：出处对位是「由当前文本算出来的」，不跟着重算就会留下旧状态的参考图。
-    // 顺序与 `useStoryboardOps.autoSyncBindings` 一致：先出处、再名字扫描兜底。
+    // 文本变过就必须重算绑定：名字扫描是「由当前描述算出来的」，不跟着重算就会留下旧状态的参考图。
+    // 没有画面描述的分镜不绑定（2026-12-08 起不再按出处预绑定）。
     const boundPanels = syncPanelsAutoBindings(
       result.panels,
       assetNameIndex.value,
       (asset) => defaultVariant(asset, chapter.id, chapterOrders.value),
-      { evidenceRoster: buildEvidenceRoster(assets.value.map(toRaw), chapter.id) },
     )
     await props.mutateLongProjectData((data) => {
       data.storyboardRuns = (data.storyboardRuns ?? []).map((item) => item.id === run.id
@@ -1321,14 +1318,11 @@ async function ensureStoryboardFromScript() {
   const lines = readScriptLines(content)
   if (!lines.length) return
   const result = syncPanelsFromScript(lines, [])
-  // 首次建页也要按出处对位：常见顺序是「先确认资产提取 → 再进分镜页」，
-  // 那时还没有 run，确认阶段无从回填；这一步不补，用户会看到全新分镜「已绑定 0 项」，
-  // 还得再点一次「判定本镜资产」。口径与 `syncStoryboardFromScript` 完全一致：先出处、再名字扫描。
+  // 首次建页时还没有画面描述 → 没有绑定，等「批量推导画面」产出出场资产后再落。
   const boundPanels = syncPanelsAutoBindings(
     result.panels,
     assetNameIndex.value,
     (asset) => defaultVariant(asset, chapter.id, chapterOrders.value),
-    { evidenceRoster: buildEvidenceRoster(assets.value.map(toRaw), chapter.id) },
   )
   const now = Date.now()
   await props.mutateLongProjectData((data) => {
@@ -1921,8 +1915,9 @@ async function upsertPromptResults(
       })
       if (outcome.issues.length) droppedCodes.push(...outcome.issues.map((issue) => `分镜${issue.order} ${issue.code}`))
       if (!outcome.bindings.length) continue
-      // 以本次为准：画面描述给出的出场资产就是这一镜的最终答案，覆盖旧的出处预绑定
-      panel.assetBindings = castBindingsFor(outcome.bindings)
+      // 以本次为准：画面描述给出的出场资产就是这一镜的最终答案，覆盖任何历史绑定
+      // （用户手动移除过的身份仍然被静音，不会因为重新推导描述而复活）
+      panel.assetBindings = castBindingsFor(outcome.bindings, panel.mutedBindingKeys)
       // 把状态分配到文本里每一处出现（tag 显示用）；绑定仍是去重后的权威
       panel.assetMentions = buildAssetMentions(result.body, assets.value, panel.assetBindings)
       stats.bound += outcome.bindings.length

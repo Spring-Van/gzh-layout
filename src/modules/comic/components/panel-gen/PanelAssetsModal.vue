@@ -164,7 +164,7 @@
           <!-- 底部：本地预选，一次写库 -->
           <div class="flex shrink-0 items-center justify-between gap-3 border-t border-border-subtle px-5 py-3">
             <p class="min-w-0 truncate text-[10px] text-text-muted">
-              改动在点「保存」后一次性生效；移除的资产不会被自动绑定加回来（重新确认本章资产时，出处明确声明的会恢复）
+              改动在点「保存」后一次性生效；移除的资产不会被自动绑定加回来（重新生成画面描述时，模型若又声明了它会恢复）
             </p>
             <div class="flex shrink-0 items-center gap-2">
               <button
@@ -192,8 +192,8 @@
  * 名册外绑定可移除，一次保存写回。
  *
  * 三条口径：
- * - 新加 / 改状态一律 `matchSource: 'manual'` —— 用户点选是最高优先级，自动层（出处 / 区间 / 扫描）让位；
- * - 移除的「资产::状态」记进 `mutedBindingKeys`，自动层重算时跳过（否则下次改剧本又绑回来）；
+ * - 新加 / 改状态一律 `matchSource: 'manual'` —— 用户点选直接覆盖模型声明；
+ * - 移除的「资产::状态」记进 `mutedBindingKeys`，名字扫描重算时跳过（否则下次改描述又绑回来）；
  * - 缺图按 `storyboardVariantImages` 判断，与生图 / 中栏 / 资产页角标同一口径。
  *
  * 写库由父组件完成：本组件只发一份完整绑定数组 + 静音键，保证「一次操作只写一次库」。
@@ -326,7 +326,7 @@ function addBinding(asset: LongProjectAsset, variant?: LongProjectAssetVariant) 
     assetName: asset.name,
     visualVersionId: variant?.id,
     visualVersionName: variant?.name,
-    // 用户点选是最高优先级：出处 / 区间 / 扫描都让位
+    // 用户点选覆盖模型声明（重新推导画面描述时，名字仍在描述里就会跟着保留）
     matchSource: 'manual',
     referenceImageIds: variant ? [...(variant.referenceImageIds ?? [])] : [],
     selectedImageIds: undefined,
@@ -357,7 +357,7 @@ const unmatchedBindings = computed(() =>
  * 已移除（静音）的身份，按当前分类展示。
  *
  * 为什么要显式列出来：静音键是「以后别再自动绑回来」的承诺，用户看不见它就不会理解
- * 「这一镜按出处明明该绑，为什么一直没有」—— 尤其重新提取后出处又声明了它的时候。
+ * 「描述里明明写了它，为什么一直没有」—— 名字扫描每次重算都会跳过这个身份。
  */
 const mutedEntries = computed(() => {
   const list: Array<{ key: string; asset: LongProjectAsset; variant?: LongProjectAssetVariant }> = []

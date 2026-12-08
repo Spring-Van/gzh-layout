@@ -10,16 +10,6 @@ import type {
   LongProjectStoryboardPanel,
 } from '@comic/types'
 import { getCandidateStates } from './assetExtractionService'
-import {
-  applyChapterEvidence,
-  buildEvidenceRoster,
-  formatEvidenceRefLabel,
-  normalizeStateEvidence,
-  resolveEvidenceRefs,
-  scriptLinesOf,
-} from './panelEvidenceService'
-import type { ScriptLine } from './storyboardSync'
-import { buildAssetNameIndex, syncPanelsAutoBindings } from './promptAssetService'
 import { defaultVariant } from './storyboardService'
 import { buildOverwriteActiveSlotPatch } from '@comic/utils/genPromptSlots'
 
@@ -98,8 +88,6 @@ export function createAssetFromCandidate(candidate: LongProjectAssetExtractionCa
     .map((state) => ({
       id: uuidv4(), name: state.name.trim(), description: state.description, anchor: state.anchor,
       firstAppearanceChapterId: chapterId, chapterRange: { startChapterId: chapterId }, tags: state.tags, imagePrompt: state.imagePrompt,
-      // 出处是分镜绑定的默认依据：新建状态时一并落库，否则这一状态只能靠名字命中
-      evidence: normalizeStateEvidence(state.evidence, chapterId),
       referenceImageIds: [], sourceChapterIds: [chapterId], createdAt: now, updatedAt: now,
     }))
   return {
@@ -169,7 +157,7 @@ function applyCandidatesToAsset(
     if (seen.has(dedupeKey)) continue
     seen.add(dedupeKey)
     if (!existing) {
-      variants.push({ id: uuidv4(), name, description: state.description, anchor: state.anchor, firstAppearanceChapterId: chapterId, chapterRange: { startChapterId: chapterId }, tags: state.tags, imagePrompt: state.imagePrompt, evidence: normalizeStateEvidence(state.evidence, chapterId), referenceImageIds: [], sourceChapterIds: [chapterId], createdAt: now, updatedAt: now })
+      variants.push({ id: uuidv4(), name, description: state.description, anchor: state.anchor, firstAppearanceChapterId: chapterId, chapterRange: { startChapterId: chapterId }, tags: state.tags, imagePrompt: state.imagePrompt, referenceImageIds: [], sourceChapterIds: [chapterId], createdAt: now, updatedAt: now })
       continue
     }
     // 候选带「绘画提示词」时覆盖当前选中条（读写口径对齐）——只写 imagePrompt 会被已有候选条遮蔽成假写入；
@@ -182,8 +170,6 @@ function applyCandidatesToAsset(
       anchor: state.anchor || existing.anchor,
       ...promptPatch,
       tags: state.tags?.length ? state.tags : existing.tags,
-      // 出处按章替换（本次提取以本章结果为准），别章的照旧保留
-      evidence: applyChapterEvidence(existing.evidence, normalizeStateEvidence(state.evidence, chapterId), chapterId),
       sourceChapterIds: uniqueStrings([...existing.sourceChapterIds, chapterId]),
       updatedAt: now,
     })
@@ -332,37 +318,21 @@ export function pruneOrphanEntries(assets: LongProjectAsset[], scan: OrphanScanR
  * 时，逐条覆盖会让后一条把前一条的状态整表冲掉（丢状态），或对同一状态重复生成条目（重复状态）。
  * 归组后同资产的所有候选状态合并重建，同目标/同名的状态只保留第一条。
  *
- * `scriptText`（本章剧本正文）用于**校验状态出处**：模型数错的行号按原句纠正、原句在剧本里
- * 找不到的条目作废（宁可没绑定，也不要绑错人）。不传时原样落库，由对位阶段再做一次文本判定。
+ * 不再接收剧本正文：状态级的「出处」（分镜号 + 原句）已随绑定层一起下线，
+ * 确认阶段只做资产与章节引用的账目，**不碰分镜绑定**（绑定由画面描述产出）。
  */
 export function buildExtractionConfirmResult(
   run: LongProjectAssetExtractionRun,
   chapterId: string,
   currentAssets: LongProjectAsset[],
   currentChapterAssets: LongProjectChapterAsset[],
-  scriptText?: string,
 ): ExtractionConfirmResult {
-  const scriptLines: ScriptLine[] = scriptLinesOf(scriptText)
-  // 出处先校验再进重建：下游（状态落库 / 章节引用）拿到的就是「行号可信、原句可查」的干净数据。
-  const preparedRun: LongProjectAssetExtractionRun = scriptLines.length && run.candidates.some((candidate) => candidate.states?.some((state) => state.evidence?.length))
-    ? {
-        ...run,
-        candidates: run.candidates.map((candidate) => (candidate.states?.length
-          ? {
-              ...candidate,
-              states: candidate.states.map((state) => (state.evidence?.length
-                ? { ...state, evidence: resolveEvidenceRefs(state.evidence, scriptLines, chapterId).refs }
-                : state)),
-            }
-          : candidate)),
-      }
-    : run
   const currentChapterEntries = currentChapterAssets.filter((entry) => entry.chapterId === chapterId)
   const currentChapterAssetIds = new Set(currentChapterEntries.map((entry) => entry.assetId))
   const referencedByOtherChapters = new Set(currentChapterAssets
     .filter((entry) => entry.chapterId !== chapterId)
     .map((entry) => entry.assetId))
-  const suggestedAssetIds = new Set(preparedRun.candidates.map((candidate) => candidate.suggestedAssetId).filter(Boolean) as string[])
+  const suggestedAssetIds = new Set(run.candidates.map((candidate) => candidate.suggestedAssetId).filter(Boolean) as string[])
   const nextAssets = currentAssets
     .filter((asset) => asset.scope !== 'chapter' || !currentChapterAssetIds.has(asset.id) || referencedByOtherChapters.has(asset.id) || suggestedAssetIds.has(asset.id))
     .map((asset) => ({ ...asset, variants: [...asset.variants] }))
@@ -370,7 +340,7 @@ export function buildExtractionConfirmResult(
   // 这次重建只重做本次提取来源的引用，否则用户关联好的跨章节引用会在下次提取后凭空消失。
   const nextChapterAssets = currentChapterAssets.filter((entry) => entry.chapterId !== chapterId || entry.origin === 'manual')
 
-  const active = preparedRun.candidates.filter((candidate) => candidate.decision !== 'ignore' && candidate.decision !== 'pending')
+  const active = run.candidates.filter((candidate) => candidate.decision !== 'ignore' && candidate.decision !== 'pending')
 
   // 1) 先把每个候选落到具体资产：① 解析期命中已有资产；② 本次提取里同类型同名的候选（模型重复列出同一资产时不该造两条）；
   //    ③ 都命中不了才新建。新增的资产立刻登记，供后续同名候选复用。
@@ -420,12 +390,8 @@ export function buildExtractionConfirmResult(
       nextChapterAssets.push({
         id: uuidv4(), chapterId, assetId: updated.id, variantId: variant?.id,
         appearance: candidate.suggestedAssetId ? 'reused' : 'introduced',
-        // 本章依据优先用**该状态自己的出处**（分镜绑定用的就是它）；状态没给出处时才退回候选级原文依据，
-        // 否则同一资产的每个状态会共用同一批句子，审核页看不出「这个状态是怎么来的」。
-        // 「只有号段」的出处（没有原句）用区间文案展示，不能落一串空字符串。
-        evidence: state?.evidence?.length
-          ? state.evidence.map(formatEvidenceRefLabel).filter(Boolean)
-          : candidate.evidence,
+        // 本章依据 = 候选级原文依据（资产为什么存在）；状态级「出处」已下线。
+        evidence: candidate.evidence,
         sourceExtractionRunId: run.id, createdAt: Date.now(), updatedAt: Date.now(),
       })
     }
@@ -434,96 +400,8 @@ export function buildExtractionConfirmResult(
 }
 
 /**
- * 解除「本次出处明确覆盖」的静音身份（只在**重新确认本章资产**时跑）。
- *
- * 为什么需要这一步：手动移除会写进 `panel.mutedBindingKeys`，自动层出口统一把它滤掉
- * （否则「删了下次改剧本又回来」）。但重新确认资产是**整章重建**的强操作 —— 出处按本次结果重写，
- * 若继续按旧静音表过滤，就会出现「重新确认了，分镜 1 还是不绑」的僵局：
- * 用户手改出处 `分镜 1、2｜…` 重新确认，静音表里那条 `资产::状态` 还在，binding 永远加不回来。
- *
- * 解除范围 = **本次出处声明覆盖到的这一镜**（区间内，或无原句的单点声明）：
- * - 声明是显式的，重新确认等于用户再次确认了这份清单，这次确认会把它绑上；
- * - 名字扫描、状态延续这些**推断**出来的身份一概不动 —— 推断不是声明，
- *   用户删掉的不能因为一次重新确认就复活（否则「删了又回来」）；
- * - 本次出处没提到的身份继续静音，原承诺不受影响。
- */
-export function releaseMutedBindingsByEvidence(
-  panels: LongProjectStoryboardPanel[],
-  assets: LongProjectAsset[],
-  chapterId: string,
-): LongProjectStoryboardPanel[] {
-  if (!panels.some((panel) => panel.mutedBindingKeys?.length)) return panels
-  const roster = buildEvidenceRoster(assets, chapterId)
-  if (!roster.length) return panels
-  /** 键与 `bindingIdentityKey` 同口径（都有 assetId 时就是 `assetId::variantId`）。 */
-  const keyOf = (assetId: string, variantId: string) => `${assetId}::${variantId}`
-  return panels.map((panel) => {
-    const muted = panel.mutedBindingKeys
-    if (!muted?.length) return panel
-    const line = typeof panel.scriptLine === 'number' ? panel.scriptLine + 1 : panel.order
-    const declared = new Set<string>()
-    for (const asset of roster) {
-      for (const variant of asset.variants) {
-        // 「本镜被本次出处明确声明」= 落在区间内，或落在无原句的单点声明上。
-        // 与 `buildAppearanceSpans` 的落绑定口径保持一致：只要这次确认会把它绑上，
-        // 旧静音就该解除，否则又变成「重新确认了还是不绑」。
-        const inRange = variant.ranges.some((range) => line >= range.start && line <= range.end)
-        if (inRange || variant.declaredLines.has(line)) {
-          declared.add(keyOf(asset.assetId, variant.variantId))
-        }
-      }
-    }
-    if (!declared.size) return panel
-    const next = muted.filter((key) => !declared.has(key))
-    if (next.length === muted.length) return panel
-    return { ...panel, mutedBindingKeys: next.length ? next : undefined }
-  })
-}
-
-/**
- * 重置本章分镜的「AI 判定」层（只在**重新确认本章资产**时跑）。
- *
- * 为什么必须重置：判定的结论（`matchSource: 'model'`）优先级高于出处 —— 它的定位是
- * 「自动对位不准时让模型重判一次」，重判理应胜过默认对位。但重新确认资产是**整章重建**：
- * 出处按本次结果重写，旧判定赖以成立的前提（旧视觉状态、旧出处）已经不存在。
- * 继续保留就会出现「出处明明写 1-3 是高中，分镜 3 绑的却是成年通勤装」——
- * 真实案例：沈简·高中 `1-3 / 15-25` 落库完全正确，分镜 1、3 仍被旧判定压成成年。
- *
- * 保留 `manual`：用户亲手点的锚点连判定都要让位，重建资产更不该动它。
- * 其余层（evidence / span / auto-text）由 `syncPanelsAutoBindings` 按新出处全量重算。
- */
-export function resetModelBindings(panels: LongProjectStoryboardPanel[]): LongProjectStoryboardPanel[] {
-  let changed = false
-  const next = panels.map((panel) => {
-    const bindings = panel.assetBindings ?? []
-    if (!bindings.some((binding) => binding.matchSource === 'model')) return panel
-    changed = true
-    return { ...panel, assetBindings: bindings.filter((binding) => binding.matchSource !== 'model') }
-  })
-  return changed ? next : panels
-}
-
-/**
- * 资产确认后按文本自动回填分镜绑定：
- * 逐格重扫画面、人物、动作、表情与备注，出现资产名且未绑定 → 自动添加
- * （明确状态名优先，其次延续上一格/镜视觉状态，否则章节范围默认）；
- * auto-text 绑定且名称消失 → 自动移除；其余来源绑定不动。
- */
-export function backfillPanelAutoBindings(
-  panels: LongProjectStoryboardPanel[],
-  assets: LongProjectAsset[],
-  chapterId: string,
-  chapterOrders: Record<string, number>,
-): LongProjectStoryboardPanel[] {
-  return syncPanelsAutoBindings(panels, buildAssetNameIndex(assets), (asset) => defaultVariant(asset, chapterId, chapterOrders), {
-    // 确认完立刻按刚落库的出处回填一遍：用户不用再点任何「绑定」按钮，绑定在确认那一刻就到位了
-    evidenceRoster: buildEvidenceRoster(assets, chapterId),
-  })
-}
-
-/**
  * 修复分镜上指向已被删除视觉状态的悬空绑定（覆盖模式专用兜底）：
- * auto-text 绑定会被 backfillPanelAutoBindings 重算，但 model / manual / chapter-range 来源的绑定
+ * 名字扫描来源的绑定会随描述重算，但 `model` / `manual` 来源的绑定
  * 只做增删不改内容，覆盖删掉视觉状态后其 visualVersionId 会悬空 → 回落到章节范围默认状态；
  * 顺带同步资产改名后的 assetName。**资产已被整条删除的绑定直接移除**（留下就是幽灵资产）；
  * 没有 assetId 的绑定（文本写了名字但没匹配到资产）保持原样，交给待核对区换绑。

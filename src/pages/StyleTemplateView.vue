@@ -149,6 +149,7 @@
 defineOptions({ name: 'StyleTemplateView' });
 import { ref, reactive } from 'vue';
 import { useStyleTemplateStore } from '../stores/styleTemplate';
+import { askConfirm } from '../hooks/useConfirm';
 import type { StyleTemplate } from '../types';
 
 const styleTemplateStore = useStyleTemplateStore();
@@ -206,8 +207,8 @@ function handleSave() {
   resetForm();
 }
 
-function handleDelete(tpl: StyleTemplate) {
-  if (confirm(`确定删除「${tpl.name}」吗？`)) {
+async function handleDelete(tpl: StyleTemplate) {
+  if (await askConfirm({ title: '删除样式模板', message: `确定删除「${tpl.name}」吗？`, tone: 'danger' })) {
     styleTemplateStore.removeCustomTemplate(tpl.id);
   }
 }

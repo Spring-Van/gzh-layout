@@ -42,35 +42,6 @@ export function readScriptLines(content: string): ScriptLine[] {
   return parseParagraphs(content).paragraphs.map((paragraph, index) => ({ index, text: paragraph.text }))
 }
 
-/**
- * 提示词里的行号分隔符：剧本渲染成 `12｜正文`。
- *
- * 为什么要把行号印进正文（2026-11-26）：只给一句「第 N 个非空行 = 分镜 N」的说明头，
- * 模型会**按情节段落估**位置而不是真的数行 —— 真实数据里 50 行剧本，高中段实际 14~25
- * 被写成 18~31、办公室实际 37~41 写成 42~46，整体漂 4~6 行。出处一错，
- * 绑定的资产就跟分镜完全对不上。印上行号后模型只需引用看得见的数字。
- *
- * 用全角竖线而不是 `[12] / #12 / 12.`：中文正文里几乎不出现全角竖线，
- * 而模板里「键=值｜键=值」已把「竖线前是标签」的读法教给模型，正好同构。
- */
-export const SCRIPT_LINE_SEPARATOR = '｜'
-
-/** 一行剧本 → 提示词里的带号形态（行号从 1 起，与 `panel.scriptLine` 同口径）。 */
-export function formatScriptLineWithNumber(line: ScriptLine): string {
-  return `${line.index + 1}${SCRIPT_LINE_SEPARATOR}${line.text.trim()}`
-}
-
-/**
- * 剥掉原句开头被模型顺手抄进来的行号（`12｜把外套甩在椅背上` → `把外套甩在椅背上`）。
- *
- * 行号是给模型看的坐标，不属于原文。不剥就会出现「出处里每条原句都少一个字」的假象：
- * 归一化后仍带 `12｜`，全章任何一行都匹配不上 → 出处整条作废 → 绑定全空。
- * 也兼容 `分镜 12｜`、`第12行｜`、半角 `|` 这几种写法。
- */
-export function stripScriptLineNumberPrefix(text: string): string {
-  return String(text ?? '').replace(/^\s*(?:分镜|第)?\s*\d+\s*(?:行)?\s*[｜|]\s*/, '')
-}
-
 export interface StoryboardSyncResult {
   /** 同步后的分镜（order 已重排为 1..N） */
   panels: LongProjectStoryboardPanel[]

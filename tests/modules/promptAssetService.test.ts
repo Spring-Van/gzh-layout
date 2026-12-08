@@ -191,7 +191,7 @@ describe('promptAssetService · 逐格自动绑定', () => {
 
   it('手动移除过的「资产::状态」不会被自动绑定重新加回来', () => {
     const panel = {
-      id: 'p1', order: 1, content: '林小雨走进训练场',
+      id: 'p1', order: 1, content: '林小雨走进训练场', imagePrompt: '画面内容：林小雨走进训练场',
       assetBindings: [],
       // 本镜资产弹层里移除过「林小雨 · 便装」
       mutedBindingKeys: ['a1::v1'],
@@ -202,12 +202,31 @@ describe('promptAssetService · 逐格自动绑定', () => {
 
   it('静音只作用于被移除的那一个状态，同资产其它状态照常自动绑定', () => {
     const panel = {
-      id: 'p1', order: 1, content: '林小雨换上战斗服',
+      id: 'p1', order: 1, content: '林小雨换上战斗服', imagePrompt: '画面内容：林小雨换上战斗服',
       assetBindings: [],
       mutedBindingKeys: ['a1::v1'],
     } as unknown as LongProjectStoryboardPanel
     const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
     expect(synced.assetBindings.map((item) => [item.assetId, item.visualVersionId]))
       .toEqual([['a1', 'v2']])
+  })
+
+  it('没有画面描述就不绑定：剧本原文里「提到」的名字不等于画面出场', () => {
+    const panel = {
+      id: 'p1', order: 1, content: '林小雨站在训练场中央',
+      assetBindings: [],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
+    expect(synced.assetBindings).toEqual([])
+  })
+
+  it('model（画面描述产出的出场资产）不被名字清理误删：描述只用代词时绑定仍在', () => {
+    const panel = {
+      id: 'p1', order: 1, content: '她把外套甩在椅背上',
+      imagePrompt: '画面内容：她站在门口，衣角被风吹起。',
+      assetBindings: [{ assetId: 'a1', assetName: '林小雨', visualVersionId: 'v1', visualVersionName: '便装', matchSource: 'model' }],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
+    expect(synced.assetBindings.map((item) => [item.assetId, item.matchSource])).toEqual([['a1', 'model']])
   })
 })

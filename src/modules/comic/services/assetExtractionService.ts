@@ -1,6 +1,6 @@
 import { llmService } from './llmService'
 import { defaultTemplateContent, renderPromptTemplate } from './promptTemplateRegistry'
-import { formatScriptLineWithNumber, readScriptLines, SCRIPT_LINE_SEPARATOR } from './storyboardSync'
+import { readScriptLines } from './storyboardSync'
 import { parseAssetExtractionJson } from './assetExtractionJsonParser'
 import type {
   LongProjectAsset,
@@ -32,10 +32,9 @@ function matchExistingAsset(candidate: Pick<LongProjectAssetExtractionCandidate,
 // 这里重新导出保持既有调用点与测试不变；getCandidateStates 本模块确认落库路径也要用。
 import { getCandidateStates } from './assetCandidateContent'
 export {
-  parseEvidenceValue, serializeEvidenceValue, parseCandidateContent, serializeCandidateContent, getCandidateStates,
+  parseCandidateContent, serializeCandidateContent, getCandidateStates,
   type ParsedCandidateFields,
 } from './assetCandidateContent'
-export { looksLikeLineSpecsOnly, parseEvidenceLineSpecs } from '@comic/utils/evidenceSpec'
 
 
 /** 去掉常见分隔符的紧凑状态名，用于宽松匹配（如「阶段·外观」→「阶段外观」）。 */
@@ -99,29 +98,16 @@ export interface AssetExtractionContext {
 }
 
 /**
- * 剧本行数说明头的标记：`buildScriptSourceText` 写入，测试与调用方据此判断当前底稿口径。
- * 行号必须与绑定层同一口径（`readScriptLines`：逐行切、空行不计、从 1 数起），
- * 否则模型写「分镜 N」、程序按第 N 行去对位，会整体错开。
- */
-const SCRIPT_LINE_HEADER_PREFIX = '（本章剧本共 '
-
-/**
- * 组装资产提取的内容输入：**带行号的漫画剧本 + 口径说明头**（2026-11-26 起不再吃原文/原文分析）。
+ * 组装资产提取的内容输入：**漫画剧本原文 + 一句口径说明**（2026-12-08 起不再印行号）。
  *
- * 只写说明头不够 —— 实测模型会按情节段落**估**位置（真实数据里 50 行剧本，
- * 高中段实际 14~25 被写成 18~31、办公室实际 37~41 被写成 42~46，整体漂 4~6 行），
- * 于是出处错、绑定的资产跟分镜全对不上。所以这里把行号**直接印在每一行开头**：
- * 模型只需要引用看得见的数字，不需要（也不允许）自己数行。
- *
- * 行号口径与绑定层完全一致（`readScriptLines`：逐行切、空行不计、从 1 数起），
- * 否则模型写「分镜 N」、程序按第 N 行对位，还是会整体错开。
+ * 行号只为「状态出处」服务，而出处对位已经下线：资产提取不再需要引用「第几镜」，
+ * 因此说明头只保留「一行 = 一个分镜页」这个结构事实（它决定了场景/状态的叙事粒度）。
  */
 export function buildScriptSourceText(script: string): string {
   const lines = readScriptLines(script)
   if (!lines.length) return ''
-  const numbered = lines.map(formatScriptLineWithNumber).join('\n')
-  const header = `${SCRIPT_LINE_HEADER_PREFIX}${lines.length} 个分镜：剧本一行就是一个分镜页，从上往下第 1 个非空行 = 分镜 1，第 ${lines.length} 个非空行 = 分镜 ${lines.length}。**每行开头的数字就是这一行的分镜号**（下面每一行都写成「行号${SCRIPT_LINE_SEPARATOR}正文」）；写「出处」时**直接引用行首那个数字**，不要自己数、不要按情节推算，号必须是 1~${lines.length} 之间的整数；抄原句时抄「${SCRIPT_LINE_SEPARATOR}」后面的正文，**不要带行首数字和这个竖线**。）`
-  return `${header}\n\n${numbered}`
+  const header = `（本章剧本共 ${lines.length} 行：剧本一行就是一个分镜页，从上往下第 1 个非空行 = 分镜 1，第 ${lines.length} 个非空行 = 分镜 ${lines.length}。）`
+  return `${header}\n\n${lines.map((line) => line.text.trim()).join('\n')}`
 }
 
 /** 一格「人物」字段 → 角色名数组（支持 、／，／, 分隔）。 */
@@ -138,11 +124,11 @@ export function panelCastNames(panel: LongProjectStoryboardPanel): string[] {
 }
 
 /**
- * 组装"资产提取"提示词：**漫画剧本（带行号说明头）+ 已有资产**（2026-11-26 起）。
+ * 组装"资产提取"提示词：**漫画剧本 + 已有资产**。
  *
  * 章节原文与原文分析不再是提取输入：新管线的资产提取发生在剧本之后，
  * 剧本已经承担了「出场范围 + 视觉事实」两件事；同时带三份文本会让模型在
- * 「原文有、剧本删了」的对象上反复纠结，也让出处行号失去唯一口径。
+ * 「原文有、剧本删了」的对象上反复纠结。
  *
  * 变量：{{漫画剧本}} / {{已有资产}}（模板没写的变量不会进入提示词）。
  */

@@ -58,8 +58,8 @@ describe('画面描述写入后的自动绑定同步', () => {
     });
   });
 
-  it('描述里新增的场景同样会被绑上（新增一页里有新场景）', () => {
-    const before = panel({ content: '测验广场上人潮涌动，石碑高耸。' });
+  it('描述里新增的场景同样会被绑上（新场景只写在描述里）', () => {
+    const before = panel({ imagePrompt: '画面内容：测验广场上人潮涌动，石碑高耸。' });
     const [after] = syncPanelsAutoBindings([before], index, firstVariant);
     expect(after.assetBindings.map((binding) => binding.assetId)).toEqual(['a2']);
   });
@@ -104,7 +104,7 @@ describe('画面描述写入后的自动绑定同步', () => {
 
   it('auto-text 绑定在名称消失时仍会被移除（自动绑定跟随文本存在性）', () => {
     const before = panel({
-      content: '测验广场上空无一人。',
+      imagePrompt: '画面内容：测验广场上空无一人。',
       assetBindings: [{
         assetId: 'a1', assetName: '林小雨',
         visualVersionId: 'v1', visualVersionName: '便装',

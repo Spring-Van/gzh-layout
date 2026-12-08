@@ -210,6 +210,7 @@
 import { ref, computed, watch } from "vue";
 import { useCoverTemplateStore } from "../../stores/coverTemplate";
 import CoverTemplateEditor from "../common/CoverTemplateEditor.vue";
+import { askConfirm } from "../../hooks/useConfirm";
 import type { CoverTemplate } from "../../types";
 
 interface Props {
@@ -305,7 +306,7 @@ function handleNewTemplate() {
 }
 
 async function deleteTemplate(templateId: string) {
-  if (confirm("确定要删除这个模板吗？")) {
+  if (await askConfirm({ title: "删除封面模板", message: "确定要删除这个模板吗？", tone: "danger" })) {
     await coverTemplateStore.deleteCoverTemplate(templateId);
     if (selectedTemplateId.value === templateId) {
       selectedTemplateId.value = null;

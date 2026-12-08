@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseStoryboardResponse, parsePanelBlock, parsePageLevelBlock, serializePanelBlock, summarizeCells, cellCountLabel, resolvePanelCellLabel } from '../../src/modules/comic/services/storyboardService';
-import { parseAssetExtractionResponse, countCandidatesAppearances, buildAssetExtractionPrompt } from '../../src/modules/comic/services/assetExtractionService';
+import { parseAssetExtractionResponse, parseCandidateContent, countCandidatesAppearances, buildAssetExtractionPrompt } from '../../src/modules/comic/services/assetExtractionService';
 import { sanitizeExternalAiResult } from '../../src/modules/comic/services/manualImportService';
 
 describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
@@ -280,9 +280,9 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
         名称: '角色C', 别名: ['别称'], 重要性: '主要', 原文依据: ['主角登场'],
         性别年龄: '女·30±3', 身高体型: '178cm·瘦高', 脸型: '长方脸', 眉眼: '剑眉·细长眼',
         鼻唇: '直鼻·薄唇', 皮肤头发: '黑短发', 标志: '左眉尾断疤', 面部张力: '克制',
-        视觉状态: [{ 状态名: '阶段一', 状态标签: ['便装'], 服装: { 廓形: 'H直筒', 腰线: '高' }, 剧情锚点: '全章默认', 出处: [{ 分镜: [1, 2], 原句: '主角登场' }] }],
+        视觉状态: [{ 状态名: '阶段一', 状态标签: ['便装'], 服装: { 廓形: 'H直筒', 腰线: '高' }, 剧情锚点: '全章默认' }],
       }],
-      场景: [{ 名称: '示例地点', 重要性: '次要', 原文依据: ['主角的家'], 时代地域: '现代', 空间类型: '住宅', 尺度: '两室一厅', 结构原点: '客厅', 材质: '木地板', 固定物件: '沙发（南侧）', 光线: '暖光', 痕迹: '无', 视觉状态: [{ 状态名: '全章默认', 视觉描述: '同资产字段', 剧情锚点: '全章默认', 出处: [{ 分镜: [1], 原句: '主角的家' }] }] }],
+      场景: [{ 名称: '示例地点', 重要性: '次要', 原文依据: ['主角的家'], 时代地域: '现代', 空间类型: '住宅', 尺度: '两室一厅', 结构原点: '客厅', 材质: '木地板', 固定物件: '沙发（南侧）', 光线: '暖光', 痕迹: '无', 视觉状态: [{ 状态名: '全章默认', 视觉描述: '同资产字段', 剧情锚点: '全章默认' }] }],
       道具: [],
     });
     const candidates = parseAssetExtractionResponse(content, []);
@@ -294,14 +294,27 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
     expect(candidates[0].states?.[0]?.name).toBe('阶段一');
     // 服装对象被拍平成「键=值｜…」视觉描述（与既有数据形态一致）
     expect(candidates[0].states?.[0]?.description).toContain('廓形=H直筒');
-    // 出处结构化 → evidence 引用（同一段出处拆成每镜一条，各带同一句原句用于定位）
-    expect(candidates[0].states?.[0]?.evidence).toEqual([
-      { scriptLine: 1, text: '主角登场' },
-      { scriptLine: 2, text: '主角登场' },
-    ]);
+    // 出处已下线：状态上不再有 evidence 字段（旧数据里的 出处 键被忽略）
+    expect(candidates[0].states?.[0]).not.toHaveProperty('evidence');
     expect(candidates[1].type).toBe('scene');
     // content 由结构化字段重新生成 Markdown（审核页编辑器照旧消费）
     expect(candidates[0].content).toContain('### 视觉状态：阶段一');
+  });
+
+  it('资产：Markdown 里的旧「出处」行被丢弃，不混进自定义字段', () => {
+    const parsed = parseCandidateContent([
+      '- 重要性：主要',
+      '- 原文依据：她把外套甩在椅背上',
+      '### 视觉状态：便装',
+      '- 视觉描述：米色风衣',
+      '- 剧情锚点：全章默认',
+      '- 出处：分镜 3-5｜她把外套甩在椅背上',
+    ].join('\n'));
+    expect(parsed.states[0].anchor).toBe('全章默认');
+    expect(parsed.states[0]).not.toHaveProperty('evidence');
+    expect(parsed.attributes['出处']).toBeUndefined();
+    // 资产级「原文依据」保留（它是资产为什么存在的依据，不是分镜出处）
+    expect(parsed.evidence).toEqual(['她把外套甩在椅背上']);
   });
 
   it('资产：非 JSON 返回直接报错（不再做 Markdown 协议回退）', () => {
@@ -340,12 +353,14 @@ describe('手动导入：解析函数复用（外部 AI 代跑）', () => {
   it('资产：提取输入只有剧本，正文带「一行 = 一个分镜」说明头且只出现一次', () => {
     const script = '## 场景 S01\n- 剧情 1：角色C推门而入。';
     const prompt = buildAssetExtractionPrompt('', script);
-    expect(prompt).toContain('本章剧本共 2 个分镜');
+    expect(prompt).toContain('本章剧本共 2 行');
     // 剧本正文只出现一次（不会被「底稿 + 剧本段」渲染两遍）
     expect(prompt.split('角色C推门而入').length - 1).toBe(1);
     // 2026-11-26 起提取不再吃章节原文 / 原文分析
     expect(prompt).not.toContain('【章节原文】');
     expect(prompt).not.toContain('【原文分析】');
+    // 2026-12-08 起不再印行号前缀（出处对位下线）
+    expect(prompt).not.toContain('2｜- 剧情 1');
   });
 
   it('资产：无有效 JSON 结构时抛错（导入弹窗据此红字提示格式不符）', () => {
