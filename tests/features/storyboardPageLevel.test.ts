@@ -141,7 +141,7 @@ describe('页级分镜协议：交给画面描述层的信息', () => {
     // 分镜不再给建议格数：只剩「由你按本页信息量决定」这一句
     expect(text).toContain('建议格数：未指定');
     expect(text).not.toContain('建议格数：2 格');
-    expect(text).toContain('画面：灵堂内');
+    expect(text).toContain('本镜原文（动作与叙述）：灵堂内');
     expect(text).toContain('出场资产：苏梨（黑白吊唁装）、霍谢山（清贵结婚遗像）');
     // 图号由生图前现算，绝不能写进画面描述提示词
     expect(text).not.toContain('图1');
@@ -164,9 +164,10 @@ describe('页级分镜协议：交给画面描述层的信息', () => {
     expect(text.split('撕下了那张衣冠楚楚的外皮').length).toBe(2);
   });
 
-  it('没有文字时明确写「无」，不让模型凭空造台词', () => {
+  it('没有标注文字时给出旁白来源提示，不让模型把叙述当画面画掉', () => {
     const [silent] = parseStoryboardResponse('## 分镜 4 · 空镜\n画面：雨落在空荡的站台上。', [], 'c1', {});
     const silentText = buildPanelInfoText(silent);
-    expect(silentText).toContain('【本页文字】\n无（本页没有任何台词与旁白');
+    expect(silentText).toContain('【本页文字】\n无标注台词与显式旁白');
+    expect(silentText).toContain('按旁白规则提取（这是原文内容，不是凭空添加）');
   });
 });

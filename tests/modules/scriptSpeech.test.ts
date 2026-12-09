@@ -46,6 +46,22 @@ describe('extractScriptSpeech · 从剧本行提取台词（不改原文符号�
     expect(items[1]!.text).toBe('你来了。');
   });
 
+  it('旁白紧跟在动作句之后（句号分隔）也能识别', () => {
+    // 2026-12-09：剧本行改成「动作句。旁白：叙述」的写法，旁白前不是空白而是句号
+    const line = '林晚独自走在空荡的街道上。旁白：夜色渐深，街道上早已空无一人。';
+    const items = extractScriptSpeech(line);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: '旁白' });
+    expect(items[0]!.text).toContain('夜色渐深');
+  });
+
+  it('旁白紧跟在台词收尾引号之后也能识别', () => {
+    const line = '她攥紧信。「又是这种天气。」旁白：夜色渐深，街道上早已空无一人。';
+    const items = extractScriptSpeech(line);
+    expect(items.map((item) => item.kind)).toEqual(['对白', '旁白']);
+    expect(items[1]!.text).toContain('夜色渐深');
+  });
+
   it('纯叙述（无引号）不产生台词——动作与环境描写不该变成旁白框', () => {
     expect(extractScriptSpeech('她推开门，看见满屋子的血。')).toEqual([]);
     expect(extractScriptSpeech('   ')).toEqual([]);

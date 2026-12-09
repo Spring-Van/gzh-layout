@@ -57,9 +57,9 @@ describe('画面描述提示词 · 代码不追加协议', () => {
             });
 
       // 模板自带的十四节在
-      expect(out, type).toContain('十四、最终输出格式（唯一有效输出协议）');
+      expect(out, type).toContain('十四、输出格式（唯一有效协议）');
       // 只有一套协议：没有第二份「输出格式」标题
-      expect(out.match(/最终输出格式/g), type).toHaveLength(1);
+      expect(out.match(/输出格式（唯一有效协议）/g), type).toHaveLength(1);
       expect(out, type).not.toContain('【输出格式（程序解析');
       // 也不该出现「本协议优先于上文」这种互相否定的说法
       expect(out, type).not.toContain('本协议优先于上文');

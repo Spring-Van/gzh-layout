@@ -261,6 +261,6 @@ describe('builder 关键行为（切换渲染引擎后）', () => {
     expect(pageLevel).toContain('剧情目的：确认身份。');
     expect(pageLevel).toContain('页面结尾：停在牙齿打颤上。');
     // 结构化字段不能同时出现在说明书里（否则同一句会被模型写两遍）
-    expect(pageLevel.split('画面：灵堂内两人对峙').length).toBe(2);
+    expect(pageLevel.split('本镜原文（动作与叙述）：灵堂内两人对峙').length).toBe(2);
   });
 });
