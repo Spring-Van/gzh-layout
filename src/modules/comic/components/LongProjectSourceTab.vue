@@ -73,7 +73,7 @@
         <div v-else class="flex h-full flex-col items-center justify-center text-center">
           <ScanText :size="26" class="text-text-muted" />
           <h3 class="mt-3 text-sm font-medium text-text-primary">尚未生成分析</h3>
-          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">录入原文后，在顶部页签行右侧选择模型与提示词模板执行「分析原文」，把本章拆成一份剧情报告：章节概述、事件与时间线、剧情重点，作为后续剧本与分镜的依据。人物、场景、道具不在这里列清单——那些由资产提取环节直接从原文里识别。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
+          <p class="mt-2 max-w-sm text-xs leading-5 text-text-secondary">录入原文后，在顶部页签行右侧选择模型与提示词模板执行「分析原文」，得到一份**切分规划报告**：章节概述、切分地图（剧情块与起止句）、时空与视角、人物与称谓、对话段清单、情绪与转折点、不可删信息、原文疑点——只作为后续剧本「怎么切」的参考，不提供改编方案。人物、场景、道具不在这里列清单，那些由资产提取环节直接从原文里识别。也可在执行栏「发送前确认」弹窗内复制提示词到外部 AI，再把结果导入进来。</p>
         </div>
       </div>
     </section>

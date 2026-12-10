@@ -64,11 +64,6 @@
             class="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-1 text-[11px] text-amber-300"
             title="资产提取以漫画剧本为唯一输入（一行 = 一个分镜）；请先在「剧本」页签生成或编写剧本"
           >缺剧本</span>
-          <span
-            v-else-if="staleExtractTemplate"
-            class="shrink-0 rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-1 text-[11px] text-amber-300"
-            title="当前提取模板还是旧版：输出协议已改为 JSON（旧的 Markdown 协议不再支持，输入也只剩漫画剧本）。请到「设置 → 提示词模板 → 长篇章节资产提取」点「填入推荐模板」。"
-          >模板待更新</span>
 
           <!-- 确认本章资产：唯一行为（本次结果为准），跨章影响在确认弹窗里列明细；已确认过的可重复执行 -->
           <!-- 顶部「尚未确认」提示条已去掉：待确认状态用琥珀实心（confirm-pending-button）表达，已确认过则退回次要描边 -->
@@ -341,22 +336,6 @@ const extractBusy = computed(() => latestExtractRun.value?.status === 'running')
 const extractionScriptText = computed(() => buildScriptSourceText(scriptDoc.value?.content ?? ''))
 /** 无剧本：提取无处可提（剧本是唯一内容输入），顶栏给出提示而不是静默禁用。 */
 const missingScriptHint = computed(() => !scriptDoc.value?.content?.trim())
-/**
- * 当前提取模板是否仍是旧版。
- *
- * 两种旧版都要点名让用户去填推荐模板（模板没有版本机制，否则表现为「改完反而更差」）：
- * 1. 还引用 {{章节原文}} / {{原文分析}} —— 提取输入 2026-11-26 起收敛为「只有漫画剧本」，
- *    这两个变量已从注册表移除，旧模板里会出现两个空段 + 一堆「必须读原文」的指令；
- * 2. 还是 Markdown 输出协议（2026-12-01 起改为 JSON）—— 旧模板会让模型输出 Markdown，
- *    新解析器直接报「模型未返回有效 JSON」。判据：推荐模板与格式段都含「只输出**一个 JSON 对象**」，
- *    旧模板没有这句话。
- */
-const staleExtractTemplate = computed(() => {
-  const template = extractTemplates.value.find((item) => item.id === extractTemplateId.value)
-  if (!template) return false
-  return /\{\{\s*(?:章节原文|原文分析)\s*\}\}/.test(template.content)
-    || !template.content.includes('JSON 对象')
-})
 const extractDisabled = computed(() => !extractionScriptText.value.trim() || !extractModelId.value || !extractTemplateId.value)
 const extractActionLabel = computed(() => chapterExtractRuns.value.length ? '重新提取' : '提取资产')
 

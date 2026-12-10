@@ -192,11 +192,9 @@
 
         <LongProjectScriptTab
           v-show="activeTab === 'script'"
-          :analysis-content="analysisDoc?.content ?? ''"
           :script-doc="scriptDoc"
           :source-changed="scriptSourceChanged"
           :script-only="selectedChapter?.startMode === 'script'"
-          :template-stale="staleScriptTemplate"
           :image-lines="scriptImageLines"
           @save-script="saveScript"
         />
@@ -437,19 +435,6 @@ const scriptImageLines = computed(() => {
 const analysisSourceChanged = computed(() => Boolean(analysisDoc.value && analysisDoc.value.status === "completed" && analysisDoc.value.sourceContent !== draftContent.value));
 const scriptSourceChanged = computed(() => Boolean(scriptDoc.value && scriptDoc.value.status === "completed" && scriptDoc.value.sourceContent !== draftContent.value));
 
-/**
- * 当前剧本模板是否还是「零改写」旧版。
- *
- * 2026-12-02 起剧本模板改成「先按原文分析的改编策略改写，再切分」。旧模板里写着
- * 「严禁修改原文中的任何措辞」「只能通过调整分段位置」，会把分析给出的【改编策略】整段压掉——
- * 表现为「分析扩了、改编却没发生」，而且不报错。模板没有版本机制，只能在界面上点名让用户
- * 去「填入推荐模板」。新模板的标志是含「改编边界」这一节。
- */
-const staleScriptTemplate = computed(() => {
-  const template = scriptTemplates.value.find((item) => item.id === selectedTemplateByKind.value.script);
-  if (!template) return false;
-  return !template.content.includes("改编边界");
-});
 const nodeDialogParentName = computed(() => nodeDialogParentId.value ? nodes.value.find((node) => node.id === nodeDialogParentId.value)?.name ?? "" : project.value?.name ?? "");
 const deleteDialogContent = computed(() => {
   if (!deletingNode.value) return "删除后无法恢复，是否确认删除？";
@@ -459,8 +444,8 @@ const deleteDialogContent = computed(() => {
 
 const workflowSteps = [
   { title: "添加章节", description: "录入小说原文", icon: FileText },
-  { title: "原文分析", description: "剧情梳理与改编策略", icon: ScanText },
-  { title: "漫画剧本", description: "按策略改编并分行", icon: ScrollText },
+  { title: "原文分析", description: "切分规划与边界", icon: ScanText },
+  { title: "漫画剧本", description: "按语义忠实切分原文", icon: ScrollText },
   { title: "分镜", description: "拆解每格画面", icon: ListTree },
   { title: "资产与生图", description: "固定视觉并绘制", icon: FileImage },
 ];
@@ -531,7 +516,7 @@ const buildAnalysisRunPrompt = (): string => {
   return buildAnalysisPrompt(template?.content ?? "", draftContent.value);
 };
 
-/** 组装漫画剧本的最终发送提示词（剧本模板 + 章节原文 + 原文分析）。 */
+/** 组装漫画剧本的最终发送提示词（剧本模板 + 章节原文；旧模板若插入了 {{原文分析}} 仍会注入）。 */
 const buildScriptRunPrompt = (): string => {
   const template = scriptTemplates.value.find((item) => item.id === selectedTemplateByKind.value.script);
   return buildScriptPrompt(template?.content ?? "", draftContent.value, analysisDoc.value?.content ?? "");

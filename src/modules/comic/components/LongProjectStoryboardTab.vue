@@ -374,7 +374,7 @@ import { comicDb } from '@/api/comic'
 import { useToast } from '@comic/composables/useToast'
 import ManualResultImportDialog from '@comic/components/common/ManualResultImportDialog.vue'
 import { imageGenerationService } from '@comic/services/imageGenerationService'
-import { RECOMMENDED_TEMPLATES } from '@comic/services/promptTemplateRegistry'
+import { usePromptDefaultsStore } from '../../../stores/promptDefaults'
 import { buildAssetMentions, reconcileAssetMentions } from '@comic/utils/assetMentions'
 import { annotatePromptRefs } from '@comic/utils/promptRefAnnotation'
 import {
@@ -1501,7 +1501,7 @@ function resolveChapterTemplate(templateId?: string): PromptTemplate | null {
  * 系统设置 → 提示词模板 里改；这样"模板"永远是用户自己的，而不是藏在代码里的内置文案。
  */
 async function createPanelPromptTemplate(type: 'panel-prompt' | 'panel-prompt-chapter'): Promise<PromptTemplate | null> {
-  const preset = RECOMMENDED_TEMPLATES[type]
+  const preset = usePromptDefaultsStore().effective(type)
   if (!preset) return null
   const now = Date.now()
   const all = await comicDb.getAllPromptTemplates()

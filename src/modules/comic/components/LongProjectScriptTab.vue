@@ -33,18 +33,6 @@
       </div>
     </div>
 
-    <!-- 分析缺失提示：剧本仍可生成，但仅基于原文（script 起笔模式无原文，不提示） -->
-    <div v-if="!scriptOnly && !analysisContent.trim()" class="mx-6 mb-1 flex shrink-0 items-center gap-2 rounded border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
-      <TriangleAlert :size="14" class="shrink-0" />
-      <span>本章尚未生成原文分析：没有改编策略可依据，剧本只会做忠实切分。</span>
-    </div>
-
-    <!-- 模板待更新提示：旧模板写死了「严禁改写」，会把分析给出的改编策略整段压掉（且不报错） -->
-    <div v-else-if="templateStale" class="mx-6 mb-1 flex shrink-0 items-center gap-2 rounded border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-xs text-amber-300">
-      <TriangleAlert :size="14" class="shrink-0" />
-      <span>当前剧本模板还是旧版（只切分、不允许改编）：原文分析的改编策略不会生效。请到「设置 → 提示词模板 → 长篇章节漫画剧本」点「填入推荐模板」。</span>
-    </div>
-
     <!-- 生成中 -->
     <div v-if="scriptDoc?.status === 'running'" class="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
       <div class="relative mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-lg border border-cyan-500/25 bg-cyan-500/10">
@@ -52,7 +40,7 @@
         <LoaderCircle :size="22" class="animate-spin text-cyan-400" />
       </div>
       <h3 class="text-sm font-medium text-text-primary">正在生成剧本</h3>
-      <p class="mt-2 text-xs text-text-secondary">正在结合原文与原文分析，按场景改编漫画剧本。</p>
+      <p class="mt-2 text-xs text-text-secondary">正在按语义切分原文（只切分，不改写、不改编）。</p>
       <div class="mt-4 flex items-center gap-1.5 text-xs text-text-muted"><span class="loading-dot" /><span class="loading-dot" /><span class="loading-dot" /><span class="ml-1">大模型生成中</span></div>
     </div>
 
@@ -143,7 +131,7 @@
  * （那边会把图并集迁移、把过期描述标 stale、给 8 秒撤销）。改文字仍然可以，图不动。
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { LoaderCircle, ScrollText, TriangleAlert } from 'lucide-vue-next'
+import { LoaderCircle, ScrollText } from 'lucide-vue-next'
 import ScriptParagraphCard from '@comic/components/long-script/ScriptParagraphCard.vue'
 import { resolveScriptLineLock } from '@comic/services/storyboardSync'
 import { SCRIPT_MAX_LINES, exceedsScriptLineLimit } from '@comic/utils/scriptLineWeight'
@@ -162,19 +150,12 @@ import {
 } from '@comic/utils/scriptParagraphs'
 
 const props = withDefaults(defineProps<{
-  /** 原文分析内容（可能为空，为空时黄条提示） */
-  analysisContent: string;
   /** 本章漫画剧本文档（可能不存在） */
   scriptDoc?: LongProjectChapterDoc;
   /** 剧本生成后原文是否已变更 */
   sourceChanged: boolean;
-  /** script 起笔模式：本章无原文，隐藏分析提示 */
+  /** script 起笔模式：本章无原文，空态文案与占位不同 */
   scriptOnly?: boolean;
-  /**
-   * 当前剧本模板是否还是「零改写」旧版（父级按模板内容判断）。
-   * 旧模板会把原文分析的改编策略压掉，必须点名让用户换成推荐模板。
-   */
-  templateStale?: boolean;
   /**
    * 已出图的行号（0 基）。
    *
@@ -184,7 +165,7 @@ const props = withDefaults(defineProps<{
    * 改文字不受限制（同步按行号兜底认回同一页，图不动）。
    */
   imageLines?: number[];
-}>(), { scriptOnly: false, templateStale: false, imageLines: () => [] });
+}>(), { scriptOnly: false, imageLines: () => [] });
 
 const emit = defineEmits<{
   (e: "save-script", content: string): void;

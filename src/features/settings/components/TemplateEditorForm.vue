@@ -60,6 +60,13 @@
         <span class="mb-1.5 flex shrink-0 items-center justify-between gap-3">
           <span>提示词内容</span>
           <span class="flex shrink-0 items-center gap-3">
+            <button
+              v-if="recommendedTemplate"
+              type="button"
+              class="text-text-muted transition-colors hover:text-cyan-400"
+              title="编辑该类型的默认提示词（只改「填入推荐模板」用的默认值，不影响已建好的模板）"
+              @click="defaultsDialogVisible = true"
+            >编辑默认</button>
             <button v-if="recommendedTemplate" type="button" class="text-cyan-400 hover:text-cyan-300" @click="applyRecommendedTemplate">填入推荐模板</button>
             <!-- 输入框本身可编辑，弹窗只用于「占满屏幕写长文」→ 收成图标按钮（与「编辑绘画提示词」弹窗一致） -->
             <button
@@ -145,6 +152,12 @@
 
     <TemplateParseGuideDialog :visible="guideVisible" :type="form.type" @close="guideVisible = false" />
 
+    <DefaultPromptEditorDialog
+      :visible="defaultsDialogVisible"
+      :type="form.type"
+      @close="defaultsDialogVisible = false"
+    />
+
     <!-- 提示词编辑弹窗：完整查看与修改，不受表单高度限制（布局参考「编辑绘画提示词」弹窗） -->
     <Teleport to="body">
       <div
@@ -196,7 +209,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { BookOpen, Maximize, Sparkles, Wand2, X } from 'lucide-vue-next';
 import {
-  RECOMMENDED_TEMPLATES,
   findUnknownVariables,
   getTemplateVariables,
   normalizeTemplateVariables,
@@ -210,6 +222,8 @@ import {
 } from '../../prompt-studio/services/promptStudioHandoff';
 import SettingsFieldInput from './SettingsFieldInput.vue';
 import TemplateParseGuideDialog from './TemplateParseGuideDialog.vue';
+import DefaultPromptEditorDialog from './DefaultPromptEditorDialog.vue';
+import { usePromptDefaultsStore } from '../../../stores/promptDefaults';
 
 export interface TemplateEditorValue {
   name: string;
@@ -349,8 +363,12 @@ const canShowGuide = computed(() => supportsTemplateGuide(form.value.type));
 
 const guideVisible = ref(false);
 
-/** 当前类型的推荐模板（含默认名称/描述，一键填入）。 */
-const recommendedTemplate = computed(() => RECOMMENDED_TEMPLATES[form.value.type]);
+/** 默认提示词编辑弹窗（改的是「填入推荐模板」用的那份默认值，不是当前模板）。 */
+const defaultsStore = usePromptDefaultsStore();
+const defaultsDialogVisible = ref(false);
+
+/** 当前类型的默认模板：用户改过默认就用改过的，否则用代码内置版本。 */
+const recommendedTemplate = computed(() => defaultsStore.effective(form.value.type));
 
 function applyRecommendedTemplate() {
   const recommended = recommendedTemplate.value;
