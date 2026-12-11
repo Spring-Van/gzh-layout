@@ -1,5 +1,6 @@
 import type { LongProjectAsset, LongProjectAssetMention, LongProjectStoryboardAssetBinding } from '@comic/types'
 import { splitAssetHighlight } from './assetHighlight'
+import { visualContentRanges } from './visualPrompt'
 
 /**
  * 「描述里每一处资产名用哪个视觉状态」的分配与继承。
@@ -21,14 +22,19 @@ function boundVariantIds(
   )]
 }
 
-/** 扫出文本里每处资产名的 (assetId, occurrence)，歧义命中跳过。 */
+/**
+ * 扫出文本里每处资产名的 (assetId, occurrence)，歧义命中跳过。
+ *
+ * **只统计可视图层（画面内容）里的出现**：与绑定扫描/高亮/`[图N]` 标注同一口径，
+ * 否则台词里的名字会占用 occurrence 序号，让画面里那处选中的状态错位。
+ */
 function scanOccurrences(
   text: string,
   assets: LongProjectAsset[],
 ): Array<{ assetId: string; occurrence: number }> {
   const counters = new Map<string, number>()
   const list: Array<{ assetId: string; occurrence: number }> = []
-  for (const segment of splitAssetHighlight(text, assets)) {
+  for (const segment of splitAssetHighlight(text, assets, visualContentRanges(text))) {
     if (segment.hits.length !== 1) continue
     const assetId = segment.hits[0].assetId
     const occurrence = counters.get(assetId) ?? 0

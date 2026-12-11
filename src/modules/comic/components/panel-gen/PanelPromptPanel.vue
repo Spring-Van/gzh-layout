@@ -250,6 +250,7 @@ import { auditPanelAssetBindings, buildAssetNameIndex, formatPanelBindingAuditIs
 import { assetTagClass } from '@comic/utils/assetTypeTheme'
 import { escapeHtml } from '@comic/utils/markdown'
 import { splitAssetHighlight } from '@comic/utils/assetHighlight'
+import { visualContentRanges } from '@comic/utils/visualPrompt'
 import { annotatePromptRefs } from '@comic/utils/promptRefAnnotation'
 
 const toast = useToast()
@@ -428,7 +429,8 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const highlightedPrompt = computed(() => {
   const text = activeSlot.value?.text ?? ''
   if (!text) return ''
-  const segments = splitAssetHighlight(text, props.assets ?? [])
+  // 只标「画面内容」（与绑定扫描同口径）：台词/旁白/景别里的名字不算出场，标了只会误导。
+  const segments = splitAssetHighlight(text, props.assets ?? [], visualContentRanges(text))
   let offset = 0
   // 每个资产的第几次出现：同一资产名在正文里出现多次时，每一处可以选不同状态
   const counters = new Map<string, number>()

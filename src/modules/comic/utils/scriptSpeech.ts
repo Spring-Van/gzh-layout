@@ -112,3 +112,43 @@ export function extractScriptSpeech(content: string | undefined | null): LongPro
 
   return found.sort((a, b) => a.at - b.at).map((entry) => entry.item);
 }
+
+const OPEN_QUOTES = new Set(['“', '「', '『']);
+const CLOSE_QUOTES = new Set(['”', '」', '』']);
+const SENTENCE_END = new Set(['。', '！', '？', '!', '?', '…']);
+
+/** 只含标点/空白的片段不算一句。 */
+function hasWords(text: string): boolean {
+  return /[\u4e00-\u9fa5A-Za-z0-9]/.test(text);
+}
+
+/**
+ * 把剧本一行切成句子（**不切引号里的内容**），用于「逐句处理」的编号清单。
+ *
+ * 为什么需要：画面描述环节要把原文叙述**一句一句**过一遍（留为旁白／并入画面／删除），
+ * 但光给一整段文字，模型只会顺手抓几句。编号之后「一共 N 句、每句都要有落点」才可核对。
+ * 引号内的句号不算句末，否则一句台词会被从中间切断（`「哥哥，我在看比赛。」`）。
+ */
+export function splitScriptSentences(content: string | undefined | null): string[] {
+  const text = String(content ?? '');
+  const out: string[] = [];
+  let buffer = '';
+  let depth = 0;
+  const flush = () => {
+    const trimmed = buffer.trim();
+    if (trimmed && hasWords(trimmed)) out.push(trimmed);
+    buffer = '';
+  };
+  for (const char of text) {
+    if (OPEN_QUOTES.has(char)) depth += 1;
+    else if (CLOSE_QUOTES.has(char)) depth = Math.max(0, depth - 1);
+    if (char === '\n' && depth === 0) {
+      flush();
+      continue;
+    }
+    buffer += char;
+    if (depth === 0 && SENTENCE_END.has(char)) flush();
+  }
+  flush();
+  return out;
+}

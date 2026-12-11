@@ -75,6 +75,14 @@ describe('annotatePromptRefs · 描述里标注参考图号', () => {
     expect(annotatePromptRefs('', assets, undefined, entries)).toBe('');
   });
 
+  it('只标可视图层：台词/旁白/屏幕文字里的名字不插 [图N]', () => {
+    const entries = [{ index: 2, assetId: 'a-lin', variantId: 'v-plain' }];
+    const text = '第1格：\n画面内容：林小雨站在门口。\n文字元素：\n旁白框（叙事）：林小雨走了。';
+    expect(annotatePromptRefs(text, assets, undefined, entries)).toBe(
+      '第1格：\n画面内容：林小雨[图2]站在门口。\n文字元素：\n旁白框（叙事）：林小雨走了。',
+    );
+  });
+
   it('不改动原文字：只追加 [图N]，其余字符逐字保留', () => {
     const entries = [{ index: 1, assetId: 'a-lin', variantId: 'v-plain' }];
     const text = '第1格：\n画面内容：林小雨站在门口，手里拿着手机。';

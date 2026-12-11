@@ -1,4 +1,5 @@
 import type { LongProjectAsset, LongProjectAssetType } from '@comic/types'
+import { containsVisualRange, type TextRange } from './visualPrompt'
 
 /**
  * 描述文本里的资产名切分（高亮用）。
@@ -43,8 +44,18 @@ export function buildHighlightCandidates(assets: LongProjectAsset[]): Candidate[
   return list.sort((left, right) => right.text.length - left.text.length)
 }
 
-/** 把文本切成「普通文本 / 资产名」若干段，顺序即原文顺序。 */
-export function splitAssetHighlight(text: string, assets: LongProjectAsset[]): AssetHighlightSegment[] {
+/**
+ * 把文本切成「普通文本 / 资产名」若干段，顺序即原文顺序。
+ *
+ * @param visualRanges 可视图层区间（画面内容）。传了它，就只在区间内产生命中：
+ *   - 输入框高亮与 `[图N]` 标注都传，保证「标出来的词 = 会参与绑定的词」；
+ *   - 不传（单测 / 全文检索）保持旧的全文本行为。
+ */
+export function splitAssetHighlight(
+  text: string,
+  assets: LongProjectAsset[],
+  visualRanges?: readonly TextRange[],
+): AssetHighlightSegment[] {
   if (!text) return []
   const candidates = buildHighlightCandidates(assets)
   if (!candidates.length) return [{ text, hits: [] }]
@@ -59,6 +70,10 @@ export function splitAssetHighlight(text: string, assets: LongProjectAsset[]): A
       const at = text.indexOf(candidate.text, from)
       if (at < 0) break
       const end = at + candidate.text.length
+      if (visualRanges && !containsVisualRange(visualRanges, at, end)) {
+        from = at + candidate.text.length
+        continue
+      }
       const key = `${at}:${end}`
       const overlaps = claimed.some((range) => at < range.end && end > range.start)
       if (!overlaps) {

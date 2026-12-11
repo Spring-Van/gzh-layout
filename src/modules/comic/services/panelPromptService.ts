@@ -4,7 +4,7 @@ import { buildStyleContext } from './assetPromptService'
 import { cellCountLabel, formatCellsForPrompt, serializeBindings } from './storyboardService'
 import { buildBlockText, computeBlockImageNumbers, getBlocksByPosition } from '@comic/utils/sharedBlocks'
 import { renderRefUsage, DEFAULT_REF_USAGE } from './refUsage'
-import { extractScriptSpeech } from '@comic/utils/scriptSpeech'
+import { extractScriptSpeech, splitScriptSentences } from '@comic/utils/scriptSpeech'
 import type { LongProjectAsset, LongProjectPanelArtwork, LongProjectStoryboardAssetBinding, LongProjectStoryboardPanel, LongProjectStoryboardSpeech, ModelConfig, PromptInsertPosition, SharedPromptBlock } from '@comic/types'
 import { buildCastRoster, coerceCastList, extractJsonValues, type RawCastItem } from './panelCastService'
 
@@ -543,7 +543,16 @@ function buildPageLevelInfoText(panel: LongProjectStoryboardPanel): string {
       : '建议格数：未指定（由你按本页信息量决定）',
   )
   if (panel.shot?.trim()) head.push(`页面景别：${panel.shot.trim()}`)
-  head.push(`本镜原文（动作与叙述）：${panel.content}`)
+  // 本镜原文按句编号：旁白不是「顺手抓几句」，而是逐句过一遍的清单。
+  // 编号只给模型看（它决定每句留为旁白／并入画面／删除），不改原文一个字。
+  const sentences = splitScriptSentences(panel.content)
+  head.push(
+    sentences.length > 1
+      ? `本镜原文（动作与叙述）：共 ${sentences.length} 句，**逐句处理**——带引号的是台词（已列在【本页文字】），其余都是叙述句；每句都要决定留为旁白／并入画面／删除，不许跳句。\n${sentences
+          .map((sentence, index) => `${index + 1}. ${sentence}`)
+          .join('\n')}`
+      : `本镜原文（动作与叙述）：${panel.content}`,
+  )
   const assets = serializeBindings(panel.assetBindings ?? [])
   if (assets) head.push(`出场资产：${assets}`)
 
@@ -552,14 +561,15 @@ function buildPageLevelInfoText(panel: LongProjectStoryboardPanel): string {
   const summary = speech.length
     ? `共 ${speech.length} 条（台词 ${countOf('对白')} / 心声 ${countOf('心声')} / 画外 ${countOf('画外')} / 旁白 ${countOf('旁白')}）`
     : ''
-  // 旁白来源不只「本页文字」：剧本行里以「旁白：」标注的、以及没标注的叙述句，都是旁白来源。
-  // 这段提示是为了防止模型把「本页文字」当成全部文字、把剧本行里的叙述当成画面动作画掉。
-  const narrationHint = `\n（「本镜原文」里以「旁白：」标出的段落必须逐条落到旁白框；原文以叙述方式出现、但没有标注的句子，也按旁白规则提取——这是原文内容，不算凭空添加。）`
+  // 旁白来源不只「本页文字」：本镜原文里以「旁白：」标注的、以及没标注的叙述句，都是旁白来源。
+  // 这段提示是为了防止模型把「本页文字」当成全部文字、把原文叙述当成画面动作画掉——旁白默认保留，
+  // 允许与画面讲同一件事（双轨叙事），删只删确实没有叙事价值的句子。
+  const narrationHint = `\n（「本镜原文」里以「旁白：」标出的段落必须逐条落到旁白框；编号段落中的叙述句**默认保留为旁白**，允许与画面讲同一件事——画面负责让读者看到，旁白负责讲故事；只有确实没有叙事、情绪、背景或节奏价值的句子才可以删。这些是原文内容，不是凭空添加。）`
   const speechBlock = speech.length
     ? `\n\n【本页文字】${summary}\n（按阅读顺序，全部要落到某一格上：一条不少、一字不改、不许合并成一条）\n${speech
       .map((item, index) => `${index + 1}. ${formatSpeechForPrompt(item)}`)
       .join('\n')}${narrationHint}`
-    : `\n\n【本页文字】\n无标注台词与显式旁白。若「本镜原文」里有叙述句，按旁白规则提取（这是原文内容，不是凭空添加）；确实没有叙述句才写「无」。${narrationHint}`
+    : `\n\n【本页文字】\n无标注台词与显式旁白。若「本镜原文」的编号段落里有叙述句，按旁白规则逐句提取（这是原文内容，不是凭空添加）；确实没有叙述句才写「无」。${narrationHint}`
 
   const manual = manualBlockLines(panel.blockText)
   const manualBlock = manual.length

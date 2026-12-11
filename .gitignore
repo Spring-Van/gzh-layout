@@ -40,3 +40,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# pnpm 本地仓库（pnpm 安装时生成，可能出现在项目根目录）
+/.pnpm-store/

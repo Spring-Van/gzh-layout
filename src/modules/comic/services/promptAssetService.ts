@@ -1,11 +1,14 @@
 import type { LongProjectAsset, LongProjectStoryboardAssetBinding, LongProjectStoryboardCell, LongProjectStoryboardPanel } from '@comic/types'
+import { visualScanText } from '@comic/utils/visualPrompt'
 
 /**
  * 文本资产自动绑定引擎：
  * 1. 收集项目全部资产的名称/别名（≥2 字符）构建名称索引；
- * 2. 对视觉字段（画面/人物/动作/表情/备注/画面描述）做长名优先扫描，避免把对白里提到的画外角色误绑为视觉参考；
+ * 2. 对**画面内容**做长名优先扫描，并剔除“屏幕/消息/发给/想起”这类转述子句，
+ *    避免把只在聊天、旁白、台词里提到的人误绑成视觉参考（见 `buildPanelBindingScanText`）；
  * 3. 对有分格的分镜逐格扫描并写入格级绑定，再由格级绑定汇总页级绑定；
- * 4. 按规则增删文本绑定：出现名称且未绑定 → 自动添加；自动绑定的名称消失 → 自动移除；
+ * 4. 按规则增删文本绑定：出现名称且未绑定 → 自动添加；**auto-text** 的名称消失 → 自动移除；
+ *    `manual` 是用户锚点，不因文本扫不到而删（只能由用户移除或重推描述覆盖）；
  * 5. 文字明确写出视觉状态时覆盖旧状态；手选状态仅作为仍在画面中的资产的初始锚点。
  *
  * 🔴 2026-12-08 起**只有一条绑定事实来源**：画面描述（含它同一次调用产出的「出场资产」）。
@@ -131,37 +134,25 @@ export function cellScanText(cell: LongProjectStoryboardCell): string {
 }
 
 /**
- * 画面描述里的「文字元素」段整段剔除：描述按格写成
- * `第N格：景别与镜头／画面内容／表现元素／文字元素`，台词、旁白、心声全在最后一段。
+ * 绑定扫描文本 = 画面描述里的「画面内容」（剔除转述类子句）。
  *
- * 必须剔掉才能拿描述做绑定扫描 —— 「当然是池年了！」只是台词里提到的人，
- * 扫进来就会把一个没出场的角色绑上参考图。
- */
-function stripPromptTextElements(prompt: string): string {
-  const kept: string[] = []
-  let skipping = false
-  for (const line of prompt.split('\n')) {
-    const trimmed = line.trim()
-    if (/^文字元素\s*[:：]/.test(trimmed)) { skipping = true; continue }
-    if (skipping && (/^第\s*\d+\s*格/.test(trimmed) || /^景别与镜头\s*[:：]/.test(trimmed) || /^##\s/.test(trimmed) || /^漫画版面\s*[:：]/.test(trimmed))) {
-      skipping = false
-    }
-    if (!skipping) kept.push(line)
-  }
-  return kept.join('\n')
-}
-
-/**
- * 绑定扫描文本 = **画面描述**（剔除文字元素）。
+ * 口径与输入框高亮、生图 `[图N]` 标注**完全共用** `visualPrompt.visualScanText`：
+ * 三处必须同时只认可视图层，否则会出现「扫描说没出场、tag 却标着它」的口径分裂。
  *
- * 2026-12-08 起「没描述」不再退回剧本原文：剧本那一行里的名字只是「提到」，
- * 不等于画面上出场（台词里喊某个人的名字是常态）。没描述就是没绑定，
- * 等画面描述生成后（出场资产 + 名字扫描）再落绑定。
+ * 2026-12-11 起收敛到「画面内容」一处：
+ * - 「文字元素」（台词/旁白/气泡/屏幕文字）不是画面出场，本来就要排除；
+ * - 「漫画版面 / 景别与镜头 / 表现元素」里的名字多是构图语言，不等于“这个资产在本镜出现”；
+ * - 真正把“提到”误判成“出场”的是画面内容里的转述句，按子句整句剔除。
+ *
+ * 缺「画面内容：」字段时（外部 AI 粘贴的裸文本 / 旧描述）退回旧的可视图层口径，
+ * 避免整镜失扫；字段存在但为空则视为这一镜没有可视内容，返回空串（不绑定）。
+ *
+ * 没描述 → 不绑定：剧本原文里的名字只是“提到”，不能拿来猜出场。
  */
 export function buildPanelBindingScanText(panel: LongProjectStoryboardPanel): string {
   const prompt = panel.imagePrompt?.trim()
   if (!prompt) return ''
-  return stripPromptTextElements(prompt)
+  return visualScanText(prompt)
 }
 
 function bindingKey(binding: Pick<LongProjectStoryboardAssetBinding, 'assetId' | 'assetName'>): string {
@@ -299,7 +290,8 @@ export function computeCellAutoBindings(
   const detected = detectAssetsInText(text, index)
   const current = cell.assetBindings ?? []
   const next = current.filter((binding) => {
-    if (!['auto-text', 'manual'].includes(binding.matchSource) || !binding.assetId) return true
+    // 只有 auto-text 跟文本走；manual 是用户锚点，不因文本扫不到而删。
+    if (binding.matchSource !== 'auto-text' || !binding.assetId) return true
     return detected.has(binding.assetId)
   })
   let changed = next.length !== current.length
@@ -542,10 +534,10 @@ export function buildPanelBindingFixes(panel: LongProjectStoryboardPanel, index:
  * 计算分镜绑定在自动规则下的增量变更（纯函数，不修改入参）。
  * 规则：
  * - 文本中出现资产名且未绑定 → 新增 auto-text 绑定；
- * - auto-text / manual 绑定且资产名（含别名）从文本中消失 → 移除（文本是绑定的事实来源：
- *   画面上不再出现的资产不该继续占参考图位）；
- * - 文字明确写出的**每个**视觉状态都各有一条绑定（同一资产可多条，见 `scanAssetBindingsForAsset`）；
- * - manual 绑定是用户锚点，不自动改写；model/chapter-range/unmatched 不改动。
+ * - **auto-text** 绑定且资产名（含别名）从文本中消失 → 移除（它是从文本推出来的）；
+ * - `manual` 绑定是用户锚点，**不因文本消失而删除**，也不被自动改写；
+ * - `model` 是画面描述的出场资产声明，不改动；
+ * - 文字明确写出的**每个**视觉状态都各有一条绑定（同一资产可多条，见 `scanAssetBindingsForAsset`）。
  * @returns 变更后的绑定数组；无变化时返回 null（避免无谓的持久化）
  */
 export function computeAutoBindings(
@@ -553,18 +545,18 @@ export function computeAutoBindings(
   index: AssetNameEntry[],
   resolveVariant: (asset: LongProjectAsset, text?: string) => LongProjectAsset['variants'][number] | undefined,
 ): LongProjectStoryboardAssetBinding[] | null {
-  // 扫描文本 = 画面描述（剔除文字元素）；没描述就是空串 —— 没描述的分镜**不绑定**。
+  // 扫描文本 = 画面内容（剔除转述子句）；没描述就是空串 —— 没描述的分镜**不绑定**。
   const text = buildPanelBindingScanText(panel)
   const hasPrompt = Boolean(panel.imagePrompt?.trim())
   const detected = detectAssetsInText(text, index)
   const next = panel.assetBindings.filter((binding) => {
-    // 2026-12-03 用户口径：**以描述文本为准**。
-    // `auto-text` 与 `manual` 都跟文本走：名字还在就留，名字没了就删。
-    // `model` 例外（2026-12-08）：它是画面描述同一次调用产出的「出场资产」，是这一镜的最终答案；
-    // 描述里可能只用代词（「她」）指代，按名字清理会把真实在场的角色误删。
-    if (!['auto-text', 'manual'].includes(binding.matchSource) || !binding.assetId) return true
-    // 例外：本镜**还没有描述**时无从判断（无从重新推导，绑定保持原样）
-    if (binding.matchSource !== 'auto-text' && !hasPrompt) return true
+    // 只有 `auto-text` 是“由文本推出来的”，名字扫不到就删。
+    // `model` 是画面描述同一次调用产出的「出场资产」，是这一镜的最终答案（描述可能只用代词）；
+    // `manual` 是用户的显式选择 —— 2026-12-11 起不再因为“文本里扫不到”被自动删除，
+    // 否则窄化扫描后（只在画面内容里找）用户手选的参考图会莫名其妙消失。
+    // 要撤销 manual 只能由用户自己移除，或重推描述时被 cast 整表覆盖。
+    if (binding.matchSource !== 'auto-text' || !binding.assetId) return true
+    if (!hasPrompt) return true
     return detected.has(binding.assetId)
   })
 

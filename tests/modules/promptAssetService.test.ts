@@ -133,9 +133,9 @@ describe('promptAssetService · 逐格自动绑定', () => {
     expect(synced.assetBindings[0].selectedImageIds).toBeUndefined()
   })
 
-  it('资产从分镜与画面描述中都消失后移除旧手动绑定', () => {
+  it('manual 是用户锚点：名字从画面描述里消失也不自动删除（auto-text 才会被清）', () => {
     const panel = {
-      id: 'p1', order: 1, content: '空房间', imagePrompt: '空房间内没有人物',
+      id: 'p1', order: 1, content: '空房间', imagePrompt: '画面内容：空房间内没有人物',
       assetBindings: [{
         assetId: 'a1', assetName: '林小雨', visualVersionId: 'v2', visualVersionName: '战斗服',
         matchSource: 'manual', referenceImageIds: ['battle'], selectedImageIds: ['battle'],
@@ -146,7 +146,19 @@ describe('promptAssetService · 逐格自动绑定', () => {
       }],
     } as unknown as LongProjectStoryboardPanel
     const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
-    expect(synced.cells?.[0].assetBindings).toEqual([])
+    expect(synced.cells?.[0].assetBindings?.map((item) => [item.assetId, item.matchSource])).toEqual([['a1', 'manual']])
+    expect(synced.assetBindings.map((item) => [item.assetId, item.matchSource])).toEqual([['a1', 'manual']])
+  })
+
+  it('auto-text 绑定在名字从画面描述里消失时仍会被移除', () => {
+    const panel = {
+      id: 'p1', order: 1, content: '空房间', imagePrompt: '画面内容：空房间内没有人物',
+      assetBindings: [{
+        assetId: 'a1', assetName: '林小雨', visualVersionId: 'v2', visualVersionName: '战斗服',
+        matchSource: 'auto-text', referenceImageIds: ['battle'],
+      }],
+    } as unknown as LongProjectStoryboardPanel
+    const [synced] = syncPanelsAutoBindings([panel], buildAssetNameIndex(assets), fallback)
     expect(synced.assetBindings).toEqual([])
   })
 

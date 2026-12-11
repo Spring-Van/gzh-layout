@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractScriptSpeech } from '../../src/modules/comic/utils/scriptSpeech';
+import { extractScriptSpeech, splitScriptSentences } from '../../src/modules/comic/utils/scriptSpeech';
 
 describe('extractScriptSpeech · 从剧本行提取台词（不改原文符号）', () => {
   it('连续问答（无说话人）逐句提出，按出现顺序', () => {
@@ -78,5 +78,34 @@ describe('extractScriptSpeech · 从剧本行提取台词（不改原文符号�
     expect(extractScriptSpeech('「」')).toEqual([]);
     const long = `“${'字'.repeat(120)}”`;
     expect(extractScriptSpeech(long)[0]!.text).toHaveLength(120);
+  });
+});
+
+describe('splitScriptSentences — 逐句清单（画面描述层的旁白任务表）', () => {
+  it('按句号/叹号/问号/省略号/换行切句', () => {
+    expect(splitScriptSentences('我老老实实地回答。我哥的队员们相继走过来。看见我，惊讶地睁大了眼睛。')).toEqual([
+      '我老老实实地回答。',
+      '我哥的队员们相继走过来。',
+      '看见我，惊讶地睁大了眼睛。',
+    ]);
+    expect(splitScriptSentences('最后一分钟！\n我哥一个三分球反超对方，拿到了冠军。')).toEqual([
+      '最后一分钟！',
+      '我哥一个三分球反超对方，拿到了冠军。',
+    ]);
+  });
+
+  it('不切引号里的句号：一句台词不能被切成两半', () => {
+    // 引号内两个句号、引号外才收尾 —— 整句台词必须留在一个片段里
+    const sentences = splitScriptSentences('「又是这种天气。你别来了。」我哥接过水。');
+    expect(sentences).toHaveLength(1);
+    expect(sentences[0]).toBe('「又是这种天气。你别来了。」我哥接过水。');
+    // 没有被引号里的句号切出半个片段
+    expect(sentences.some((sentence) => sentence === '「又是这种天气。')).toBe(false);
+  });
+
+  it('只有标点/空白不算一句；空输入返回空数组', () => {
+    expect(splitScriptSentences('……')).toEqual([]);
+    expect(splitScriptSentences('  \n  ')).toEqual([]);
+    expect(splitScriptSentences(undefined)).toEqual([]);
   });
 });

@@ -65,6 +65,12 @@ describe('buildAssetMentions · 推导/导入后把状态分配到每一处', ()
     expect(buildAssetMentions('   ', assets, [binding('a-lin', '林小雨', 'v-plain')])).toEqual([]);
   });
 
+  it('只统计可视图层里的出现：台词里的同一次出现不占用 occurrence 序号', () => {
+    const text = '文字元素：\n旁白框（叙事）：林小雨走了。\n画面内容：林小雨站着。';
+    const mentions = buildAssetMentions(text, assets, [binding('a-lin', '林小雨', 'v-plain')]);
+    expect(mentions).toEqual([{ assetId: 'a-lin', occurrence: 0, visualVersionId: 'v-plain' }]);
+  });
+
   it('文本里没出现的绑定不会生成 mention', () => {
     const mentions = buildAssetMentions('她站着。', assets, [binding('a-lin', '林小雨', 'v-plain')]);
     expect(mentions).toEqual([]);
@@ -105,6 +111,11 @@ describe('reconcileAssetMentions · 改字后保留原有选择', () => {
     // 删掉第一处：原来的第二处变成第 0 处
     const mentions = reconcileAssetMentions('林小雨回头。', assets, bindings, before);
     expect(mentions).toEqual([{ assetId: 'a-lin', occurrence: 0, visualVersionId: 'v-armor' }]);
+  });
+
+  it('绑定被移除后，对应的每处选择随之消失（tag 不挂在不存在的参考图上）', () => {
+    const before = [{ assetId: 'a-lin', occurrence: 0, visualVersionId: 'v-plain' }];
+    expect(reconcileAssetMentions('林小雨站着。', assets, [], before)).toEqual([]);
   });
 
   it('空文本清空选择', () => {

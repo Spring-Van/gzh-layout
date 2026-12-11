@@ -140,6 +140,23 @@ export function sanitizeBody(body: unknown): unknown {
   return sanitizeRawResponse(body, MAX_BODY_LENGTH)
 }
 
+/**
+ * 列表「尺寸 / 质量」列的尺寸文案。
+ *
+ * 只有生图工作台 / 封面会把规整后的尺寸快照（`size.label`）传进入口，
+ * 分镜 / 资产 / 短篇页面 / 任务恢复只传比例 + 分辨率 —— 直接用 `size.label`
+ * 会让这些来源在列表里显示成「—」，所以这里按「快照 → 比例 · 分辨率」兜底。
+ */
+export function formatSizeLabel(
+  sizeLabel?: string,
+  aspectRatio?: string,
+  resolution?: string
+): string | undefined {
+  if (sizeLabel) return sizeLabel
+  const parts = [aspectRatio?.trim(), resolution?.trim()].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : undefined
+}
+
 /** 一条完整记录 → 列表摘要 */
 export function toRequestLogSummary(record: ImageRequestLog): ImageRequestLogSummary {
   return {
@@ -157,7 +174,7 @@ export function toRequestLogSummary(record: ImageRequestLog): ImageRequestLogSum
     error: record.error,
     taskId: record.taskId,
     promptBrief: record.request.prompt.replace(/\s+/g, ' ').slice(0, 160),
-    sizeLabel: record.request.size?.label,
+    sizeLabel: formatSizeLabel(record.request.size?.label, record.request.aspectRatio, record.request.resolution),
     quality: record.request.quality,
     exchangeCount: record.exchangeCount ?? record.exchanges.length,
   }

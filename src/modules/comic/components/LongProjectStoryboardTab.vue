@@ -1084,9 +1084,14 @@ function applyBindingFix(payload: {
       })
     }
     // 无视觉状态的资产不触发延续重算（延续链以状态为单位）
-    const nextPanels = boundVariant && boundAssetId
+    const withContinuation = boundVariant && boundAssetId
       ? reapplyVariantContinuation(withBindings, boundAssetId, boundVariant.id, target.order, assets.value) ?? withBindings
       : withBindings
+    // 绑定改了，标签浮层的「每处状态」跟着对齐：补绑后 tag 要显示已选，移除后不能再挂着旧状态。
+    const nextPanels = withContinuation.map((panel) =>
+      panel.id === payload.panelId
+        ? { ...panel, assetMentions: mentionsForBindings(data, panel, panel.assetBindings) }
+        : panel)
     data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
       item.id === run.id ? { ...item, panels: nextPanels, updatedAt: Date.now() } : item)
   })
@@ -1132,6 +1137,26 @@ function handlePanelMentionsUpdate(mentions: LongProjectAssetMention[], bindings
   void savePanelMentions(panel.id, mentions, bindings)
 }
 
+/**
+ * 绑定变更后，把「描述里每处的状态选择」（`assetMentions`）对齐到新绑定。
+ *
+ * 标签浮层与中栏「本镜资产」是同一份事实的两个视图：
+ * - 浮层选/取消状态 → 组件算好 mentions + bindings 一起传上来（`savePanelMentions`）；
+ * - 中栏补绑 / 移除 / 换状态 → 只改绑定，由这里把 mentions 里“已不存在的状态”清掉，
+ *   否则浮层还勾着一个本镜已经不带的参考图。
+ *
+ * 扫描用完整描述（标签也要能标在台词/旁白里的名字上），不走绑定扫描的裁剪口径。
+ */
+function mentionsForBindings(
+  data: NonNullable<ComicProject['longProjectData']>,
+  panel: LongProjectStoryboardPanel,
+  bindings: LongProjectStoryboardAssetBinding[],
+): LongProjectAssetMention[] | undefined {
+  const artwork = (data.panelArtworks ?? []).find((item) => item.panelId === panel.id)
+  const mentions = reconcileAssetMentions(artwork?.imagePrompt ?? '', assets.value, bindings, panel.assetMentions)
+  return mentions.length ? mentions : undefined
+}
+
 /** 写「描述里每处资产的状态选择」及其去重后的绑定（不动描述正文本身）。 */
 async function savePanelMentions(
   panelId: string,
@@ -1145,8 +1170,22 @@ async function savePanelMentions(
     if (!run) return
     const target = run.panels.find((panel) => panel.id === panelId)
     if (!target) return
+    // 浮层里「全部取消」= 移除本镜该资产的绑定：把这些身份记进静音表，
+    // 否则下一次名字扫描又会把它绑回来（表现为“取消不掉”）。
+    // 反向：重新选上的身份要从静音表划掉，否则弹窗里再也选不回来。
+    const previousKeys = target.assetBindings.map(bindingIdentityKey)
+    const nextKeys = new Set(bindings.map(bindingIdentityKey))
+    const muted = new Set(target.mutedBindingKeys ?? [])
+    for (const key of nextKeys) muted.delete(key)
+    for (const key of previousKeys) if (!nextKeys.has(key)) muted.add(key)
+    const mutedKeys = [...muted]
     let nextPanels = run.panels.map((panel) => panel.id === panelId
-      ? { ...panel, assetBindings: bindings, assetMentions: mentions.length ? mentions : undefined }
+      ? {
+          ...panel,
+          assetBindings: bindings,
+          assetMentions: mentions.length ? mentions : undefined,
+          mutedBindingKeys: mutedKeys.length ? mutedKeys : undefined,
+        }
       : panel)
     // 状态变了要跑延续链（与「本镜资产」弹窗同一口径），否则后面几镜还挂着旧状态
     for (const binding of bindings) {
@@ -1199,37 +1238,14 @@ async function savePanelAssets(payload: {
     for (const [assetId, variantId] of changedStates) {
       nextPanels = reapplyVariantContinuation(nextPanels, assetId, variantId, target.order, assets.value) ?? nextPanels
     }
+    // 标签浮层的「每处状态」跟着绑定走：移除/换绑后不能再勾着已不存在的状态，新增后要显示已选。
+    // manual 绑定不再依赖“名字出现在描述里”，所以**不再**把资产名追加进 imagePrompt
+    // （旧做法会污染发给生图模型的正文，且追加到文字元素段时还会被扫描剔除）。
+    nextPanels = nextPanels.map((panel) => panel.id === payload.panelId
+      ? { ...panel, assetMentions: mentionsForBindings(data, panel, panel.assetBindings) }
+      : panel)
     data.storyboardRuns = (data.storyboardRuns ?? []).map((item) =>
       item.id === run.id ? { ...item, panels: nextPanels, updatedAt: Date.now() } : item)
-
-    // 反向同步：**新勾上的资产把名字追加到描述末尾**。
-    // 依据是「描述里写了名字才算在场」，绑定与文本必须一致；否则勾完资产、下次编辑描述
-    // 就被扫描删掉了（B 方案的必然结果）。只在描述非空时追加——还没有描述时不该凭空造一段。
-    const addedAssetIds = new Set(
-      payload.bindings
-        .filter((binding) => binding.assetId && !target.assetBindings.some((old) => old.assetId === binding.assetId))
-        .map((binding) => binding.assetId as string),
-    )
-    if (addedAssetIds.size) {
-      const artworkIndex = (data.panelArtworks ?? []).findIndex((item) => item.panelId === payload.panelId)
-      if (artworkIndex >= 0) {
-        const artwork = data.panelArtworks![artworkIndex]
-        const current = artwork.imagePrompt ?? ''
-        if (current.trim()) {
-          const missing = [...addedAssetIds]
-            .map((assetId) => assets.value.find((asset) => asset.id === assetId)?.name)
-            .filter((name): name is string => Boolean(name) && !current.includes(name!))
-          if (missing.length) {
-            data.panelArtworks![artworkIndex] = {
-              ...artwork,
-              imagePrompt: `${current.replace(/\s+$/, '')}\n${missing.join('、')}`,
-              promptSource: 'manual',
-              updatedAt: Date.now(),
-            }
-          }
-        }
-      }
-    }
   })
   toast.success('本镜资产已更新')
 }
@@ -1907,12 +1923,12 @@ async function upsertPromptResults(
         cast: result.cast,
         roster,
         windowText: panel.content,
-        // 画面描述环节不强制 evidence 逐字命中：名册编号已是足够强的约束，
-        // 抄错一句话就丢掉整条绑定反而更糟（详见 panelCastService 的说明）
+        // 证据字段已从协议下线，解析器只为旧输出保留它（详见 panelCastService 的说明）
         requireEvidence: false,
         prevBindings,
         fallbackVariant: (asset) => defaultVariant(asset, chapterId.value, chapterOrders.value),
       })
+      // 绑定失败才计入 dropped（编号不在名册 / 状态对不上等）
       if (outcome.issues.length) droppedCodes.push(...outcome.issues.map((issue) => `分镜${issue.order} ${issue.code}`))
       if (!outcome.bindings.length) continue
       // 以本次为准：画面描述给出的出场资产就是这一镜的最终答案，覆盖任何历史绑定
@@ -1959,7 +1975,10 @@ async function repairCurrentPanelBindings(prompt: string) {
       await props.mutateLongProjectData((data) => {
         const targetRun = (data.storyboardRuns ?? []).find((item) => item.id === run.id)
         if (!targetRun) return
-        targetRun.panels = nextPanels
+        // 扫描可能删掉某些 auto-text / 补上新的绑定：标签浮层的每处状态要跟着对齐。
+        targetRun.panels = nextPanels.map((item, index) => run.panels[index] === item
+          ? item
+          : { ...item, assetMentions: mentionsForBindings(data, item, item.assetBindings) })
         targetRun.updatedAt = Date.now()
       })
     }

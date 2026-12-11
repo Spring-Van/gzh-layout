@@ -168,6 +168,23 @@ describe('页级分镜协议：交给画面描述层的信息', () => {
     const [silent] = parseStoryboardResponse('## 分镜 4 · 空镜\n画面：雨落在空荡的站台上。', [], 'c1', {});
     const silentText = buildPanelInfoText(silent);
     expect(silentText).toContain('【本页文字】\n无标注台词与显式旁白');
-    expect(silentText).toContain('按旁白规则提取（这是原文内容，不是凭空添加）');
+    expect(silentText).toContain('按旁白规则逐句提取（这是原文内容，不是凭空添加）');
+  });
+
+  // 2026-12-11：旁白从「顺手抓几句」变成「逐句过清单」——多句原文必须编号，
+  // 编号就是模型的任务清单（每句决定留为旁白／并入画面／删除）。
+  it('多句原文按句编号交出去，逐句处理而不是整段给', () => {
+    const [panel] = parseStoryboardResponse(
+      '## 分镜 5 · 赛后\n画面：我老老实实地回答。我哥的队员们相继走到了篮球场边上喝水。看见我，惊讶地睁大了眼睛。',
+      [],
+      'c1',
+      {},
+    );
+    const text = buildPanelInfoText(panel);
+    expect(text).toContain('本镜原文（动作与叙述）：共 3 句');
+    expect(text).toContain('1. 我老老实实地回答。');
+    expect(text).toContain('2. 我哥的队员们相继走到了篮球场边上喝水。');
+    expect(text).toContain('3. 看见我，惊讶地睁大了眼睛。');
+    expect(text).toContain('每句都要决定留为旁白／并入画面／删除');
   });
 });

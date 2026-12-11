@@ -219,9 +219,43 @@ describe('绑定只认画面描述', () => {
     expect(p4.assetBindings).toEqual([])
   })
 
-  it('扫描文本只取画面描述（没有描述就是空串）', () => {
-    expect(buildPanelBindingScanText(panel(1, '剧本原文', '画面内容：厨房\n文字元素：殷总'))).toBe('画面内容：厨房')
+  it('扫描文本只取「画面内容」字段（不含字段名，也没有描述就是空串）', () => {
+    expect(buildPanelBindingScanText(panel(1, '剧本原文', '画面内容：厨房\n文字元素：殷总'))).toBe('厨房')
     expect(buildPanelBindingScanText(panel(1, '剧本原文'))).toBe('')
+  })
+
+  it('画面内容里的转述句不算出场（屏幕 / 消息 / 回复 / 发给）', () => {
+    const prompt = [
+      '第1格：',
+      '画面内容：宁溪低头看手机，屏幕上显示发给殷总的回复。',
+      '文字元素：无',
+    ].join('\n')
+    const [p] = setup([panel(1, '宁溪发消息', prompt)])
+    expect(p.assetBindings).toEqual([])
+  })
+
+  it('“把照片发给某人”里的收件人不算画面出场', () => {
+    const prompt = '第1格：\n画面内容：她把厨房照片发给殷总，屏幕显示缩略图。'
+    const [p] = setup([panel(1, '发照片', prompt)])
+    expect(p.assetBindings.map((binding) => binding.assetId)).not.toContain('a1')
+  })
+
+  it('照片 / 视频里能看到形象的人仍算出场（与模板的出场资产口径一致）', () => {
+    const prompt = '第1格：\n画面内容：手机屏幕上的一张照片清晰显示殷总，背景是厨房。'
+    const [p] = setup([panel(1, '看照片', prompt)])
+    expect(p.assetBindings.map((binding) => binding.assetId).sort()).toEqual(['a1', 'a2'])
+  })
+
+  it('出现“手机”本身不算转述：人物拿着手机操作仍是出场', () => {
+    const prompt = '第1格：\n画面内容：殷总拿出手机操作转账，厨房里灯还亮着。'
+    const [p] = setup([panel(1, '转账', prompt)])
+    expect(p.assetBindings.map((binding) => binding.assetId).sort()).toEqual(['a1', 'a2'])
+  })
+
+  it('没有「画面内容」字段时退回可视图层，不整镜失扫', () => {
+    const prompt = '第1格：\n景别与镜头：中景\n殷总站在厨房门口。'
+    const [p] = setup([panel(1, '厨房门口', prompt)])
+    expect(p.assetBindings.map((binding) => binding.assetId).sort()).toEqual(['a1', 'a2'])
   })
 
   it('类型标签齐全（人物／场景／道具三分组）', () => {

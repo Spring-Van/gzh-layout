@@ -15726,14 +15726,7 @@ var _eval = EvalError;
 var range$2 = RangeError;
 var ref = ReferenceError;
 var syntax = SyntaxError;
-var type;
-var hasRequiredType;
-function requireType() {
-  if (hasRequiredType) return type;
-  hasRequiredType = 1;
-  type = TypeError;
-  return type;
-}
+var type = TypeError;
 var uri = URIError;
 var abs$1 = Math.abs;
 var floor$1 = Math.floor;
@@ -15979,7 +15972,7 @@ function requireCallBindApplyHelpers() {
   if (hasRequiredCallBindApplyHelpers) return callBindApplyHelpers;
   hasRequiredCallBindApplyHelpers = 1;
   var bind3 = functionBind;
-  var $TypeError2 = requireType();
+  var $TypeError2 = type;
   var $call2 = requireFunctionCall();
   var $actualApply = requireActualApply();
   callBindApplyHelpers = function callBindBasic(args) {
@@ -16052,7 +16045,7 @@ var $EvalError = _eval;
 var $RangeError = range$2;
 var $ReferenceError = ref;
 var $SyntaxError = syntax;
-var $TypeError$1 = requireType();
+var $TypeError$1 = type;
 var $URIError = uri;
 var abs = abs$1;
 var floor = floor$1;
@@ -16383,7 +16376,7 @@ var GetIntrinsic2 = getIntrinsic;
 var $defineProperty = GetIntrinsic2("%Object.defineProperty%", true);
 var hasToStringTag = requireShams()();
 var hasOwn$1 = hasown;
-var $TypeError = requireType();
+var $TypeError = type;
 var toStringTag = hasToStringTag ? Symbol.toStringTag : null;
 var esSetTostringtag = function setToStringTag(object, value) {
   var overrideIfSet = arguments.length > 2 && !!arguments[2] && arguments[2].force;
@@ -50028,8 +50021,13 @@ function entryDir() {
 function entryPath(id) {
   return path$6.join(entryDir(), `${id}.json`);
 }
+function formatSizeLabel(sizeLabel, aspectRatio, resolution) {
+  if (sizeLabel) return sizeLabel;
+  const parts = [aspectRatio == null ? void 0 : aspectRatio.trim(), resolution == null ? void 0 : resolution.trim()].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : void 0;
+}
 function toSummary(record) {
-  var _a3, _b2, _c2, _d, _e, _f, _g, _h;
+  var _a3, _b2, _c2, _d, _e, _f, _g, _h, _i, _j;
   return {
     id: record.id,
     createdAt: record.createdAt,
@@ -50045,9 +50043,13 @@ function toSummary(record) {
     error: record.error,
     taskId: record.taskId,
     promptBrief: (((_d = record.request) == null ? void 0 : _d.prompt) || "").replace(/\s+/g, " ").slice(0, 160),
-    sizeLabel: (_f = (_e = record.request) == null ? void 0 : _e.size) == null ? void 0 : _f.label,
-    quality: (_g = record.request) == null ? void 0 : _g.quality,
-    exchangeCount: record.exchangeCount ?? ((_h = record.exchanges) == null ? void 0 : _h.length) ?? 0
+    sizeLabel: formatSizeLabel(
+      (_f = (_e = record.request) == null ? void 0 : _e.size) == null ? void 0 : _f.label,
+      (_g = record.request) == null ? void 0 : _g.aspectRatio,
+      (_h = record.request) == null ? void 0 : _h.resolution
+    ),
+    quality: (_i = record.request) == null ? void 0 : _i.quality,
+    exchangeCount: record.exchangeCount ?? ((_j = record.exchanges) == null ? void 0 : _j.length) ?? 0
   };
 }
 function readIndex() {

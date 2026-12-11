@@ -87,8 +87,8 @@ describe('panelCast · JSON 协议输出', () => {
     expect(output.body).toBe('漫画版面：2 格 · 上下双格。\n第1格：\n画面内容：林小雨站在教室门口。');
     expect(output.body).not.toContain('资产编号');
     expect(output.cast).toEqual([
-      { asset: 'A1', states: ['A1-1'], evidence: '林小雨站在教室门口' },
-      { asset: 'S1', states: [], evidence: '' },
+      { asset: 'A1', name: '', states: ['A1-1'], evidence: '林小雨站在教室门口' },
+      { asset: 'S1', name: '', states: [], evidence: '' },
     ]);
   });
 
@@ -140,11 +140,18 @@ describe('panelCast · JSON 协议输出', () => {
 
   it('模型把 状态编号 写成字符串、用英文键也能收', () => {
     expect(parseRawCastItems('[{"code":"A1","state":"A1-2","evidence":"黑甲"}]')).toEqual([
-      { asset: 'A1', states: ['A1-2'], evidence: '黑甲' },
+      { asset: 'A1', name: '', states: ['A1-2'], evidence: '黑甲' },
     ]);
     expect(parseRawCastItems('{"分镜":[{"分镜序号":7,"出场资产":[{"资产编号":"S1","状态编号":[]}]}]}')).toEqual([
-      { asset: 'S1', states: [], evidence: '' },
+      { asset: 'S1', name: '', states: [], evidence: '' },
     ]);
+  });
+
+  // 2026-12-11：`原文依据` 从协议下线（不校验、不落库），改成写「资产名」——
+  // 编号是索引键、容易错一位，名字是语义键，可以交叉校验 / 兜底绑定。
+  it('资产名照抄名册：解析后有 name 字段，编号与名字都对', () => {
+    const items = parseRawCastItems('[{"资产编号":"A1","资产名":"林小雨","状态编号":[]}]');
+    expect(items).toEqual([{ asset: 'A1', name: '林小雨', states: [], evidence: '' }]);
   });
 
   it('同一「资产::状态」重复声明只保留一条', () => {
@@ -192,6 +199,39 @@ describe('panelCast · 校验与译码', () => {
     });
     expect(bindings).toHaveLength(1);
     expect(bindings[0].visualVersionId).toBe('v-armor');
+  });
+
+  // —— 资产名（2026-12-11 替代「原文依据」）：**纯展示字段，绑定只认编号** ——
+
+  it('资产名与编号不一致时仍按编号绑定（名字只是给人看的）', () => {
+    const twoChars = buildCastRoster([
+      linyu,
+      makeAsset({ id: 'asset-chen', name: '陈默', type: 'character', variants: [{ id: 'v-chen', name: '校服' }] as LongProjectAsset['variants'] }),
+    ]);
+    const { bindings, issues } = toCastBindings({
+      order: 3,
+      cast: [{ asset: 'A2', name: '林小雨', states: ['A2-1'] }],
+      roster: twoChars,
+      windowText,
+      requireEvidence: false,
+    });
+    // A2 = 陈默：名字写错了也不改判，编号说了算
+    expect(bindings).toHaveLength(1);
+    expect(bindings[0].assetId).toBe('asset-chen');
+    expect(bindings[0].visualVersionId).toBe('v-chen');
+    expect(issues).toEqual([]);
+  });
+
+  it('编号不在名册时即使名字对也丢弃（不按名字兜底）', () => {
+    const { bindings, issues } = toCastBindings({
+      order: 3,
+      cast: [{ asset: 'A9', name: '教室', states: [] }],
+      roster,
+      windowText,
+      requireEvidence: false,
+    });
+    expect(bindings).toEqual([]);
+    expect(issues).toEqual([{ order: 3, code: 'A9', reason: 'unknown-asset' }]);
   });
 
   it('evidence 标点/引号/空白差异不算不一致', () => {

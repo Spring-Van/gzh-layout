@@ -172,16 +172,28 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
     }
   });
 
-  it('画面描述模板：旁白深度解读——保留等级、五类易误删内容（两份同源）', () => {
+  // 2026-12-11：12.3 回到《小说转漫画：分镜与文字提取规范》的六条写法（用户：这样写的旁白更适合阅读），
+  // 判据从「三级保留表」改为六条原则 + 五类易误删提示。
+  it('画面描述模板：旁白深度解读——六条提取原则 + 五类易误删（两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('旁白深度解读与保留原则');
       expect(content, type).toContain('旁白不是画面转换后剩下的文字');
       expect(content, type).toContain('先理解原文的叙述意图');
-      // 三级保留等级
-      expect(content, type).toContain('优先保留');
-      expect(content, type).toContain('视情况保留');
-      expect(content, type).toContain('可转化或删');
-      // 五类最容易误删的内容
+      // 六条原则
+      for (const principle of [
+        '保留小说的叙事感',
+        '允许旁白与画面适度呼应',
+        '动作描写优先转化为画面',
+        '原文重要信息不能随意删除',
+        '旁白不要过度解释',
+        '不要为了减少旁白而强行删除',
+      ]) {
+        expect(content, `${type} 缺少旁白原则：${principle}`).toContain(principle);
+      }
+      // 三级保留表已按规范口径下线（判据改为六条原则）
+      expect(content, type).not.toContain('| 优先保留 | 剧情推进');
+      // 五类最容易被误删的内容（仍要求逐类单独问一次）
       expect(content, type).toContain('第一人称叙述');
       expect(content, type).toContain('剧情连接');
       expect(content, type).toContain('情绪与态度');
@@ -189,7 +201,6 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
       expect(content, type).toContain('故事悬念');
       expect(content, type).toContain('话音刚落');
       expect(content, type).toContain('我老老实实地回答');
-      expect(content, type).toContain('允许旁白与画面适度呼应');
     }
   });
 
@@ -218,7 +229,7 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
       expect(content, type).toContain('可以补');
       expect(content, type).toContain('不得编');
       expect(content, type).toContain('不编造原文不存在的心理活动、伏笔、悬念或后续剧情');
-      expect(content, type).toContain('不能连着几条都用代词');
+      expect(content, type).toContain('旁白的人格就是小说的人格');
       expect(content, type).toContain('时空移动必须给锚点');
       // 补写旁白在输出格式里的写法（不加「补写」标记）
       expect(content, type).toContain('补写的旁白');
@@ -241,6 +252,44 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
       expect(content, type).toContain('直到这一刻，她才终于意识到，自己已经失去了最重要的人。');
     }
   });
+
+  // 2026-12-11：用户定稿的示例是「双轨叙事」——旁白与画面平行讲故事。
+  // 原来「不得复述画面」「动作不再写旁白」「不能连着用代词」三条会把这种旁白逐条判死。
+  it('画面描述模板：双轨叙事——允许复述画面、保住人称、两三句可并一条（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      // 复述画面不再是错误，判据换成串读
+      expect(content, type).toContain('旁白复述画面是允许的');
+      expect(content, type).toContain('本页验收（串读测试）');
+      expect(content, type).toContain('要像一段通顺的小说');
+      // 动作既画也讲，不必二选一
+      expect(content, type).toContain('不必二选一');
+      // 一格可同时对白 + 旁白
+      expect(content, type).toContain('一格可以同时对白 + 旁白');
+      // 原著第一人称不许被「自足」改掉
+      expect(content, type).toContain('**保人称**');
+      expect(content, type).toContain('旁白的人格就是小说的人格');
+      expect(content, type).not.toContain('不能连着几条都用代词');
+      // 两三句并一条允许，长段浓缩不允许
+      expect(content, type).toContain('允许两三句并一条旁白');
+      expect(content, type).toContain('不许把一段五句以上浓缩成一句');
+      // 类型可组合
+      expect(content, type).toContain('类型可以组合');
+    }
+  });
+
+  // 2026-12-11：出场资产的「原文依据」下线（画面描述环节不校验也不落库，纯粹是模型顺手编一句），
+  // 换成「资产名」——编号是索引键容易错位，名字是语义键，可交叉校验/兜底绑定。
+  it('画面描述模板：出场资产三键 = 资产编号 + 资产名 + 状态编号（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      expect(content, type).toContain('每项只能有 3 个键');
+      expect(content, type).toContain('`资产名`');
+      expect(content, type).toContain('照抄【本章资产】里那个编号对应的名字');
+      expect(content, type).not.toContain('原文依据');
+    }
+  });
+
 
   it('画面描述模板：文字层改编边界（允许 6 / 不允许 7，两份同源）', () => {
     for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
@@ -271,10 +320,10 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
       const content = RECOMMENDED_TEMPLATES[type]!.content;
       expect(content, type).toContain('原文信息清账与旁白保留');
       expect(content, type).toContain('逐字保留');
-      // 关键：叙述不要求逐字，但不得默认压成一句
+      // 关键：叙述不要求逐字，允许两三句并一条，但整段浓缩不行
       expect(content, type).toContain('不要求逐字复制');
-      expect(content, type).toContain('不得默认把多句叙述压成一句');
-      expect(content, type).toContain('每个独立叙事信息点都要单独判断');
+      expect(content, type).toContain('允许两三句并一条旁白');
+      expect(content, type).toContain('每个编号句子都要有落点');
       // 清账标准是「有没有漏」，不是「旁白够不够少」
       expect(content, type).toContain('而不是检查「旁白数量是否足够少」');
     }
@@ -314,7 +363,7 @@ describe('画面描述两份模板 · 统一 JSON 输出协议', () => {
       expect(content, type).toContain('每格至少有「第N格：」与「画面内容：」');
       // 叙事 4 问：旁白质量 / 是否过度压缩 / 原文信息 / 章末
       expect(content, type).toContain('旁白是否保留了原文的第一人称');
-      expect(content, type).toContain('是否把多句有价值的叙述压成了一句');
+      expect(content, type).toContain('是否把长段叙述浓缩成了一句');
       expect(content, type).toContain('原文信息是否全部得到呈现');
       expect(content, type).toContain('章末是否用了原文已有的结尾效果');
     }
@@ -918,6 +967,42 @@ describe('promptTemplateRegistry · 返回格式（写在模板内容里）', ()
       // 结构名必须能对到词表；相邻页避免同构
       expect(content).toContain('分格结构词表');
       expect(content).toContain('相邻两页避免完全相同的版面结构');
+    }
+  });
+
+  // 2026-12-11：六项漫画语言补强——心理归内心气泡、连体气泡、版面多思路、
+  // 表现性背景、网点类表现元素、语气词艺术字；每个区块都要求「示例不是菜单」。
+  it('画面描述模板：心理归气泡、连体气泡、版面多思路、表现性背景、网点、语气词（两份同源）', () => {
+    for (const type of ['panel-prompt', 'panel-prompt-chapter'] as const) {
+      const content = RECOMMENDED_TEMPLATES[type]!.content;
+      // 1) 旁白不讲心理，心理用内心气泡
+      expect(content, type).toContain('心理旁白是例外，不是默认');
+      expect(content, type).toContain('旁白框一般不讲人物心里怎么想');
+      // 2) 同格同人连续说话 → 连体气泡、一条气尾
+      expect(content, type).toContain('连体气泡');
+      expect(content, type).toContain('同一格、同一个人、连着说几句');
+      expect(content, type).toContain('共用**一条**气尾');
+      // 3) 版面：同格数至少四种思路 + 特写插入
+      expect(content, type).toContain('同一格数至少要有四种思路');
+      for (const idea of ['常规排布', '主从排布', '悬浮散格', '特写插入']) {
+        expect(content, `${type} 缺少排版思路：${idea}`).toContain(idea);
+      }
+      expect(content, type).toContain('特写小格是版面的重音');
+      // 4) 表现性背景（非场景）
+      expect(content, type).toContain('表现性背景');
+      for (const bg of ['纯色或双色平涂', '网点与半调网点', '细线网格', '几何色块分割', '回忆边框']) {
+        expect(content, `${type} 缺少表现性背景：${bg}`).toContain(bg);
+      }
+      // 5) 网点类表现元素
+      expect(content, type).toContain('网点与质感');
+      expect(content, type).toContain('半调网点');
+      // 6) 语气词当音效
+      expect(content, type).toContain('语气词也是音效');
+      expect(content, type).toContain('可以**代替一条对白或一条旁白**');
+      // 每块都要有「示例不是菜单」的授权句
+      expect(content, type).toContain('以上只是命名参照，不是可选菜单');
+      expect(content, type).toContain('以上只是示例，不是清单');
+      expect(content, type).toContain('以上只是示例，不是菜单');
     }
   });
 

@@ -21,9 +21,10 @@ import { bindingIdentityKey } from './promptAssetService'
  * 只把 `画面描述` 数组拼回 Markdown 交给生图，`出场资产` 只写 `panel.assetBindings`。
  *
  * 三条边界：
- * 1. 只认名册编号：名册外的名字一律丢弃（模型编造资产是最大误差源）；
- * 2. evidence 缺省时放行（画面描述环节的模型依据是本镜原文，抄错代价大但收益小；
- *    独立判定环节曾强制校验）—— 需要时由调用方传 `requireEvidence` 打开；
+ * 1. **只认名册编号**：编号是绑定唯一的事实来源，名册外的一律丢弃（模型编造资产是最大误差源）；
+ *    协议里另带 `资产名`，纯给人核对编号指向谁，不参与判定；
+ * 2. evidence 已从协议下线：画面描述环节既不校验也不落库，解析保留只为兼容旧输出与外部导入；
+ *    需要时仍可传 `requireEvidence` 打开严格校验；
  * 3. 本文件是**纯函数**，不读库、不调 LLM、不写库 —— 调用与落库在 UI 层。
  */
 
@@ -100,9 +101,17 @@ export function formatCastBindings(bindings: LongProjectStoryboardAssetBinding[]
 export interface RawCastItem {
   /** 名册里的资产编号（`A1` / `S2` / `P1`）。 */
   asset: string
+  /**
+   * 名册里的资产名（模型照抄）。
+   *
+   * **纯展示字段**：绑定只认编号。它只用来让人核对「A1 到底是哪个资产」——
+   * 解析器不拿它判定、不拿它纠正、也不落库（落库的 assetName 取自名册，不是模型抄的这句）。
+   * 缺省（旧输出 / 外部导入）时完全不影响行为。
+   */
+  name?: string
   /** 名册里的状态编号（`A1-2`），可为空数组。 */
   states: string[]
-  /** 本镜原文依据，可为空（画面描述环节不强制）。 */
+  /** 本镜原文依据：**已不写进提示词、也不落库**，只为兼容旧输出与外部导入保留解析。 */
   evidence: string
 }
 
@@ -225,19 +234,26 @@ export function extractJsonValues(text: string): unknown[] {
 /**
  * 单条 cast 的宽松归一。
  *
- * 协议键是中文（资产编号 / 状态编号 / 原文依据），英文旧键与常见别名只为容错；
+ * 协议键是中文（资产编号 / 资产名 / 状态编号），英文旧键与常见别名只为容错；
  * 模型把 `状态编号` 写成字符串也收（单状态是最常见的偷懒写法）。
+ * `原文依据` 已从协议里下线（画面描述环节既不校验也不落库），仍照收，损坏的旧输出不至于整条作废。
  */
 export function coerceCastItem(value: unknown): RawCastItem | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   const asset = String(record.资产编号 ?? record.资产 ?? record.asset ?? record.assetId ?? record.code ?? record.编号 ?? '').trim()
+  const name = String(record.资产名 ?? record.名称 ?? record.name ?? record.assetName ?? '').trim()
   if (!asset) return null
   const rawStates = record.状态编号 ?? record.状态 ?? record.states ?? record.state
   const states = (Array.isArray(rawStates) ? rawStates : rawStates ? [rawStates] : [])
     .map((state) => String(state ?? '').trim())
     .filter(Boolean)
-  return { asset, states, evidence: String(record.原文依据 ?? record.依据 ?? record.evidence ?? '').trim() }
+  return {
+    asset,
+    name,
+    states,
+    evidence: String(record.原文依据 ?? record.依据 ?? record.evidence ?? '').trim(),
+  }
 }
 
 /**
@@ -324,11 +340,10 @@ const MAX_STATES_PER_ASSET = 3
  * 五道关：①编号必须在名册里（名册外直接丢弃，模型编造资产是最大误差源）；
  * ②`requireEvidence` 打开时 evidence 必须在窗口文本里找得到；③状态编号必须命中（命不中的丢掉那一个状态）；
  * ④超过 3 个状态截断；⑤states 为空时先沿用上一镜同资产状态，再回落章节默认（`fallbackVariant`）。
- * 全部通过后按 `资产::状态` 去重。
+ * 全部通过后按 `资产::状态` 去重。`资产名` 不参与任何一道关。
  *
  * ⚠️ `requireEvidence` 默认 **true**（独立判定时代的严格口径，测试与旧调用依赖它）；
- * 画面描述环节传 `false`：那里的模型照本镜原文写依据，抄错一句话就丢掉整条绑定得不偿失，
- * 而名册编号本身已经是足够强的约束。
+ * 画面描述环节传 `false`：证据字段已从协议里删掉，名册编号本身就是足够强的约束。
  */
 export function toCastBindings(options: {
   order: number
@@ -348,7 +363,10 @@ export function toCastBindings(options: {
   const requireEvidence = options.requireEvidence !== false
   const byIdentity = new Map<string, LongProjectStoryboardAssetBinding>()
   for (const item of options.cast) {
-    const entry = options.roster.entries.find((candidate) => candidate.code.toLocaleLowerCase() === item.asset.trim().toLocaleLowerCase())
+    // **绑定只认编号**：编号是唯一事实来源（名称只给人看，见 RawCastItem.name）
+    const entry = options.roster.entries.find(
+      (candidate) => candidate.code.toLocaleLowerCase() === item.asset.trim().toLocaleLowerCase(),
+    )
     if (!entry) {
       issues.push({ order: options.order, code: item.asset, reason: 'unknown-asset' })
       continue

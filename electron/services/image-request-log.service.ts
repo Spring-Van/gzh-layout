@@ -116,6 +116,21 @@ function entryPath(id: string): string {
   return path.join(entryDir(), `${id}.json`);
 }
 
+/**
+ * 列表「尺寸 / 质量」列的尺寸文案：与渲染层 formatSizeLabel 保持一致。
+ * 只有工作台 / 封面会写尺寸快照，其余来源只写比例 + 分辨率，所以需要兜底，
+ * 否则分镜、资产、短篇页面、任务恢复的记录在列表里都是「—」。
+ */
+function formatSizeLabel(
+  sizeLabel?: string,
+  aspectRatio?: string,
+  resolution?: string,
+): string | undefined {
+  if (sizeLabel) return sizeLabel;
+  const parts = [aspectRatio?.trim(), resolution?.trim()].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
 /** 列表摘要：与渲染层 toRequestLogSummary 保持同一份字段 */
 function toSummary(record: ImageRequestLogRecord): ImageRequestLogSummary {
   return {
@@ -133,7 +148,11 @@ function toSummary(record: ImageRequestLogRecord): ImageRequestLogSummary {
     error: record.error,
     taskId: record.taskId,
     promptBrief: (record.request?.prompt || '').replace(/\s+/g, ' ').slice(0, 160),
-    sizeLabel: record.request?.size?.label,
+    sizeLabel: formatSizeLabel(
+      record.request?.size?.label,
+      record.request?.aspectRatio,
+      record.request?.resolution,
+    ),
     quality: record.request?.quality,
     exchangeCount: record.exchangeCount ?? record.exchanges?.length ?? 0,
   };
